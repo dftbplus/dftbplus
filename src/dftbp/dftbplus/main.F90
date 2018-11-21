@@ -480,7 +480,8 @@ contains
           & this%ints%overlap, this%neighbourList, this%nNeighbourSK, this%cutOff%skCutoff,&
           & this%denseDesc%iAtomStart, this%iSparseStart, this%img2CentCell, this%iCellVec,&
           & this%cellVec, this%rCellVec, this%orb, this%kPoint, this%kWeight, this%coord0Fold,&
-          & this%species0, this%speciesName, this%mu, this%lCurrArray, errStatus)
+          & this%species0, this%speciesName, this%mu, this%lCurrArray, errStatus, this%tSpinOrbit,&
+          & this%ints%iHamiltonian)
       if (errStatus%hasError()) then
         call error(errStatus%message)
       end if
@@ -492,7 +493,7 @@ contains
           & this%densedesc%iAtomStart, this%iSparseStart, this%img2CentCell, this%iCellVec,&
           & this%cellVec, this%orb, this%kPoint, this%kWeight, this%tunneling, this%current,&
           & this%ldos, this%leadCurrents, this%writeTunn, this%tWriteLDOS, this%regionLabelLDOS,&
-          & this%mu)
+          & this%mu, this%tSpinOrbit, this%ints%iHamiltonian)
     end if
 
   #:endif
@@ -1197,7 +1198,8 @@ contains
   #:if WITH_TRANSPORT
     if (this%tNegf .and. isFirstDet) then
       call setupNegfStuff(env, this%negfInt, this%denseDesc, this%transpar, this%ginfo,&
-          & this%neighbourList, this%nNeighbourSK, this%img2CentCell, this%orb)
+          & this%neighbourList, this%nNeighbourSK, this%img2CentCell, this%orb, this%nSpin,&
+            & this%tDualSpinOrbit)
     end if
   #:endif
 
@@ -1804,7 +1806,7 @@ contains
             & this%img2CentCell, this%iCellVec, this%cellVec, this%tRealHS, this%ints,&
             & this%parallelKS, this%tHelical, this%species, this%coord, iSccIter, this%mu,&
             & this%ERhoPrim, this%densityMatrix, this%eigvecsReal, this%SSqrReal, this%eigvecsCplx,&
-            & this%SSqrCplx, errStatus)
+            & this%SSqrCplx, errStatus, this%tSpinOrbit, this%ints%iHamiltonian)
         @:PROPAGATE_ERROR(errStatus)
         call env%globalTimer%stopTimer(globalTimers%energyDensityMatrix)
         call getGradients(env, this%parallelKS, this%boundaryCond, this%scc, this%tblite,&
@@ -2685,7 +2687,7 @@ contains
 
   !> Initialise transport
   subroutine setupNegfStuff(env, negfInt, denseDescr, transpar, ginfo, neighbourList, nNeighbourSK,&
-      & img2CentCell, orb)
+      & img2CentCell, orb, nSpin, tDualSpinOrbit)
 
     !> Environment
     type(TEnvironment), intent(in) :: env
@@ -2714,12 +2716,25 @@ contains
     !> Atomic orbital information
     type(TOrbitals), intent(in) :: orb
 
-    ! known issue about the PLs: We need an automatic partitioning
-    call negfInt%setup_csr(denseDescr%iAtomStart, neighbourList%iNeighbour, nNeighbourSK,&
-        & img2CentCell, orb)
+    !> signal the hamiltonian size (1, 2, 4), needed for SOC
+    integer, intent(in) :: nSpin
 
-    call negfInt%setup_str(env%stdOut, denseDescr, transpar, ginfo%greendens,&
-        & neighbourList%iNeighbour, nNeighbourSK, img2CentCell)
+    !> dual spin orbit hamiltonian
+    logical, intent(in) :: tDualSpinOrbit
+
+    ! known issue about the PLs: We need an automatic partitioning
+    select case(nSpin)
+    case(1, 2)
+      call negfInt%setup_csr(denseDescr%iAtomStart, neighbourList%iNeighbour, nNeighbourSK,&
+          & img2CentCell, orb)
+      call negfInt%setup_str(env%stdOut, denseDescr, transpar, ginfo%greendens,&
+          & neighbourList%iNeighbour, nNeighbourSK, img2CentCell, tDualSpinOrbit)
+    case(4)
+      call negfInt%setup_csr(denseDescr%iAtomStart, neighbourList%iNeighbour, nNeighbourSK,&
+          & img2CentCell, orb, tDualSpinOrbit)
+      call negfInt%setup_str(env%stdOut, denseDescr, transpar, ginfo%greendens,&
+          & neighbourList%iNeighbour, nNeighbourSK, img2CentCell, .true.)
+    end select
 
     call negfInt%setup_dephasing(env%stdOut, ginfo%tundos)  !? why tundos
 
@@ -3169,7 +3184,7 @@ contains
         call negfInt%calcdensity_green(iSCC, env, parallelKS%localKS, ints%hamiltonian,&
             & ints%overlap, neighbourlist%iNeighbour, nNeighbourSK, denseDesc%iAtomStart,&
             & iSparseStart, img2CentCell, iCellVec, cellVec, orb, kPoint, kWeight, mu, rhoPrim,&
-            & energy%Eband, Ef, energy%E0, energy%TS)
+            & energy%Eband, Ef, energy%E0, energy%TS, tSpinOrbit, ints%iHamiltonian, iRhoPrim)
       #:else
         call error("Internal error: getDensity : GF solver called although code compiled without&
             & transport")
@@ -6302,7 +6317,8 @@ contains
   subroutine getEnergyWeightedDensity(env, negfInt, electronicSolver, denseDesc, forceType,&
       & filling, eigen, kPoint, kWeight, neighbourList, nNeighbourSK, orb, iSparseStart,&
       & img2CentCell, iCellVEc, cellVec, tRealHS, ints, parallelKS, tHelical, species, coord,&
-      & iSCC, mu, ERhoPrim, densityMatrix, eigvecsReal, SSqrReal, eigvecsCplx, SSqrCplx, errStatus)
+      & iSCC, mu, ERhoPrim, densityMatrix, eigvecsReal, SSqrReal, eigvecsCplx, SSqrCplx, errStatus,&
+      & tSpinOrbit, iHam)
 
     !> Environment settings
     type(TEnvironment), intent(inout) :: env
@@ -6397,6 +6413,12 @@ contains
     !> Status of operation
     type(TStatus), intent(out) :: errStatus
 
+    !> Is spin orbit present (needed for negf)
+    logical, intent(in), optional :: tSpinOrbit
+
+    !> Imaginary part of the hamiltonian (needed for negf)
+    real(dp), intent(in), allocatable :: iHam(:,:)
+
     integer :: nSpin
 
     nSpin = size(ints%hamiltonian, dim=2)
@@ -6416,7 +6438,8 @@ contains
       if (electronicSolver%iSolver == electronicSolverTypes%GF) then
         call negfInt%calcEdensity_green(iSCC, env, parallelKS%localKS, ints%hamiltonian,&
             & ints%overlap, neighbourlist%iNeighbour, nNeighbourSK, denseDesc%iAtomStart,&
-            & iSparseStart, img2CentCell, iCellVec, cellVec, orb, kPoint, kWeight, mu, ERhoPrim)
+            & iSparseStart, img2CentCell, iCellVec, cellVec, orb, kPoint, kWeight, mu, ERhoPrim,&
+            & tSpinOrbit, iHam)
       end if
     #:endif
 

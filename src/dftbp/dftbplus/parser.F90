@@ -7776,8 +7776,15 @@ contains
       if (.not.input%ctrl%tSpin) input%ginfo%tundos%gSpin = 2
     end if
     if (input%ginfo%greendens%defined) then
-      if (input%ctrl%tSpin) input%ginfo%greendens%gSpin = 1
-      if (.not.input%ctrl%tSpin) input%ginfo%greendens%gSpin = 2
+      if (input%ctrl%tSpin) then
+        if (input%ctrl%t2Component) then
+          input%ginfo%greendens%gSpin = 2
+        else
+          input%ginfo%greendens%gSpin = 1
+        end if
+      else
+        input%ginfo%greendens%gSpin = 2
+      end if
     end if
     !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 

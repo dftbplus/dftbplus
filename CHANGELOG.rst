@@ -11,6 +11,9 @@ Unreleased
 Added
 -----
 
+- Spin-orbit coupling and noncollinear spin polarisation for Green's
+  function calculations (transport)
+
 
 Changed
 -------
