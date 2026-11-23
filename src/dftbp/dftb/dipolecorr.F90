@@ -53,6 +53,7 @@ module dftbp_dftb_dipolecorr
     procedure :: getPotential => TDipoleCorr_getPotential
     procedure :: addEnergyPerAtom => TDipoleCorr_addEnergyPerAtom
     procedure :: addForceDc => TDipoleCorr_addForceDc
+    procedure :: addStressDc => TDipoleCorr_addStressDc
   end type TDipoleCorr
 
 contains
@@ -245,6 +246,36 @@ contains
         & forces(this%iNormalComp, :) + 4.0_dp * pi / this%cellVol_ * this%dipoleZ_ * deltaQAtom
 
   end subroutine TDipoleCorr_addForceDc
+
+
+  !> Adds stress contributions from the correction
+  !!
+  !! At fixed charges the energy of the correction, E = 2 pi D^2 / V, depends on the cell through
+  !! the dipole moment D along the normal direction and the volume V. A strain e along the normal
+  !! direction scales both, D and V, by (1 + e), giving dE/de = E, a strain along a direction in the
+  !! plane of the slab scales only V, giving dE/de = -E (shear strains within the plane change
+  !! neither). The stress is -1/V dE/de.
+  subroutine TDipoleCorr_addStressDc(this, st)
+
+    !> Instance
+    class(TDipoleCorr), intent(in) :: this
+
+    !> Stress tensor
+    real(dp), intent(inout) :: st(:,:)
+
+    real(dp) :: energyPerVol
+    integer :: ii
+
+    energyPerVol = 2.0_dp * pi * this%dipoleZ_**2 / this%cellVol_**2
+    do ii = 1, 3
+      if (ii == this%iNormalComp) then
+        st(ii, ii) = st(ii, ii) - energyPerVol
+      else
+        st(ii, ii) = st(ii, ii) + energyPerVol
+      end if
+    end do
+
+  end subroutine TDipoleCorr_addStressDc
 
 
   ! Internal routines

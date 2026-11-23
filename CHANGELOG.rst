@@ -37,6 +37,10 @@ Fixed
   determinant, e.g. a1 and a2 swapped, or the slab normal pointing along
   -z) the correction was applied with the opposite sign.
 
+- DipoleCorrection: the stress tensor lacked the contribution of the
+  correction, whose energy E depends on the cell: +E/V on the diagonal
+  elements in the plane of the slab, -E/V on the one along the normal.
+
 
 26.1 (2026-11-20)
 =================
