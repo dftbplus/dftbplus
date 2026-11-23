@@ -26,6 +26,13 @@ Changed
 Fixed
 -----
 
+- DipoleCorrection: the lattice was checked with the components of the
+  third lattice vector instead of the z-components of all three, so a
+  cell with an in-plane lattice vector having a z-component was accepted
+  (giving a wrong correction) and a cell with the slab normal as first or
+  second lattice vector was refused. Lattice vectors changed during a run
+  (geometry driver, API) are checked the same way.
+
 
 26.1 (2026-11-20)
 =================

@@ -6191,7 +6191,8 @@ contains
     if (.not. geom%tPeriodic) then
       call detailedError(node, "Dipole correction can only be applied to periodic systems")
     end if
-    zProj(:) = abs(matmul(geom%latVecs, [0.0_dp, 0.0_dp, 1.0_dp]))
+    ! z-components of the lattice vectors
+    zProj(:) = abs(geom%latVecs(3, :))
     if (count(zProj > 1E-12_dp) /= 1) then
       call detailedError(node, "Dipole correction only applicable, if only one lattice vector&
           & (the slab normal vector) has non-zero z-component")

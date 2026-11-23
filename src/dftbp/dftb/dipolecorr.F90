@@ -78,12 +78,18 @@ contains
     @:ASSERT(present(latVecs) .or. present(netCharge))
 
     if (present(latVecs)) then
-      vec(:) = 0.0_dp
-      vec(this%iNormalComp) = 1.0_dp
-      proj(:) = abs(matmul(latVecs, vec))
-      if (count(proj > 1E-12_dp) /= 1 .or. abs(proj(this%iNormalComp)) < 1E-12_dp) then
+      ! components of the lattice vectors along the normal direction
+      proj(:) = abs(latVecs(this%iNormalComp, :))
+      if (count(proj > 1E-12_dp) /= 1 .or. proj(this%iNormalVec) < 1E-12_dp) then
         @:RAISE_ERROR(errStatus, -1, "Dipole correction only applicable if only one lattice vector&
             & (the slab normal vector) has non-zero z-component")
+      end if
+      ! components of the slab normal vector apart of the normal direction
+      vec(:) = latVecs(:, this%iNormalVec)
+      vec(this%iNormalComp) = 0.0_dp
+      if (any(abs(vec) > 1E-12_dp)) then
+        @:RAISE_ERROR(errStatus, -1, "Dipole correction only applicable if the slab normal vector&
+            & has vanishing components apart of the normal direction")
       end if
     end if
 
