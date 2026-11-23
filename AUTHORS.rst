@@ -25,6 +25,9 @@ The DFTB+ development is being lead and coordinated by:
 The following people (in alphabetic order by their family names) have
 contributed to DFTB+ :
 
+* Anton Beiersdorfer (Fritz Haber Institute of the Max Planck Society,
+  Germany)
+
 * Matías Berdakin (Universidad Nacional de Córdoba, Argentina)
 
 * Franco Bonafé (Max Planck Institute for the Structure and Dynamics
