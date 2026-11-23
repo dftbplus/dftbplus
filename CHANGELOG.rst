@@ -26,9 +26,19 @@ Changed
 Fixed
 -----
 
-- DipoleCorrection: for left-handed lattice vectors (negative
-  determinant, e.g. a1 and a2 swapped, or the slab normal pointing along
-  -z) the correction was applied with the opposite sign.
+- DipoleCorrection: For left-handed lattice vectors (negative
+  determinant, e.g. a1 and a2 swapped, or the slab normal pointing
+  along -z) the correction was applied with the opposite sign. The
+  lattice was checked with the components of the third lattice vector
+  instead of the z-components of all three, so a cell with an in-plane
+  lattice vector having a z-component was accepted (giving a wrong
+  correction) and a cell with the slab normal as first or second
+  lattice vector was refused. Lattice vectors changed during a run
+  (geometry driver, API) are checked the same way.
+
+  The stress tensor also lacked the contribution of the correction,
+  whose energy E depends on the cell: +E/V on the diagonal elements in
+  the plane of the slab, -E/V on the one along the normal.
 
 - API: setting only the coordinates (``dftbp_set_coords`` /
   ``setGeometry`` without lattice vectors) of a periodic input before

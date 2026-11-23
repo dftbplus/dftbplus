@@ -917,6 +917,9 @@ contains
       call this%shortGamma%addStressDc(st, this%coord, species, this%volume, iNeighbour,&
           & img2CentCell)
       call this%coulomb%addStress(env, this%coord, species, iNeighbour, img2CentCell, st)
+      if (allocated(this%dipoleCorr)) then
+        call this%dipoleCorr%addStressDc(st)
+      end if
     case (elstatTypes%poisson)
       #:block REQUIRES_COMPONENT('Poisson-solver', WITH_POISSON)
         st(:,:) = 0.0_dp

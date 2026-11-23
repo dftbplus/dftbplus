@@ -7,6 +7,7 @@ if (NOT WITH_MPI)
 
   set(sources-fypp
     coulomb.F90
+    dipolecorr.F90
     periodic.F90)
 
   set(sources-fypp-f90)

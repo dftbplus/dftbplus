@@ -53,6 +53,7 @@ module dftbp_dftb_dipolecorr
     procedure :: getPotential => TDipoleCorr_getPotential
     procedure :: addEnergyPerAtom => TDipoleCorr_addEnergyPerAtom
     procedure :: addForceDc => TDipoleCorr_addForceDc
+    procedure :: addStressDc => TDipoleCorr_addStressDc
   end type TDipoleCorr
 
 contains
@@ -78,12 +79,18 @@ contains
     @:ASSERT(present(latVecs) .or. present(netCharge))
 
     if (present(latVecs)) then
-      vec(:) = 0.0_dp
-      vec(this%iNormalComp) = 1.0_dp
-      proj(:) = abs(matmul(latVecs, vec))
-      if (count(proj > 1E-12_dp) /= 1 .or. abs(proj(this%iNormalComp)) < 1E-12_dp) then
+      ! components of the lattice vectors along the normal direction
+      proj(:) = abs(latVecs(this%iNormalComp, :))
+      if (count(proj > 1E-12_dp) /= 1 .or. proj(this%iNormalVec) < 1E-12_dp) then
         @:RAISE_ERROR(errStatus, -1, "Dipole correction only applicable if only one lattice vector&
-            & (the slab normal vector) has non-zero z-component")
+            & (the slab normal vector) has a non-zero component")
+      end if
+      ! Are components of the slab normal vector apart of the normal direction present?
+      vec(:) = latVecs(:, this%iNormalVec)
+      vec(this%iNormalComp) = 0.0_dp
+      if (any(abs(vec) > 1E-12_dp)) then
+        @:RAISE_ERROR(errStatus, -1, "Dipole correction only applicable if the slab normal vector&
+            & has vanishing components apart from the normal direction")
       end if
     end if
 
@@ -239,6 +246,36 @@ contains
         & forces(this%iNormalComp, :) + 4.0_dp * pi / this%cellVol_ * this%dipoleZ_ * deltaQAtom
 
   end subroutine TDipoleCorr_addForceDc
+
+
+  !> Adds stress contributions from the correction
+  !!
+  !! At fixed charges the energy of the correction, E = 2 pi D^2 / V, depends on the cell through
+  !! the dipole moment D along the normal direction and the volume V. A strain e along the normal
+  !! direction scales both, D and V, by (1 + e), giving dE/de = E, a strain along a direction in the
+  !! plane of the slab scales only V, giving dE/de = -E (shear strains within the plane change
+  !! neither). The stress is -1/V dE/de.
+  subroutine TDipoleCorr_addStressDc(this, st)
+
+    !> Instance
+    class(TDipoleCorr), intent(in) :: this
+
+    !> Stress tensor
+    real(dp), intent(inout) :: st(:,:)
+
+    real(dp) :: energyPerVol
+    integer :: ii
+
+    energyPerVol = 2.0_dp * pi * this%dipoleZ_**2 / this%cellVol_**2
+    do ii = 1, 3
+      if (ii == this%iNormalComp) then
+        st(ii, ii) = st(ii, ii) - energyPerVol
+      else
+        st(ii, ii) = st(ii, ii) + energyPerVol
+      end if
+    end do
+
+  end subroutine TDipoleCorr_addStressDc
 
 
   ! Internal routines
