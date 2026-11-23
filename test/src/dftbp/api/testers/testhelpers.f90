@@ -24,7 +24,7 @@ contains
   !> Writes an autotest.tag file with the basic quantities
   subroutine writeAutotestTag(merminEnergy, gradients, stressTensor, grossCharges,&
       & extChargeGradients, tdDipole, tdEnergy, tdCharges, tdCoords, tdForces, atomMasses,&
-      & potential, cm5Charges, cutOff, groundDipole, dqdx, dqdxExt)
+      & potential, cm5Charges, cutOff, groundDipole, dqdx, dqdxExt, potentialGradients)
 
     !> Mermin energy
     real(dp), optional, intent(in) :: merminEnergy
@@ -76,6 +76,9 @@ contains
 
     !> Derivative of charges with respect to external charge positions
     real(dp), optional, intent(in) :: dqdxExt(:,:,:)
+
+    !> Gradient of the electrostatic potential in points
+    real(dp), optional, intent(in) :: potentialGradients(:,:)
 
     type(TTaggedWriter) :: taggedWriter
     type(TFileDescr) :: autotestTag
@@ -133,6 +136,9 @@ contains
     end if
     if (present(dqdxExt)) then
       call taggedWriter%write(autotestTag%unit, "charge_ext_derivs", dqdxExt)
+    end if
+    if (present(potentialGradients)) then
+      call taggedWriter%write(autotestTag%unit, "potential_gradients", potentialGradients)
     end if
     call closeFile(autotestTag)
 
