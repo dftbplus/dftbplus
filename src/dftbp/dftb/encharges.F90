@@ -19,12 +19,14 @@ module dftbp_dftb_encharges
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_coordnumber, only : init, TCNCont, TCNInput
   use dftbp_dftb_coulomb, only : derivStressEwaldRec, ewaldReciprocal, getMaxGEwald,&
-      & getOptimalAlphaEwald
-  use dftbp_dftb_periodic, only : getLatticePoints, getNrOfNeighboursForAll, TNeighbourList
+      & getMaxREwald, getOptimalAlphaEwald
+  use dftbp_dftb_periodic, only : getLatticePoints, TNeighbourList
   use dftbp_math_blasroutines, only : gemm, gemv, hemv
   use dftbp_math_errorfunction, only : erfwrap
   use dftbp_math_matrixops, only : symmatinv
   use dftbp_math_simplealgebra, only : determinant33, invert33
+  use dftbp_type_dynneighlist, only : TDynNeighList, TDynNeighList_init, TNeighIterator,&
+      & TNeighIterator_init
   implicit none (type, external)
 
   private
@@ -38,6 +40,9 @@ module dftbp_dftb_encharges
 
   real(dp), parameter :: sqrtpi = sqrt(pi)
   real(dp), parameter :: sqrt2pi = sqrt(2.0_dp/pi)
+
+  !> Neighbours requested from the dynamic neighbour list at once
+  integer, parameter :: iterChunk_ = 1000
 
 
   !> EEQ parametrisation data
@@ -91,8 +96,16 @@ module dftbp_dftb_encharges
     !> Net charge of the system.
     real(dp) :: nrChrg
 
-    !> Cutoff for real-space summation under PBCs
+    !> Cutoff for real-space summation under PBCs: the larger of the input cutoff and the Ewald
+    !! real-space cutoff for the Ewald parameter and tolerance (periodic)
     real(dp) :: cutoff
+
+    !> Real-space cutoff of the input (also the EEQ's contribution to the neighbour-list cutoff)
+    real(dp) :: cutoffInput
+
+    !> Neighbours of the real-space Ewald sum (periodic), up to cutoff, independent of the neighbour
+    !! list of the calculation (which only needs cutoffInput)
+    type(TDynNeighList), allocatable :: realNeigh
 
     !> Lattice vectors if periodic
     real(dp) :: latVecs(3, 3)
@@ -216,6 +229,7 @@ contains
     end if
 
     this%param = input%TEeqParam
+    this%cutoffInput = input%cutoff
     this%cutoff = input%cutoff
     this%nrChrg = input%nrChrg
 
@@ -224,6 +238,8 @@ contains
       this%tolEwald = input%tolEwald
       this%parEwald = input%parEwald
 
+      allocate(this%realNeigh)
+      call TDynNeighList_init(this%realNeigh, input%cutoff, nAtom, .true.)
       call this%updateLatVecs(latVecs)
     end if
 
@@ -270,8 +286,6 @@ contains
     !> Status of operation
     type(TStatus), intent(out) :: stat
 
-    integer, allocatable :: nNeigh(:)
-
     call this%cnCont%updateCoords(env, neigh, img2CentCell, coords, species)
 
     ! getEEQCharges adds to the energy related quantities
@@ -281,14 +295,19 @@ contains
       this%stress(:,:) = 0.0_dp
     end if
 
-    allocate(nNeigh(this%nAtom))
-    call getNrOfNeighboursForAll(env%stdOut, nNeigh, neigh, this%cutoff)
-
-    call getEEQCharges(this%nAtom, coords, species, this%nrChrg, nNeigh, &
-        & neigh%iNeighbour, neigh%neighDist2, img2CentCell, this%recPoint, this%parEwald, &
-        & this%vol, this%param%chi, this%param%kcn, this%param%gam, this%param%rad, &
-        & this%cnCont%cn, this%cnCont%dcndr, this%cnCont%dcndL, stat, this%energies,&
-        & this%gradients, this%stress, this%charges, this%dqdr, this%dqdL)
+    if (this%tPeriodic) then
+      call this%realNeigh%updateCoords(coords(:, 1:this%nAtom))
+      call getEEQCharges(this%nAtom, coords, species, this%nrChrg, this%recPoint, this%parEwald,&
+          & this%vol, this%param%chi, this%param%kcn, this%param%gam, this%param%rad,&
+          & this%cnCont%cn, this%cnCont%dcndr, this%cnCont%dcndL, stat, this%energies,&
+          & this%gradients, this%stress, this%charges, this%dqdr, this%dqdL,&
+          & realNeigh=this%realNeigh)
+    else
+      call getEEQCharges(this%nAtom, coords, species, this%nrChrg, this%recPoint, this%parEwald,&
+          & this%vol, this%param%chi, this%param%kcn, this%param%gam, this%param%rad,&
+          & this%cnCont%cn, this%cnCont%dcndr, this%cnCont%dcndL, stat, this%energies,&
+          & this%gradients, this%stress, this%charges, this%dqdr, this%dqdL)
+    end if
     @:PROPAGATE_ERROR(stat)
 
     this%tCoordsUpdated = .true.
@@ -319,6 +338,13 @@ contains
     if (this%tAutoEwald) then
       this%parEwald = getOptimalAlphaEwald(latVecs, recVecs, this%vol, this%tolEwald)
     end if
+    ! The real-space sum must reach the distance where its terms fall below the tolerance, which
+    ! depends on alpha. The pairs come from the EEQ's own dynamic neighbour list, so the neighbour
+    ! list of the calculation keeps the input cutoff and the real-space cutoff can follow alpha at
+    ! every lattice change.
+    this%cutoff = max(this%cutoffInput, getMaxREwald(this%parEwald, this%tolEwald))
+    call this%realNeigh%updateLatVecs(latVecs, recVecs / (2.0_dp * pi))
+    call this%realNeigh%updateCutoff(this%cutoff)
     maxGEwald = getMaxGEwald(this%parEwald, this%vol, this%tolEwald)
     call getLatticePoints(this%recPoint, recVecs, latVecs/(2.0_dp*pi), maxGEwald,&
         & onlyInside=.true., reduceByInversion=.true., withoutOrigin=.true.)
@@ -476,7 +502,7 @@ contains
     !> Resulting cutoff
     real(dp) :: cutoff
 
-    cutoff = max(this%cutoff, this%cnCont%getRCutoff())
+    cutoff = max(this%cutoffInput, this%cnCont%getRCutoff())
 
   end function getRCutoff
 
@@ -591,8 +617,8 @@ contains
 
 
   !> Generates full interaction matrix for Gaussian charge distributions.
-  subroutine getCoulombMatrixPeriodic(nAtom, coords, species, nNeighbour, iNeighbour, neighDist2,&
-      & img2CentCell, recPoint, gam, rad, alpha, volume, aMat)
+  subroutine getCoulombMatrixPeriodic(nAtom, coords, species, realNeigh, recPoint, gam, rad, alpha,&
+      & volume, aMat)
 
     !> Nr. of atoms (without periodic images)
     integer, intent(in) :: nAtom
@@ -603,17 +629,8 @@ contains
     !> List of atomic coordinates (all atoms).
     real(dp), intent(in) :: coords(:, :)
 
-    !> Nr. of neighbours for each atom
-    integer, intent(in) :: nNeighbour(:)
-
-    !> Neighbourlist.
-    integer, intent(in) :: iNeighbour(0:, :)
-
-    !> Square distances of the neighbours.
-    real(dp), intent(in) :: neighDist2(0:, :)
-
-    !> Mapping into the central cell.
-    integer, intent(in) :: img2CentCell(:)
+    !> Neighbours (images) of the central-cell atoms within the real-space cutoff
+    type(TDynNeighList), target, intent(in) :: realNeigh
 
     !> Contains the points included in the reciprocal sum.
     !  The set should not include the origin or inversion related points.
@@ -637,8 +654,7 @@ contains
     aMat(:, :) = 0.0_dp
 
     ! Real space part of the Ewald sum.
-    call addRealSpaceContribs(nAtom, species, nNeighbour, iNeighbour, neighDist2, img2CentCell,&
-        & gam, rad, alpha, aMat)
+    call addRealSpaceContribs(nAtom, coords, species, realNeigh, gam, rad, alpha, aMat)
 
     ! Reciprocal space part of the Ewald sum.
     call addEwaldContribs(nAtom, coords, recPoint, alpha, volume, aMat)
@@ -647,8 +663,8 @@ contains
 
 
   !> Derivatives of interaction matrix for Gaussian charge distributions.
-  subroutine getCoulombDerivsPeriodic(nAtom, coords, species, nNeighbour, iNeighbour, neighDist2,&
-      & img2CentCell, recPoint, alpha, volume, rad, qVec, aMatdr, aMatdL, aTrace)
+  subroutine getCoulombDerivsPeriodic(nAtom, coords, species, realNeigh, recPoint, alpha, volume,&
+      & rad, qVec, aMatdr, aMatdL, aTrace)
 
     !> Number of atoms
     integer, intent(in) :: nAtom
@@ -659,17 +675,8 @@ contains
     !> Species of every atom.
     integer, intent(in) :: species(:)
 
-    !> Nr. of neighbours for each atom
-    integer, intent(in) :: nNeighbour(:)
-
-    !> Neighbourlist.
-    integer, intent(in) :: iNeighbour(0:, :)
-
-    !> Square distances of the neighbours.
-    real(dp), intent(in) :: neighDist2(0:, :)
-
-    !> Mapping into the central cell.
-    integer, intent(in) :: img2CentCell(:)
+    !> Neighbours (images) of the central-cell atoms within the real-space cutoff
+    type(TDynNeighList), target, intent(in) :: realNeigh
 
     !> Contains the points included in the reciprocal sum.
     !  The set should not include the origin or inversion related points.
@@ -703,8 +710,8 @@ contains
     aTrace(:, :) = 0.0_dp
 
     ! d(1/R)/dr real space
-    call addRealSpaceDerivs(nAtom, coords, species, nNeighbour, iNeighbour, neighDist2,&
-        & img2CentCell, alpha, rad, qVec, aMatdr, aMatdL, aTrace)
+    call addRealSpaceDerivs(nAtom, coords, species, realNeigh, alpha, rad, qVec, aMatdr, aMatdL,&
+        & aTrace)
 
     ! d(1/R)/dr reciprocal space
     call addEwaldDerivs(nAtom, coords, recPoint, alpha, volume, qVec, aMatdr, aMatdL, aTrace)
@@ -839,29 +846,19 @@ contains
 
 
   !> Real space contributions to interaction matrix.
-  subroutine addRealSpaceContribs(nAtom, species, nNeighbour, iNeighbour, neighDist2, img2CentCell,&
-      & gam, rad, alpha, aMat)
+  subroutine addRealSpaceContribs(nAtom, coords, species, realNeigh, gam, rad, alpha, aMat)
 
     !> Nr. of atoms (without periodic images)
     integer, intent(in) :: nAtom
 
+    !> Atomic coordinates (central cell first)
+    real(dp), intent(in) :: coords(:, :)
+
     !> Species of every atom.
     integer, intent(in) :: species(:)
 
-    !> Nr. of neighbours for each atom
-    integer, intent(in) :: nNeighbour(:)
-
-    !> Neighbourlist.
-    integer, intent(in) :: iNeighbour(0:, :)
-
-    !> Square distances of the neighbours.
-    real(dp), intent(in) :: neighDist2(0:, :)
-
-    !> Mapping into the central cell.
-    integer, intent(in) :: img2CentCell(:)
-
-    !> Parameter for Ewald summation.
-    real(dp), intent(in) :: alpha
+    !> Neighbours (images) of the central-cell atoms within the real-space cutoff
+    type(TDynNeighList), target, intent(in) :: realNeigh
 
     !> Element-specific chemical hardnesses
     real(dp), intent(in) :: gam(:)
@@ -869,67 +866,105 @@ contains
     !> Element-specific charge widths / atomic radii
     real(dp), intent(in) :: rad(:)
 
+    !> Parameter for Ewald summation.
+    real(dp), intent(in) :: alpha
+
     !> Interaction Matrix for each atom pair.
     real(dp), intent(inout) :: aMat(:, :)
 
-    real(dp) :: dist, eta12, rTerm
-    integer :: iAt1, iAt2, iAt2f, iSp1, iSp2, iNeigh
+    type(TDynNeighList), pointer :: pNeigh
+    integer :: iAt1
+
+    pNeigh => realNeigh
 
     ! Workaround:nagfor 7.0 with combined DO and PARALLEL
     !$OMP PARALLEL DO DEFAULT(NONE) shared(aMat)&
-    !$OMP& SHARED(nAtom, species, gam, rad, nNeighbour, iNeighbour, img2CentCell, neighDist2)&
-    !$OMP& SHARED(alpha)&
-    !$OMP& PRIVATE(iNeigh, iAt2, iAt2f, iSp1, iSp2, dist, rTerm, eta12)&
+    !$OMP& SHARED(nAtom, pNeigh, coords, species, gam, rad, alpha)&
     !$OMP& SCHEDULE(RUNTIME)
     do iAt1 = 1, nAtom
-      iSp1 = species(iAt1)
-      aMat(iAt1, iAt1) = aMat(iAt1, iAt1) + gam(iSp1) + sqrt2pi/rad(iSp1)
-      do iNeigh = 1, nNeighbour(iAt1)
-        iAt2 = iNeighbour(iNeigh, iAt1)
-        iAt2f = img2CentCell(iAt2)
-        iSp2 = species(iAt2f)
-        dist = sqrt(neighDist2(iNeigh, iAt1))
-        eta12 = 1.0_dp/sqrt(rad(iSp1)**2 + rad(iSp2)**2)
-        rTerm = (erfwrap(eta12 * dist) - erfwrap(alpha * dist)) / dist
-        !$omp atomic
-        aMat(iAt2f, iAt1) = aMat(iAt2f, iAt1) + rTerm
-        ! The neighbour list contains both images +L and -L of the atom itself, so its diagonal
-        ! element receives each image once already
-        if (iAt2f /= iAt1) then
-          !$omp atomic
-          aMat(iAt1, iAt2f) = aMat(iAt1, iAt2f) + rTerm
-        end if
-      end do
+      call addRealSpaceAtomContribs_(iAt1, pNeigh, coords, species, gam, rad, alpha, aMat)
     end do
     !$OMP END PARALLEL DO
 
   end subroutine addRealSpaceContribs
 
 
-  !> Real space contributions to derivative of interaction matrix.
-  subroutine addRealSpaceDerivs(nAtom, coords, species, nNeighbour, iNeighbour, neighDist2,&
-      & img2CentCell, alpha, rad, qVec, aMatdr, aMatdL, aTrace)
+  !> Real space contributions of the pairs of one central atom to the interaction matrix (the
+  !! neighbour iterator is local to the call, so each thread has its own)
+  subroutine addRealSpaceAtomContribs_(iAt1, pNeigh, coords, species, gam, rad, alpha, aMat)
 
-    !> Nr. of atoms (without periodic images)
-    integer, intent(in) :: nAtom
+    !> Central atom
+    integer, intent(in) :: iAt1
+
+    !> Neighbours (images) of the central-cell atoms within the real-space cutoff
+    type(TDynNeighList), pointer, intent(in) :: pNeigh
+
+    !> Atomic coordinates (central cell first)
+    real(dp), intent(in) :: coords(:, :)
 
     !> Species of every atom.
     integer, intent(in) :: species(:)
 
-    !> List of atomic coordinates (all atoms).
+    !> Element-specific chemical hardnesses
+    real(dp), intent(in) :: gam(:)
+
+    !> Element-specific charge widths / atomic radii
+    real(dp), intent(in) :: rad(:)
+
+    !> Parameter for Ewald summation.
+    real(dp), intent(in) :: alpha
+
+    !> Interaction Matrix for each atom pair.
+    real(dp), intent(inout) :: aMat(:, :)
+
+    type(TNeighIterator) :: iter
+    real(dp) :: nbCoords(3, iterChunk_)
+    integer :: nbImg(iterChunk_)
+    real(dp) :: dist, eta12, rTerm
+    integer :: iAt2f, iSp1, iSp2, iNeigh, nNeigh
+
+    iSp1 = species(iAt1)
+    aMat(iAt1, iAt1) = aMat(iAt1, iAt1) + gam(iSp1) + sqrt2pi/rad(iSp1)
+    call TNeighIterator_init(iter, pNeigh, iAt1)
+    nNeigh = iterChunk_
+    do while (nNeigh == iterChunk_)
+      call iter%getNextNeighbours(nNeigh, coords=nbCoords, img2CentCell=nbImg)
+      do iNeigh = 1, nNeigh
+        iAt2f = nbImg(iNeigh)
+        iSp2 = species(iAt2f)
+        dist = norm2(coords(:, iAt1) - nbCoords(:, iNeigh))
+        eta12 = 1.0_dp/sqrt(rad(iSp1)**2 + rad(iSp2)**2)
+        rTerm = (erfwrap(eta12 * dist) - erfwrap(alpha * dist)) / dist
+        ! The dynamic list returns every pair (with all its images) only to the lower atom,
+        ! iAt2f >= iAt1, so aMat(iAt2f, iAt1) and aMat(iAt1, iAt2f) are written by this call alone:
+        ! no atomic update needed
+        aMat(iAt2f, iAt1) = aMat(iAt2f, iAt1) + rTerm
+        ! The list contains both images +L and -L of the atom itself, so its diagonal element
+        ! receives each image once already
+        if (iAt2f /= iAt1) then
+          aMat(iAt1, iAt2f) = aMat(iAt1, iAt2f) + rTerm
+        end if
+      end do
+    end do
+
+  end subroutine addRealSpaceAtomContribs_
+
+
+  !> Real space contributions to derivative of interaction matrix.
+  subroutine addRealSpaceDerivs(nAtom, coords, species, realNeigh, alpha, rad, qVec, aMatdr,&
+      & aMatdL, aTrace)
+
+    !> Nr. of atoms (without periodic images)
+    integer, intent(in) :: nAtom
+
+    !> Atomic coordinates (central cell first)
     real(dp), intent(in) :: coords(:, :)
 
-    !> Nr. of neighbours for each atom
-    integer, intent(in) :: nNeighbour(:)
+    !> Species of every atom.
+    integer, intent(in) :: species(:)
 
-    !> Neighbourlist.
-    integer, intent(in) :: iNeighbour(0:, :)
-
-    !> Square distances of the neighbours.
-    real(dp), intent(in) :: neighDist2(0:, :)
-
-    !> Mapping into the central cell.
-    integer, intent(in) :: img2CentCell(:)
+    !> Neighbours (images) of the central-cell atoms within the real-space cutoff
+    type(TDynNeighList), target, intent(in) :: realNeigh
 
     !> Parameter for Ewald summation.
     real(dp), intent(in) :: alpha
@@ -949,23 +984,74 @@ contains
     !> Contains the `trace' derivative on exit.
     real(dp), intent(inout) :: aTrace(:, :)
 
-    real(dp) :: dist, vec(3), aTmp(3), arg, eta12, ewl, aij, aji, sij, sji
-    integer :: iAt1, iAt2, iAt2f, iSp1, iSp2, iNeigh, ic, jc
+    type(TDynNeighList), pointer :: pNeigh
+    integer :: iAt1
 
-    !$OMP PARALLEL DEFAULT(NONE) shared(aTrace, aMatdr, aMatdL) &
-    !$OMP SHARED(nAtom, species, nNeighbour, iNeighbour, coords, img2CentCell) &
-    !$OMP SHARED(neighDist2, rad, qVec, alpha) &
-    !$OMP PRIVATE(iAt2, iAt2f, iSp1, iSp2, vec, dist, aTmp, arg, ewl, eta12) &
-    !$OMP PRIVATE(aij, aji, sij, sji, ic, jc)
-    !$OMP DO SCHEDULE(RUNTIME)
+    pNeigh => realNeigh
+
+    !$OMP PARALLEL DO DEFAULT(NONE) shared(aTrace, aMatdr, aMatdL) &
+    !$OMP SHARED(nAtom, pNeigh, species, coords, rad, qVec, alpha) &
+    !$OMP SCHEDULE(RUNTIME)
     do iAt1 = 1, nAtom
-      iSp1 = species(iAt1)
-      do iNeigh = 1, nNeighbour(iAt1)
-        iAt2 = iNeighbour(iNeigh, iAt1)
-        vec(:) = coords(:, iAt1) - coords(:, iAt2)
-        iAt2f = img2CentCell(iAt2)
+      call addRealSpaceAtomDerivs_(iAt1, pNeigh, coords, species, alpha, rad, qVec, aMatdr,&
+          & aMatdL, aTrace)
+    end do
+    !$OMP END PARALLEL DO
+
+  end subroutine addRealSpaceDerivs
+
+
+  !> Real space contributions of the pairs of one central atom to the derivative of the interaction
+  !! matrix (the neighbour iterator is local to the call, so each thread has its own)
+  subroutine addRealSpaceAtomDerivs_(iAt1, pNeigh, coords, species, alpha, rad, qVec, aMatdr,&
+      & aMatdL, aTrace)
+
+    !> Central atom
+    integer, intent(in) :: iAt1
+
+    !> Neighbours (images) of the central-cell atoms within the real-space cutoff
+    type(TDynNeighList), pointer, intent(in) :: pNeigh
+
+    !> Atomic coordinates (central cell first)
+    real(dp), intent(in) :: coords(:, :)
+
+    !> Species of every atom.
+    integer, intent(in) :: species(:)
+
+    !> Parameter for Ewald summation.
+    real(dp), intent(in) :: alpha
+
+    !> Element-specific charge widths / atomic radii
+    real(dp), intent(in) :: rad(:)
+
+    !> List of charges on each atom.
+    real(dp), intent(in) :: qVec(:)
+
+    !> Derivative, the elements (:, iAt1, iAt2f) and (:, iAt2f, iAt1) of the pairs are added to
+    real(dp), intent(inout) :: aMatdr(:, :, :)
+
+    !> Strain derivative to add to
+    real(dp), intent(inout) :: aMatdL(:, :, :)
+
+    !> `Trace' derivative to add to
+    real(dp), intent(inout) :: aTrace(:, :)
+
+    type(TNeighIterator) :: iter
+    real(dp) :: nbCoords(3, iterChunk_)
+    integer :: nbImg(iterChunk_)
+    real(dp) :: dist, vec(3), aTmp(3), arg, eta12, ewl, aij, aji, sij, sji
+    integer :: iAt2f, iSp1, iSp2, iNeigh, ic, jc, nNeigh
+
+    iSp1 = species(iAt1)
+    call TNeighIterator_init(iter, pNeigh, iAt1)
+    nNeigh = iterChunk_
+    do while (nNeigh == iterChunk_)
+      call iter%getNextNeighbours(nNeigh, coords=nbCoords, img2CentCell=nbImg)
+      do iNeigh = 1, nNeigh
+        vec(:) = coords(:, iAt1) - nbCoords(:, iNeigh)
+        iAt2f = nbImg(iNeigh)
         iSp2 = species(iAt2f)
-        dist = sqrt(neighDist2(iNeigh, iAt1))
+        dist = norm2(vec)
         eta12 = 1.0_dp/sqrt(rad(iSp1)**2 + rad(iSp2)**2)
         arg = dist * eta12
         ewl = dist * alpha
@@ -978,9 +1064,9 @@ contains
           aTrace(ic, iAt1) = aTrace(ic, iAt1) + aij
           !$omp atomic
           aTrace(ic, iAt2f) = aTrace(ic, iAt2f) - aji
-          !$omp atomic
+          ! aMatdr(:, iAt1, iAt2f) and aMatdr(:, iAt2f, iAt1) are written by this call alone, as
+          ! the dynamic list returns every pair (with all its images) to the lower atom only
           aMatdr(ic, iAt1, iAt2f) = aMatdr(ic, iAt1, iAt2f) + aji
-          !$omp atomic
           aMatdr(ic, iAt2f, iAt1) = aMatdr(ic, iAt2f, iAt1) - aij
           do jc = 1, 3
             sij = aTmp(ic) * vec(jc) * qVec(iAt2f)
@@ -995,16 +1081,14 @@ contains
         end do
       end do
     end do
-    !$OMP END DO
-    !$OMP END PARALLEL
 
-  end subroutine addRealSpaceDerivs
+  end subroutine addRealSpaceAtomDerivs_
 
 
   !> Electronegativity equilibration charge model
-  subroutine getEEQCharges(nAtom, coords, species, charge, nNeighbour, iNeighbour, neighDist2,&
-      & img2CentCell, recPoint, alpha, volume, chi, kcn, gam, rad, cn, dcndr, dcndL, status,&
-      & energies, gradients, stress, qAtom, dqdr, dqdL)
+  subroutine getEEQCharges(nAtom, coords, species, charge, recPoint, alpha, volume, chi, kcn,&
+      & gam, rad, cn, dcndr, dcndL, status, energies, gradients, stress, qAtom, dqdr, dqdL,&
+      & realNeigh)
 
     !> Number of atoms
     integer, intent(in) :: nAtom
@@ -1017,18 +1101,6 @@ contains
 
     !> Total molecular charge.
     real(dp), intent(in) :: charge
-
-    !> Nr. of neighbours for each atom
-    integer, intent(in) :: nNeighbour(:)
-
-    !> Neighbourlist.
-    integer, intent(in) :: iNeighbour(0:, :)
-
-    !> Square distances of the neighbours.
-    real(dp), intent(in) :: neighDist2(0:, :)
-
-    !> Mapping into the central cell.
-    integer, intent(in) :: img2CentCell(:)
 
     !> Contains the points included in the reciprocal sum.
     !  The set should not include the origin or inversion related points.
@@ -1084,6 +1156,9 @@ contains
     !! convention).
     real(dp), intent(out), optional :: dqdL(:, :, :)
 
+    !> Neighbours (images) of the central-cell atoms within the real-space cutoff (periodic)
+    type(TDynNeighList), intent(in), optional :: realNeigh
+
     real(dp), parameter :: small = 1.0e-14_dp
 
     !> Matrix of 1/R values for each atom pair.
@@ -1120,8 +1195,9 @@ contains
 
     ! Step 2: construct interaction matrix
     if (tPeriodic) then
-      call getCoulombMatrixPeriodic(nAtom, coords, species, nNeighbour, iNeighbour, neighDist2,&
-          & img2CentCell, recPoint, gam, rad, alpha, volume, aMat)
+      @:ASSERT(present(realNeigh))
+      call getCoulombMatrixPeriodic(nAtom, coords, species, realNeigh, recPoint, gam, rad, alpha,&
+          & volume, aMat)
     else
       call getCoulombMatrixCluster(nAtom, coords, species, gam, rad, aMat)
     end if
@@ -1146,8 +1222,8 @@ contains
 
     ! Step 5: get derivative of interaction matrix
     if (tPeriodic) then
-      call getCoulombDerivsPeriodic(nAtom, coords, species, nNeighbour, iNeighbour, neighDist2,&
-          & img2CentCell, recPoint, alpha, volume, rad, qVec, aMatdr, aMatdL, aTrace)
+      call getCoulombDerivsPeriodic(nAtom, coords, species, realNeigh, recPoint, alpha, volume,&
+          & rad, qVec, aMatdr, aMatdL, aTrace)
       ! aMatdL holds +d(A q)/de, while dcndL, dqdL and the stress follow the stress sign convention
       ! (-d/de)
       aMatdL(:,:,:) = -aMatdL

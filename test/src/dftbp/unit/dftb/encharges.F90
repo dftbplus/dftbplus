@@ -24,6 +24,7 @@ module test_dftb_encharges
   use dftbp_dftb_periodic, only : getCellTranslations, getLatticePoints, getNrOfNeighboursForAll,&
       & TNeighbourList, TNeighbourList_init, updateNeighbourList
   use dftbp_math_simplealgebra, only : determinant33, invert33
+  use dftbp_type_dynneighlist, only : TDynNeighList, TDynNeighList_init
   $:FORTUNO_SERIAL_IMPORTS()
   implicit none (type, external)
 
@@ -260,6 +261,21 @@ contains
   $:END_TEST()
 
 
+
+  !> With the automatic Ewald parameter of a large cell (alpha about 2.53 / L), the real-space sum
+  !! needs more than the default 40 bohr: the charges must not depend on the real-space cutoff given
+  !! in the input (40 bohr vs 100 bohr, both with the neighbour list of the container's cutoff).
+  $:TEST("containerCutoffFollowsAlpha")
+    real(dp), parameter :: scale = 4.5_dp
+    real(dp) :: q40(4), q100(4)
+
+    call getAutoAlphaCharges_(scale * latTri, scale * coordsTri, 40.0_dp, q40)
+    call getAutoAlphaCharges_(scale * latTri, scale * coordsTri, 100.0_dp, q100)
+    @:ASSERT(maxval(abs(q40)) > 1.0e-3_dp)
+    @:ASSERT(maxval(abs(q40 - q100)) < 1.0e-9_dp)
+  $:END_TEST()
+
+
   function tests()
     type(test_list) :: tests
 
@@ -310,21 +326,44 @@ contains
   end subroutine getPeriodicSetup_
 
 
+  !> Dynamic neighbour list of the real-space Ewald sum (cutoff of the module) and reciprocal
+  !! lattice points as the EEQ container uses them
+  subroutine getRealSpaceSetup_(latVecs, coords0, alpha, realNeigh, recPoint, volume)
+    real(dp), intent(in) :: latVecs(:,:), coords0(:,:), alpha
+    type(TDynNeighList), intent(out) :: realNeigh
+    real(dp), allocatable, intent(out) :: recPoint(:,:)
+    real(dp), intent(out) :: volume
+
+    real(dp) :: invLat(3, 3), recVecs(3, 3)
+
+    volume = determinant33(latVecs)
+    call invert33(invLat, latVecs, volume)
+    volume = abs(volume)
+    recVecs(:,:) = 2.0_dp * pi * transpose(invLat)
+    call TDynNeighList_init(realNeigh, cutoff, size(coords0, dim=2), .true.)
+    call realNeigh%updateLatVecs(latVecs, transpose(invLat))
+    call realNeigh%updateCoords(coords0)
+    call getLatticePoints(recPoint, recVecs, latVecs / (2.0_dp * pi),&
+        & gCutPerAlpha * alpha, onlyInside=.true., reduceByInversion=.true.,&
+        & withoutOrigin=.true.)
+    recPoint(:,:) = matmul(recVecs, recPoint)
+
+  end subroutine getRealSpaceSetup_
+
+
   !> Periodic EEQ interaction matrix (without the charge constraint)
   subroutine getAMat_(latVecs, coords0, species, gam, rad, alpha, aMat)
     real(dp), intent(in) :: latVecs(:,:), coords0(:,:), gam(:), rad(:), alpha
     integer, intent(in) :: species(:)
     real(dp), intent(out) :: aMat(:,:)
 
-    type(TNeighbourList) :: neigh
-    real(dp), allocatable :: coords(:,:), recPoint(:,:)
-    integer, allocatable :: img2CentCell(:), nNeighbour(:)
+    type(TDynNeighList) :: realNeigh
+    real(dp), allocatable :: recPoint(:,:)
     real(dp) :: volume
 
-    call getPeriodicSetup_(latVecs, coords0, alpha, neigh, coords, img2CentCell, nNeighbour,&
-        & recPoint, volume)
-    call getCoulombMatrixPeriodic(size(coords0, dim=2), coords, species, nNeighbour,&
-        & neigh%iNeighbour, neigh%neighDist2, img2CentCell, recPoint, gam, rad, alpha, volume, aMat)
+    call getRealSpaceSetup_(latVecs, coords0, alpha, realNeigh, recPoint, volume)
+    call getCoulombMatrixPeriodic(size(coords0, dim=2), coords0, species, realNeigh, recPoint,&
+        & gam, rad, alpha, volume, aMat)
 
   end subroutine getAMat_
 
@@ -335,18 +374,16 @@ contains
     integer, intent(in) :: species(:)
     real(dp), intent(out), optional :: aMatdr(:,:,:), aMatdL(:,:,:)
 
-    type(TNeighbourList) :: neigh
-    real(dp), allocatable :: coords(:,:), recPoint(:,:), dr(:,:,:), dL(:,:,:), trace(:,:)
-    integer, allocatable :: img2CentCell(:), nNeighbour(:)
+    type(TDynNeighList) :: realNeigh
+    real(dp), allocatable :: recPoint(:,:), dr(:,:,:), dL(:,:,:), trace(:,:)
     real(dp) :: volume
     integer :: nAtom
 
     nAtom = size(coords0, dim=2)
-    call getPeriodicSetup_(latVecs, coords0, alpha, neigh, coords, img2CentCell, nNeighbour,&
-        & recPoint, volume)
+    call getRealSpaceSetup_(latVecs, coords0, alpha, realNeigh, recPoint, volume)
     allocate(dr(3, nAtom, nAtom), dL(3, 3, nAtom), trace(3, nAtom))
-    call getCoulombDerivsPeriodic(nAtom, coords, species, nNeighbour, neigh%iNeighbour,&
-        & neigh%neighDist2, img2CentCell, recPoint, alpha, volume, rad, qVec, dr, dL, trace)
+    call getCoulombDerivsPeriodic(nAtom, coords0, species, realNeigh, recPoint, alpha, volume, rad,&
+        & qVec, dr, dL, trace)
     if (present(aMatdr)) aMatdr(:,:,:) = dr
     if (present(aMatdL)) aMatdL(:,:,:) = dL
 
@@ -388,5 +425,54 @@ contains
     @:ASSERT(.not. stat%hasError())
 
   end subroutine getEeqContainer_
+
+
+  !> EEQ charges of the container with the automatic Ewald parameter (tolerance 1e-9) and the given
+  !! real-space cutoff in the input; the neighbour list covers the container's cutoff
+  subroutine getAutoAlphaCharges_(latVecs, coords0, cutoffIn, charges)
+    real(dp), intent(in) :: latVecs(:,:), coords0(:,:), cutoffIn
+    real(dp), intent(out) :: charges(:)
+
+    type(TEeqCont) :: eeq
+    type(TEeqInput) :: input
+    type(TNeighbourList) :: neigh
+    type(TEnvironment) :: env
+    type(TStatus) :: stat
+    real(dp) :: invLat(3, 3), vol, listCutoff
+    real(dp), allocatable :: coords(:,:), cellVec(:,:), rCellVec(:,:)
+    integer, allocatable :: img2CentCell(:), iCellVec(:)
+    integer :: nAtom, nAllAtom
+
+    nAtom = size(coords0, dim=2)
+    input%chi = chiTri
+    input%gam = gamTri
+    input%rad = radTri
+    input%kcn = kcnTri
+    input%nrChrg = 0.0_dp
+    input%parEwald = 0.0_dp
+    input%tolEwald = 1.0e-9_dp
+    input%cutoff = cutoffIn
+    input%cnInput%cnType = cnType%erf
+    input%cnInput%rCutoff = 40.0_dp
+    input%cnInput%maxCN = 8.0_dp
+    input%cnInput%covRad = covRadTri
+    input%cnInput%en = [2.2_dp, 3.0_dp, 2.5_dp]
+    call eeqInit(eeq, input, .false., .true., nAtom, latVecs)
+    listCutoff = eeq%getRCutoff()
+
+    vol = determinant33(latVecs)
+    call invert33(invLat, latVecs, vol)
+    call getCellTranslations(cellVec, rCellVec, latVecs, transpose(invLat), listCutoff)
+    call TNeighbourList_init(neigh, nAtom, 10)
+    allocate(coords(3, nAtom), img2CentCell(nAtom), iCellVec(nAtom))
+    call updateNeighbourList(coords, img2CentCell, iCellVec, neigh, nAllAtom, coords0, listCutoff,&
+        & rCellVec, stat)
+    @:ASSERT(.not. stat%hasError())
+    call TEnvironment_init(env, stdOut=output_unit)
+    call eeq%updateCoords(env, neigh, img2CentCell, coords, speciesTri, stat)
+    @:ASSERT(.not. stat%hasError())
+    call eeq%getCharges(charges)
+
+  end subroutine getAutoAlphaCharges_
 
 end module test_dftb_encharges

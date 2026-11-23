@@ -33,6 +33,12 @@ Fixed
   Ewald parameter; the Coulomb part of the strain derivative of the charges
   had the wrong sign (DFT-D4 stress).
 
+- The real-space part of the Ewald sum of the periodic EEQ charge model
+  (DFT-D4) was cut at the cutoff of the input (40 bohr by default) for any
+  Ewald parameter, which dropped terms for the small automatic Ewald
+  parameter of large cells; it now reaches the real-space cutoff of the
+  Ewald parameter and tolerance.
+
 
 26.1 (2026-11-20)
 =================
