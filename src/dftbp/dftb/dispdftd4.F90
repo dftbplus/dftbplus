@@ -818,7 +818,7 @@ contains
 
 
   !> Energies, derivatives and strain derivatives of the Axilrod-Teller-Muto
-  !> non-additive triple-dipole contribution.
+  !> non-additive triple-dipole contribution of all triples with three sides within the cutoff.
   subroutine threeBodyDispersionGradient(calc, iAtFirst, iAtLast, nNeighbour, &
       & neigh, img2CentCell, species, coords, c6, dc6dq, dc6dcn, dEdq, dEdcn, &
       & energies, gradients, sigma)
@@ -879,10 +879,15 @@ contains
     real(dp) :: dEr, dG12(3), dG13(3), dG23(3), dSr(3, 3), scale
     real(dp) :: dc9dcn1, dc9dcn2, dc9dcn3, dc9dq1, dc9dq2, dc9dq3
 
+    !> Square of the three-body cutoff
+    real(dp) :: cutoff2
+
+    cutoff2 = calc%cutoffThree**2
+
     !$omp parallel do default(none) schedule(runtime) &
     !$omp reduction(+:energies, gradients, sigma, dEdq, dEdcn) &
     !$omp shared(iAtFirst, iAtLast, species, nNeighbour, coords) &
-    !$omp shared(img2CentCell, neigh, c6, dc6dcn, dc6dq, calc) &
+    !$omp shared(img2CentCell, neigh, c6, dc6dcn, dc6dq, calc, cutoff2) &
     !$omp private(iAt1, iSp1, iNeigh2, iNeigh3, iAt2, iAt2f, iAt3, iAt3f, iSp2, iSp3) &
     !$omp private(vec12, vec13, vec23, dist12, dist13, dist23, c6_12, c6_13, c6_23, c9, rr) &
     !$omp private(rc12, rc13, rc23, rc, r2, r1, r3, r5, fdmp, ang, dfdmp, dang, dG12, dG13, dG23) &
@@ -903,6 +908,8 @@ contains
           dist13 = neigh%neighDist2(iNeigh3, iAt1)
           vec23(:) = coords(:, iAt3) - coords(:, iAt2)
           dist23 = sum(vec23**2)
+          ! the neighbour list bounds the sides 12 and 13, the third side is tested here
+          if (dist23 > cutoff2) cycle
 
           c6_12 = c6(iAt2f, iAt1)
           c6_13 = c6(iAt3f, iAt1)
@@ -1225,7 +1232,7 @@ contains
   !! different atoms is visited once, a triple ii, jj, jj' (two images of an atom other than ii)
   !! also once, a triple ii, ii', kk twice (moving either of the two images of ii into the central
   !! cell) and a triple ii, ii', ii" three times. The weight makes every triple count once, in the
-  !! energy and in its derivatives (when every visit is within the cutoff).
+  !! energy and in its derivatives; every visit tests the same three sides against the cutoff.
   !> There is of course the problem that E /= 3 * E/3.0_dp for the ii'i" case,
   !> but numerics won't hit that hard and there are not too many of such triples.
   elemental function tripleScale(ii, jj, kk) result(triple)

@@ -31,6 +31,11 @@ Fixed
   were weighted wrongly in the energy and not weighted at all in the forces
   and the stress.
 
+- Three-body term of DFT-D4: a triple contributes only if all three of its
+  interatomic distances are within CutoffThree, as in the dftd4 library.
+  Before, the third side could reach twice the cutoff, so that the set of
+  triples depended on the atom numbering and on the choice of the cell.
+
 
 26.1 (2026-11-20)
 =================

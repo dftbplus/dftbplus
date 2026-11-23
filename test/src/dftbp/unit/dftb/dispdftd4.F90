@@ -14,6 +14,7 @@ module test_dftb_dispdftd4
   use, intrinsic :: iso_fortran_env, only : output_unit
   use fortuno_serial, only : suite => serial_suite_item, test_list
   use dftbp_common_accuracy, only : dp
+  use dftbp_common_constants, only : Bohr__AA
   use dftbp_common_environment, only : TEnvironment, TEnvironment_init
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_coordnumber, only : cnType, getD3Radius, getElectronegativity
@@ -38,37 +39,49 @@ module test_dftb_dispdftd4
   !> Relative tolerance of the three-body finite-difference checks (of the largest component)
   real(dp), parameter :: atmFdTol = 1.0e-6_dp
 
-  !> Relative tolerance between the three-body energy of a small cell and of its supercell: the two
-  !! truncate triangles with a side beyond the cutoff differently (a few per cent for the cells and
-  !! cutoffs of the test; the miscounted image triples gave about 50 %)
-  real(dp), parameter :: atmTruncTol = 0.08_dp
+  !> Relative tolerance of three-body terms summed in another order (a supercell, the dftd4
+  !! library), of the largest component
+  real(dp), parameter :: atmSumTol = 1.0e-10_dp
+
+  !> Bohr radius (Angstrom) with which the dftd4 library converts its covalent radii (CODATA 2018)
+  real(dp), parameter :: bohrDftd4 = 0.5291772109044924_dp
 
 contains
 
 
-  !> Three-body energy of cells with edges below twice CutoffThree, where triples contain several
-  !! periodic images of one atom: the energy per cell equals that of a supercell without such
-  !! triples (edges above 2 CutoffThree), up to the different truncation of triangles whose third
-  !! side exceeds the cutoff (a few per cent at these cutoffs). Case 1: one atom (all triples are
-  !! images of one atom), case 2: two atoms (all kinds of image triples).
-  $:TEST("atmImageTriplesEnergy")
-    real(dp), allocatable :: coords(:,:), gradients(:,:), superCoords(:,:)
+  !> Three-body energy, gradients and stress of cells with edges below twice CutoffThree, where
+  !! triples contain several periodic images of one atom, equal those of a supercell without such
+  !! triples (edges above 2 CutoffThree): every triple with all three sides within the cutoff counts
+  !! once, whichever of its atoms is in the central cell. Case 1: one atom (all triples are images
+  !! of one atom), cases 2 and 3: two and four atoms (all kinds of image triples).
+  $:TEST("atmImageTriplesSupercell")
+    real(dp), allocatable :: coords(:,:), gSmall(:,:), gSuper(:,:), superCoords(:,:)
     integer, allocatable :: species(:), superSpecies(:)
-    real(dp) :: latVecs(3, 3), superLat(3, 3), stress(3, 3), eSmall, eSuper
-    integer :: iCase
-    real(dp), parameter :: cutThreeCase(2) = [12.0_dp, 10.0_dp]
-    integer, parameter :: nRepCase(2) = [5, 4]
+    real(dp) :: latVecs(3, 3), superLat(3, 3), sSmall(3, 3), sSuper(3, 3), eSmall, eSuper
+    integer :: iCase, iCopy, nAtom, nCopy
+    real(dp), parameter :: cutThreeCase(3) = [12.0_dp, 10.0_dp, 12.0_dp]
+    integer, parameter :: nRepCase(3) = [5, 4, 3]
 
-    do iCase = 1, 2
+    do iCase = 1, 3
       call getSmallCell_(iCase, latVecs, coords, species)
-      call evalAtm_(cutThreeCase(iCase), latVecs, coords, species, eSmall, gradients, stress)
+      call evalAtm_(cutThreeCase(iCase), latVecs, coords, species, eSmall, gSmall, sSmall)
       call makeSupercell_(nRepCase(iCase), latVecs, coords, species, superLat, superCoords,&
           & superSpecies)
-      call evalAtm_(cutThreeCase(iCase), superLat, superCoords, superSpecies, eSuper, gradients,&
-          & stress)
-      eSuper = eSuper / real(nRepCase(iCase)**3, dp)
+      call evalAtm_(cutThreeCase(iCase), superLat, superCoords, superSpecies, eSuper, gSuper,&
+          & sSuper)
+      nAtom = size(coords, dim=2)
+      nCopy = nRepCase(iCase)**3
+      eSuper = eSuper / real(nCopy, dp)
       @:ASSERT(abs(eSuper) > 1.0e-7_dp)
-      @:ASSERT(abs(eSmall - eSuper) <= atmTruncTol * abs(eSuper))
+      @:ASSERT(abs(eSmall - eSuper) <= atmSumTol * abs(eSuper))
+      @:ASSERT(maxval(abs(sSmall - sSuper)) <= atmSumTol * maxval(abs(sSuper)))
+      ! one atom per cell (case 1): no net force
+      if (nAtom > 1) then
+        do iCopy = 1, nCopy
+          @:ASSERT(maxval(abs(gSuper(:, (iCopy - 1) * nAtom + 1 : iCopy * nAtom) - gSmall))&
+              & <= atmSumTol * maxval(abs(gSuper)))
+        end do
+      end if
     end do
   $:END_TEST()
 
@@ -137,7 +150,7 @@ contains
 
 
   !> Reference for the finite-difference checks above: the same checks in a cell with all edges
-  !! above twice CutoffThree (no image triples), which also hold without the image-triple fix
+  !! above twice CutoffThree (no image triples)
   $:TEST("atmLargeCellFiniteDifferences")
     real(dp), allocatable :: coords(:,:), gradients(:,:), gDummy(:,:), coordsDisp(:,:)
     real(dp), allocatable :: superCoords(:,:)
@@ -145,10 +158,10 @@ contains
     real(dp) :: latVecs(3, 3), superLat(3, 3), stress(3, 3), sDummy(3, 3), strain(3, 3)
     real(dp) :: energy, eFd(2), fd, vol
     integer :: iAt, iDir, iSign, ii, jj
-    real(dp), parameter :: hh = 1.0e-4_dp, hs = 1.0e-5_dp, cutThreeLarge = 5.5_dp
+    real(dp), parameter :: hh = 1.0e-4_dp, hs = 1.0e-5_dp, cutThreeLarge = 8.0_dp
 
     call getSmallCell_(2, latVecs, coords, species)
-    call makeSupercell_(2, latVecs, coords, species, superLat, superCoords, superSpecies)
+    call makeSupercell_(3, latVecs, coords, species, superLat, superCoords, superSpecies)
     @:ASSERT(cutoffGap_(superLat, superCoords, [cutThreeLarge, cutCn]) > 10.0_dp * hs * cutCn)
     call evalAtm_(cutThreeLarge, superLat, superCoords, superSpecies, energy, gradients, stress)
     @:ASSERT(maxval(abs(gradients)) > 1.0e-8_dp)
@@ -183,6 +196,63 @@ contains
       end do
     end do
   $:END_TEST()
+
+
+  !> Three-body energy, gradients and virial of small periodic cells against the dftd4 library:
+  !! s9 = 1 minus s9 = 0 of dftd4 4.3.1 (get_dispersion with the PBE parameters of getD4Input_, hard
+  !! cutoffs, coordination number cutoff cutCn, geometry of getSmallCell_ in bohr). The library
+  !! keeps a triple only if all three of its sides are within CutoffThree.
+  $:TEST("atmAgainstDftd4")
+    real(dp), allocatable :: coords(:,:), gradients(:,:)
+    integer, allocatable :: species(:)
+    real(dp) :: latVecs(3, 3), stress(3, 3), energy, vol
+    integer :: iCase
+
+    real(dp), parameter :: cutThreeCase(3) = [12.0_dp, 10.0_dp, 12.0_dp]
+    real(dp), parameter :: eRef(3) = [3.0602490671431237e-05_dp, 2.008514830090305e-04_dp,&
+        & 2.5335881239106628e-04_dp]
+    real(dp), parameter :: sigmaRef(3, 3, 3) = reshape([&
+        & -4.1317107040849408e-05_dp, 0.0_dp, 0.0_dp,&
+        & 0.0_dp, -4.1317107040849408e-05_dp, 0.0_dp,&
+        & 0.0_dp, 0.0_dp, -4.1317107040849408e-05_dp,&
+        & 4.2007364048433915e-05_dp, -6.2439436108140123e-06_dp, -2.3316980689521119e-06_dp,&
+        & -6.2439436108141749e-06_dp, 5.0961140459548915e-05_dp, 4.4397143761400735e-07_dp,&
+        & -2.3316980689520983e-06_dp, 4.4397143761400735e-07_dp, 4.0977595579860804e-05_dp,&
+        & -3.0453067370526422e-04_dp, 9.5608479633207456e-07_dp, 2.3452618824635393e-05_dp,&
+        & 9.5608479633210166e-07_dp, -2.5398290402226832e-04_dp, -7.6433868476257372e-05_dp,&
+        & 2.3452618824635447e-05_dp, -7.6433868476257264e-05_dp, -2.6044961964699284e-04_dp],&
+        & [3, 3, 3])
+    real(dp), parameter :: gradRef2(3, 2) = reshape([&
+        & 9.539839335274546e-06_dp, 1.1326396749729729e-06_dp, 2.4234326703094793e-06_dp,&
+        & -9.539839335274546e-06_dp, -1.1326396749728644e-06_dp, -2.4234326703094793e-06_dp],&
+        & [3, 2])
+    real(dp), parameter :: gradRef3(3, 4) = reshape([&
+        & -1.7443790426026933e-06_dp, 1.7127544786415396e-07_dp, 8.5679638558370132e-07_dp,&
+        & -7.5206670245261579e-06_dp, 2.0986068120039728e-06_dp, -9.9571632455193427e-07_dp,&
+        & 8.4401036396795822e-06_dp, -1.1971092947256429e-06_dp, -2.3620401015210372e-07_dp,&
+        & 8.2494242744932323e-07_dp, -1.0727729651424669e-06_dp, 3.7512394912033158e-07_dp],&
+        & [3, 4])
+
+    do iCase = 1, 3
+      call getSmallCell_(iCase, latVecs, coords, species)
+      call evalAtm_(cutThreeCase(iCase), latVecs, coords, species, energy, gradients, stress)
+      vol = abs(determinant33(latVecs))
+      @:ASSERT(abs(energy - eRef(iCase)) <= atmSumTol * abs(eRef(iCase)))
+      ! dftd4 virial = -stress * volume
+      @:ASSERT(maxval(abs(-stress * vol - sigmaRef(:,:, iCase)))&
+          & <= atmSumTol * maxval(abs(sigmaRef(:,:, iCase))))
+      select case (iCase)
+      case (1)
+        ! one atom per cell: no net force
+        @:ASSERT(maxval(abs(gradients)) <= atmSumTol * maxval(abs(sigmaRef(:,:, iCase))))
+      case (2)
+        @:ASSERT(maxval(abs(gradients - gradRef2)) <= atmSumTol * maxval(abs(gradRef2)))
+      case (3)
+        @:ASSERT(maxval(abs(gradients - gradRef3)) <= atmSumTol * maxval(abs(gradRef3)))
+      end select
+    end do
+  $:END_TEST()
+
 
   function tests()
     type(test_list) :: tests
@@ -280,8 +350,9 @@ contains
   end subroutine makeSupercell_
 
 
-  !> Small cells (edges below CutoffThree): one O atom on a simple cubic lattice (case 1), and an O
-  !! and a P atom at general positions in a triclinic cell (case 2)
+  !> Small cells (edges below CutoffThree): one O atom on a simple cubic lattice (case 1), an O and
+  !! a P atom at general positions in a triclinic cell (case 2), and H, O, P, O at general positions
+  !! in a triclinic cell (case 3)
   subroutine getSmallCell_(iCase, latVecs, coords, species)
     integer, intent(in) :: iCase
     real(dp), intent(out) :: latVecs(3, 3)
@@ -296,6 +367,13 @@ contains
       latVecs(3, 3) = 5.13_dp
       coords = reshape([0.0_dp, 0.0_dp, 0.0_dp], [3, 1])
       species = [2]
+    case (3)
+      latVecs(:, 1) = [8.3_dp, 0.0_dp, 0.0_dp]
+      latVecs(:, 2) = [-0.6_dp, 8.9_dp, 0.0_dp]
+      latVecs(:, 3) = [0.4_dp, -0.7_dp, 8.1_dp]
+      coords = reshape([0.2_dp, 0.1_dp, -0.3_dp, 1.9_dp, 0.4_dp, 0.5_dp, 4.6_dp, 4.1_dp, 3.9_dp,&
+          & 3.5_dp, 6.8_dp, 6.2_dp], [3, 4])
+      species = [1, 2, 3, 2]
     case default
       latVecs(:, 1) = [6.2_dp, 0.0_dp, 0.0_dp]
       latVecs(:, 2) = [0.45_dp, 6.6_dp, 0.0_dp]
@@ -352,7 +430,8 @@ contains
   end subroutine evalD4Geo_
 
 
-  !> D4 input of the tests: EEQ charges, the test cell's species, given s9 and three-body cutoff
+  !> D4 input of the tests: EEQ charges, the test cell's species, given s9 and three-body cutoff,
+  !! the radii and electronegativities of the coordination number of the dftd4 library
   subroutine getD4Input_(s9, cutThreeIn, inp)
     real(dp), intent(in) :: s9, cutThreeIn
     type(TDispDftD4Inp), intent(out) :: inp
@@ -368,7 +447,7 @@ contains
     inp%cnInput%cnType = cnType%cov
     inp%cnInput%rCutoff = cutCn
     inp%cnInput%maxCN = 0.0_dp
-    inp%cnInput%covRad = getD3Radius(namesTest)
+    inp%cnInput%covRad = getD3Radius(namesTest) * Bohr__AA / bohrDftd4
     inp%cnInput%en = getElectronegativity(namesTest)
     allocate(inp%eeqInput)
     inp%eeqInput%nrChrg = 0.0_dp
