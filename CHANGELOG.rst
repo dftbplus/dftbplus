@@ -26,6 +26,11 @@ Changed
 Fixed
 -----
 
+- Three-body (ATM) term of DFT-D4 in periodic systems with a cell edge below
+  twice the three-body cutoff: triples containing periodic images of one atom
+  were weighted wrongly in the energy and not weighted at all in the forces
+  and the stress.
+
 
 26.1 (2026-11-20)
 =================

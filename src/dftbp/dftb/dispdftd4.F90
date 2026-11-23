@@ -876,7 +876,7 @@ contains
     real(dp) :: vec12(3), vec13(3), vec23(3), dist12, dist13, dist23
     real(dp) :: c9, c6_12, c6_13, c6_23, rc12, rc13, rc23, rc
     real(dp) :: r1, r2, r3, r5, rr, fdmp, dfdmp, ang, dang
-    real(dp) :: dEr, dG12(3), dG13(3), dG23(3), dSr(3, 3)
+    real(dp) :: dEr, dG12(3), dG13(3), dG23(3), dSr(3, 3), scale
     real(dp) :: dc9dcn1, dc9dcn2, dc9dcn3, dc9dq1, dc9dq2, dc9dq3
 
     !$omp parallel do default(none) schedule(runtime) &
@@ -886,7 +886,7 @@ contains
     !$omp private(iAt1, iSp1, iNeigh2, iNeigh3, iAt2, iAt2f, iAt3, iAt3f, iSp2, iSp3) &
     !$omp private(vec12, vec13, vec23, dist12, dist13, dist23, c6_12, c6_13, c6_23, c9, rr) &
     !$omp private(rc12, rc13, rc23, rc, r2, r1, r3, r5, fdmp, ang, dfdmp, dang, dG12, dG13, dG23) &
-    !$omp private(dEr, dSr, dc9dcn1, dc9dcn2, dc9dcn3, dc9dq1, dc9dq2, dc9dq3)
+    !$omp private(dEr, dSr, dc9dcn1, dc9dcn2, dc9dcn3, dc9dq1, dc9dq2, dc9dq3, scale)
     do iAt1 = iAtFirst, iAtLast
       iSp1 = species(iAt1)
       do iNeigh2 = 1, nNeighbour(iAt1)
@@ -945,7 +945,13 @@ contains
               & - 5.0_dp * (dist13 - dist12)**2 * (dist13 + dist12)) / r5
           dG23(:) = calc%s9 * c9 * (-dang * fdmp + ang * dfdmp) / dist23 * vec23
 
-          dEr = calc%s9 * rr * c9 * tripleScale(iAt1, iAt2f, iAt3f)
+          ! weight of this visit of the triple (several periodic images of one atom), for the
+          ! energy and its derivatives alike
+          scale = tripleScale(iAt1, iAt2f, iAt3f)
+          dEr = calc%s9 * rr * c9 * scale
+          dG12(:) = scale * dG12
+          dG13(:) = scale * dG13
+          dG23(:) = scale * dG23
           energies(iAt1) = energies(iAt1) - dEr / 3.0_dp
           energies(iAt2f) = energies(iAt2f) - dEr / 3.0_dp
           energies(iAt3f) = energies(iAt3f) - dEr / 3.0_dp
@@ -1210,12 +1216,18 @@ contains
   end function weightCN
 
 
-  !> Logic exercise to distribute a triple energy to atomwise energies.
+  !> Weight of one visit of an atom triple in the three-body loop.
   !>
-  !> The logic problem is outsourced to this routine to determine the factor
-  !> based on the three indices so code doesn't look too overloaded.
+  !! The loop runs over the atoms ii of the central cell and over unordered pairs of their
+  !! neighbours (jj, kk are the central-cell atoms of these neighbours). The neighbour list holds
+  !! each pair once, in the list of its atom with the lower index, and the periodic images of an
+  !! atom in both directions in the list of the atom itself; so ii <= jj, kk. A triple of three
+  !! different atoms is visited once, a triple ii, jj, jj' (two images of an atom other than ii)
+  !! also once, a triple ii, ii', kk twice (moving either of the two images of ii into the central
+  !! cell) and a triple ii, ii', ii" three times. The weight makes every triple count once, in the
+  !! energy and in its derivatives (when every visit is within the cutoff).
   !> There is of course the problem that E /= 3 * E/3.0_dp for the ii'i" case,
-  !> but numerics won't hit that hard and there are not to many of such triples.
+  !> but numerics won't hit that hard and there are not too many of such triples.
   elemental function tripleScale(ii, jj, kk) result(triple)
 
     !> Atom indices
@@ -1226,20 +1238,18 @@ contains
 
     if (ii == jj) then
       if (ii == kk) then
-        ! ii'i" -> 1/6
-        triple = 1.0_dp/6.0_dp
+        ! ii'i" -> visited three times
+        triple = 1.0_dp/3.0_dp
       else
-        ! ii'j -> 1/2
+        ! ii'k -> visited twice
         triple = 0.5_dp
       end if
+    else if (ii == kk) then
+      ! iji' -> visited twice
+      triple = 0.5_dp
     else
-      if (ii /= kk .and. jj /= kk) then
-        ! ijk -> 1 (full)
-        triple = 1.0_dp
-      else
-        ! ijj' and iji' -> 1/2
-        triple = 0.5_dp
-      end if
+      ! ijk and ijj' -> visited once
+      triple = 1.0_dp
     end if
 
   end function tripleScale
