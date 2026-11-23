@@ -26,6 +26,12 @@ Changed
 Fixed
 -----
 
+- The automatic Ewald parameter (no EwaldParameter given, also in the EEQ
+  model of DFT-D4) stopped at the first midpoint of its search bracket
+  instead of the root of its rule: up to 44 % off and jumping with the
+  size of the cell. It is now bisected to the root; results change within
+  the Ewald tolerance.
+
 
 26.1 (2026-11-20)
 =================

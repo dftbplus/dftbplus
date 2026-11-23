@@ -25,6 +25,9 @@ module test_dftb_coulomb
   private
   public :: tests
 
+  !> Relative accuracy required of the automatic Ewald parameter
+  real(dp), parameter :: alphaRelTol = 1.0e-10_dp
+
 contains
 
 
@@ -195,6 +198,44 @@ contains
   $:END_TEST()
 
 
+  !> Automatic Ewald parameter of cubic cells: the root of the rule that balances the decline of the
+  !! real and reciprocal space terms, alpha L = 2.531962828975914 for any edge L (references
+  !! computed independently by bisection with erfc of the Python standard library)
+  $:TEST("autoEwaldCubic")
+    real(dp), parameter :: edges(3) = [20.0_dp, 45.29848_dp, 101.383_dp]
+    real(dp), parameter :: alphaRef(3) = [0.12659814144879572_dp, 0.05589509469138731_dp,&
+        & 0.024974234624896823_dp]
+    integer :: ii
+
+    do ii = 1, size(edges)
+      @:ASSERT(abs(getAutoEwaldAlpha_(spread(edges(ii), 1, 3)) / alphaRef(ii) - 1.0_dp)&
+          & < alphaRelTol)
+    end do
+  $:END_TEST()
+
+
+  !> Automatic Ewald parameter of an orthorhombic cell (shortest reciprocal vector from the longest
+  !! edge, shortest lattice vector the shortest edge)
+  $:TEST("autoEwaldOrthorhombic")
+    real(dp), parameter :: alphaRef = 0.06705452994738523_dp
+
+    @:ASSERT(abs(getAutoEwaldAlpha_([30.0_dp, 36.0_dp, 48.0_dp]) / alphaRef - 1.0_dp)&
+        & < alphaRelTol)
+  $:END_TEST()
+
+
+  !> The automatic Ewald parameter follows the size of the cell smoothly (alpha L is constant for
+  !! cubic cells): no jumps as the cell changes
+  $:TEST("autoEwaldScaling")
+    real(dp), parameter :: edge = 45.29848_dp, scale = 1.001_dp
+    real(dp) :: alpha0, alpha1
+
+    alpha0 = getAutoEwaldAlpha_(spread(edge, 1, 3))
+    alpha1 = getAutoEwaldAlpha_(spread(scale * edge, 1, 3))
+    @:ASSERT(abs(scale * alpha1 / alpha0 - 1.0_dp) < alphaRelTol)
+  $:END_TEST()
+
+
   function tests()
     type(test_list) :: tests
 
@@ -206,6 +247,37 @@ contains
     $:STOP_ON_MISSING_TEST_ITEMS()
 
   end function tests
+
+
+  !> Automatic Ewald parameter of the Coulomb calculator for an orthorhombic cell
+  function getAutoEwaldAlpha_(edges) result(alpha)
+
+    !> Edges of the cell
+    real(dp), intent(in) :: edges(3)
+
+    !> Ewald parameter
+    real(dp) :: alpha
+
+    type(TCoulombInput) :: input
+    type(TCoulomb) :: coulomb
+    type(TEnvironment) :: env
+    real(dp) :: latVecs(3, 3), recVecs(3, 3)
+    integer :: ii
+
+    input%ewaldAlpha = 0.0_dp
+    input%tolEwald = 1.0e-9_dp
+    input%boundaryCond = boundaryCondsEnum%pbc3d
+    latVecs(:,:) = 0.0_dp
+    recVecs(:,:) = 0.0_dp
+    do ii = 1, 3
+      latVecs(ii, ii) = edges(ii)
+      recVecs(ii, ii) = 2.0_dp * pi / edges(ii)
+    end do
+    call TCoulomb_init(coulomb, input, env, 1)
+    call coulomb%updateLatVecs(latVecs, recVecs, product(edges))
+    alpha = coulomb%alpha
+
+  end function getAutoEwaldAlpha_
 
 
 end module test_dftb_coulomb

@@ -305,7 +305,7 @@ contains
     recVecs(:, :) = 2.0_dp * pi * transpose(recVecs)
 
     if (this%tAutoEwald) then
-      this%parEwald = getOptimalAlphaEwald(latVecs, recVecs, this%vol, this%tolEwald)
+      this%parEwald = getOptimalAlphaEwald(latVecs, recVecs, this%vol)
     end if
     maxGEwald = getMaxGEwald(this%parEwald, this%vol, this%tolEwald)
     call getLatticePoints(this%recPoint, recVecs, latVecs/(2.0_dp*pi), maxGEwald,&

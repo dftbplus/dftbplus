@@ -348,7 +348,7 @@ contains
     @:ASSERT(all(shape(latVecs) == shape(this%latVecs_)))
 
     if (this%autoEwald_) then
-      this%alpha = getOptimalAlphaEwald(latVecs, recVecs, volume, this%tolEwald_)
+      this%alpha = getOptimalAlphaEwald(latVecs, recVecs, volume)
     end if
     maxREwald = getMaxREwald(this%alpha, this%tolEwald_)
     call this%neighList_%updateCutoff(maxREwald)
@@ -1819,9 +1819,9 @@ contains
 
 
   !> Get optimal alpha-parameter for the Ewald summation by finding alpha, where decline of real and
-  !! reciprocal part of Ewald are equal.
+  !! reciprocal part of Ewald are equal (root of diffRecReal, found by bisection to round-off).
   !! The function stops, if the optimal alpha cannot be found.
-  function getOptimalAlphaEwald(latVec, recVec, volume, tolerance) result(alpha)
+  function getOptimalAlphaEwald(latVec, recVec, volume) result(alpha)
 
     !> Lattice vectors
     real(dp), intent(in) :: latVec(:,:)
@@ -1832,14 +1832,16 @@ contains
     !> Volume of the unit cell
     real(dp), intent(in) :: volume
 
-    !> Tolerance for difference in real and rec. part
-    real(dp), intent(in) :: tolerance
-
     !> Optimal alpha
     real(dp) :: alpha
 
     real(dp) :: alphaLeft, alphaRight
     real(dp), parameter :: alphaInit = 1.0e-8_dp
+
+    !> Relative width of the bracket at which the bisection stops, and its maximal number of steps
+    !! (from the factor-2 bracket of the doubling search)
+    real(dp), parameter :: relWidth = 1.0e-14_dp
+    integer, parameter :: maxBisection = 60
 
     real(dp) :: minG, minR, diff
     integer :: iIter
@@ -1847,15 +1849,16 @@ contains
     character(len=100) :: errorString
 
     @:ASSERT(volume > 0.0_dp)
-    @:ASSERT(tolerance > 0.0_dp)
 
     minG = sqrt(minval(sum(recVec**2, dim=1)))
     minR = sqrt(minval(sum(latVec**2, dim=1)))
 
+    ! diffRecReal < 0 for small alpha (real-space drop dominates), > 0 for large alpha: double
+    ! alpha until the sign changes
     iError = 0
     alpha = alphaInit
     diff = diffRecReal(alpha, minG, minR, volume)
-    do while (diff < -tolerance .and. alpha <= huge(1.0_dp))
+    do while (diff < 0.0_dp .and. alpha <= huge(1.0_dp))
       alpha = 2.0_dp * alpha
       diff = diffRecReal(alpha, minG, minR, volume)
     end do
@@ -1867,37 +1870,26 @@ contains
 
     if (iError == 0) then
       alphaLeft = 0.5_dp * alpha
-      do while (diff < tolerance .and. alpha <= huge(1.0_dp))
-        alpha = 2.0_dp * alpha
-        diff = diffRecReal(alpha, minG, minR, volume)
-      end do
-      if (alpha > huge(1.0_dp)) then
-        iError = 3
-      end if
-    end if
-
-    if (iError == 0) then
       alphaRight = alpha
-      alpha = (alphaLeft + alphaRight) / 2.0
       iIter = 0
-      diff = diffRecReal(alpha, minG, minR, volume)
-      do while (abs(diff) > tolerance .and. iIter <= nSearchIter)
-        if (diff < 0) then
+      do while (alphaRight - alphaLeft > relWidth * alphaRight)
+        iIter = iIter + 1
+        if (iIter > maxBisection) then
+          iError = 4
+          exit
+        end if
+        alpha = 0.5_dp * (alphaLeft + alphaRight)
+        diff = diffRecReal(alpha, minG, minR, volume)
+        if (diff < 0.0_dp) then
           alphaLeft = alpha
         else
           alphaRight = alpha
         end if
-        alpha = (alphaLeft + alphaRight) / 2.0
-        diff = diffRecReal(alpha, minG, minR, volume)
-        iIter = iIter + 1
       end do
-      if (iIter > nSearchIter) then
-        iError = 4
-      end if
+      alpha = 0.5_dp * (alphaLeft + alphaRight)
     end if
 
     if (iError /= 0) then
-      ! alpha = exp(-0.310104 * log(volume) + 0.786382) / 2.0
 99000 format ('Failure in determining optimal alpha for Ewaldsum.', ' Error code: ',I3)
       write(errorString, 99000) iError
       call error(errorString)
