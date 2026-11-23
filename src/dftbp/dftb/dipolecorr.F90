@@ -133,7 +133,7 @@ contains
     call ensureCorrRequirements(this, errStatus, latvecs=latVecs)
     @:PROPAGATE_ERROR(errStatus)
     this%cellHeight_ = latVecs(this%iNormalComp, this%iNormalVec)
-    this%cellVol_ = determinant33(latVecs)
+    this%cellVol_ = abs(determinant33(latVecs))
 
   end subroutine TDipoleCorr_updateLatVecs
 

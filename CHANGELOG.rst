@@ -33,6 +33,10 @@ Fixed
   second lattice vector was refused. Lattice vectors changed during a run
   (geometry driver, API) are checked the same way.
 
+- DipoleCorrection: for left-handed lattice vectors (negative
+  determinant, e.g. a1 and a2 swapped, or the slab normal pointing along
+  -z) the correction was applied with the opposite sign.
+
 
 26.1 (2026-11-20)
 =================
