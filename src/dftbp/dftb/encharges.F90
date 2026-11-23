@@ -31,6 +31,11 @@ module dftbp_dftb_encharges
   public :: TEeqCont, TEeqInput, init
   public :: getEEQcharges
 
+#:if WITH_UNIT_TESTS
+  ! NOTE: these entries are public only for unit testing purposes. Do not call them from outside.
+  public :: getCoulombMatrixPeriodic, getCoulombDerivsPeriodic
+#:endif
+
   real(dp), parameter :: sqrtpi = sqrt(pi)
   real(dp), parameter :: sqrt2pi = sqrt(2.0_dp/pi)
 
@@ -132,7 +137,7 @@ module dftbp_dftb_encharges
     !> Derivative of partial charges w.r.t. coordinates
     real(dp), allocatable :: dqdr(:, :, :)
 
-    !> Derivative of partial charges w.r.t. strain deformations
+    !> Negative derivative of partial charges w.r.t. strain deformations (stress sign convention)
     real(dp), allocatable :: dqdL(:, :, :)
 
   contains
@@ -268,6 +273,13 @@ contains
     integer, allocatable :: nNeigh(:)
 
     call this%cnCont%updateCoords(env, neigh, img2CentCell, coords, species)
+
+    ! getEEQCharges adds to the energy related quantities
+    if (allocated(this%energies)) then
+      this%energies(:) = 0.0_dp
+      this%gradients(:,:) = 0.0_dp
+      this%stress(:,:) = 0.0_dp
+    end if
 
     allocate(nNeigh(this%nAtom))
     call getNrOfNeighboursForAll(env%stdOut, nNeigh, neigh, this%cutoff)
@@ -678,7 +690,7 @@ contains
     !> Contains the derivative on exit.
     real(dp), intent(out) :: aMatdr(:, :, :)
 
-    !> Contains the strain derivative on exit.
+    !> Contains the strain derivative of A q, +d(A q)/de, on exit.
     real(dp), intent(out) :: aMatdL(:, :, :)
 
     !> Contains the `trace' derivative on exit.
@@ -723,19 +735,25 @@ contains
     real(dp), intent(inout) :: aMat(:, :)
 
     integer :: iAt1, iAt2f
-    real(dp) :: vec(3), rTerm
+    real(dp) :: vec(3), rTerm, selfTerm
 
     @:ASSERT(volume > 0.0_dp)
+
+    ! Diagonal (E = 1/2 q^T A q): reciprocal sum at r = 0 and background, each entering once,
+    ! minus the atom's own L = 0 term contained in the reciprocal sum,
+    ! lim_{r->0} erf(alpha r) / r = 2 alpha / sqrt(pi)
+    selfTerm = ewaldReciprocal([0.0_dp, 0.0_dp, 0.0_dp], recPoint, alpha, volume)&
+        & - pi / (volume * alpha**2) - 2.0_dp * alpha / sqrtpi
 
     ! Reciprocal space part of the Ewald sum.
     ! Workaround:nagfor 7.0 with combined DO and PARALLEL
     !$omp parallel do default(none) shared(aMat)&
-    !$omp& shared(nAtom, alpha, volume, coords, recPoint)&
+    !$omp& shared(nAtom, alpha, volume, coords, recPoint, selfTerm)&
     !$omp& private(iAt2f, vec, rTerm)&
     !$omp& schedule(runtime)
     do iAt1 = 1, nAtom
-      aMat(iAt1, iAt1) = aMat(iAt1, iAt1) - alpha / sqrt(pi) + pi / (volume * alpha**2)
-      do iAt2f = iAt1, nAtom
+      aMat(iAt1, iAt1) = aMat(iAt1, iAt1) + selfTerm
+      do iAt2f = iAt1 + 1, nAtom
         vec(:) = coords(:, iAt1)-coords(:, iAt2f)
         rTerm = ewaldReciprocal(vec, recPoint, alpha, volume) - pi / (volume * alpha**2)
         !$omp atomic
@@ -875,8 +893,12 @@ contains
         rTerm = (erfwrap(eta12 * dist) - erfwrap(alpha * dist)) / dist
         !$omp atomic
         aMat(iAt2f, iAt1) = aMat(iAt2f, iAt1) + rTerm
-        !$omp atomic
-        aMat(iAt1, iAt2f) = aMat(iAt1, iAt2f) + rTerm
+        ! The neighbour list contains both images +L and -L of the atom itself, so its diagonal
+        ! element receives each image once already
+        if (iAt2f /= iAt1) then
+          !$omp atomic
+          aMat(iAt1, iAt2f) = aMat(iAt1, iAt2f) + rTerm
+        end if
       end do
     end do
     !$OMP END PARALLEL DO
@@ -1036,7 +1058,8 @@ contains
     !> Derivative of the CN with respect to the Cartesian coordinates.
     real(dp), intent(in) :: dcndr(:, :, :)
 
-    !> Derivative of the CN with respect to strain deformations.
+    !> Negative derivative of the CN with respect to strain deformations, -dCN/de (stress sign
+    !! convention, as returned by TCNCont).
     real(dp), intent(in) :: dcndL(:, :, :)
 
     !> Status of operation
@@ -1057,7 +1080,8 @@ contains
     !> Derivative of partial charges w.r.t. cartesian coordinates.
     real(dp), intent(out), optional :: dqdr(:, :, :)
 
-    !> Derivative of partial charges w.r.t. strain deformations.
+    !> Negative derivative of partial charges w.r.t. strain deformations, -dq/de (stress sign
+    !! convention).
     real(dp), intent(out), optional :: dqdL(:, :, :)
 
     real(dp), parameter :: small = 1.0e-14_dp
@@ -1124,9 +1148,19 @@ contains
     if (tPeriodic) then
       call getCoulombDerivsPeriodic(nAtom, coords, species, nNeighbour, iNeighbour, neighDist2,&
           & img2CentCell, recPoint, alpha, volume, rad, qVec, aMatdr, aMatdL, aTrace)
+      ! aMatdL holds +d(A q)/de, while dcndL, dqdL and the stress follow the stress sign convention
+      ! (-d/de)
+      aMatdL(:,:,:) = -aMatdL
     else
       call getCoulombDerivsCluster(nAtom, coords, species, rad, qVec, aMatdr, aTrace)
+      aMatdL(:,:,:) = 0.0_dp
     end if
+
+    if (present(stress)) then
+      ! Coulomb part of -dE/de = -1/2 q^T dA/de q + q^T dx/de
+      call gemv(stress, aMatdL, qVec, alpha=0.5_dp, beta=1.0_dp)
+    end if
+
     do iAt1 = 1, nAtom
       aMatdr(:, :, iAt1) = aMatdr(:, :, iAt1) + dcndr(:, :, iAt1) * xFac(iAt1)
       aMatdL(:, :, iAt1) = aMatdL(:, :, iAt1) + dcndL(:, :, iAt1) * xFac(iAt1)
@@ -1137,7 +1171,8 @@ contains
     end if
 
     if (present(stress)) then
-      call gemv(stress, aMatdL, qVec, beta=1.0_dp)
+      ! CN part of -dE/de, dcndL * xFac = +dx/de
+      call gemv(stress, dcndL, xFac * qVec(:nAtom), beta=1.0_dp)
     end if
 
     do iAt1 = 1, nAtom

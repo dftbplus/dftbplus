@@ -26,6 +26,13 @@ Changed
 Fixed
 -----
 
+- The EEQ charge model (charges of DFT-D4) in periodic systems: the diagonal
+  of the Ewald-summed interaction matrix counted the reciprocal self term
+  twice, missed the term -2 alpha/sqrt(pi) and counted the periodic images of
+  the atom itself twice, so that charges, energies and forces depended on the
+  Ewald parameter; the Coulomb part of the strain derivative of the charges
+  had the wrong sign (DFT-D4 stress).
+
 
 26.1 (2026-11-20)
 =================
