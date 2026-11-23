@@ -54,6 +54,12 @@ Fixed
   representation, so the next SCC cycle started inconsistently (more SCC
   iterations, a different result if the iterations are limited).
 
+- The stress tensor of net-charged periodic SCC calculations lacked the
+  strain derivative of the neutralising background of the Ewald sum
+  (whose energy, -pi Q^2 / (2 V alpha^2), is included): the stress
+  depended on the Ewald parameter and its diagonal was off by
+  pi Q^2 / (2 V^2 alpha^2). Neutral systems are not affected.
+
 
 26.1 (2026-11-20)
 =================

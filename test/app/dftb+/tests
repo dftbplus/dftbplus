@@ -432,6 +432,7 @@ geoopt/H2O_fire                        #? MPI_PROCS <= 1
 md/Si_8_NHC_restart                    #? MPI_PROCS <= 1
 non-scc/GaAs_2                         #? MPI_PROCS <= 1
 scc/GaAs_2                             #? MPI_PROCS <= 1
+scc/GaAs_2_charged                     #? MPI_PROCS <= 1
 scc/GaAs_2_customU                     #? MPI_PROCS <= 1
 spinorbit/Fe2_dual                     #? MPI_PROCS <= 2
 spinorbit/Fe2_dual_field               #? MPI_PROCS <= 2
