@@ -26,6 +26,11 @@ Changed
 Fixed
 -----
 
+- The gradient of the electrostatic potential of the atomic charges (API
+  getElStatPotential with gradients) read past the charge array for
+  periodic systems, as the positions passed include the periodic images:
+  undefined results, or an abort in builds with bounds checking.
+
 
 26.1 (2026-11-20)
 =================
