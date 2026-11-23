@@ -33,6 +33,11 @@ Fixed
   Ewald parameter; the Coulomb part of the strain derivative of the charges
   had the wrong sign (DFT-D4 stress).
 
+- EEQ electrostatic energy of charged systems (not requested by DFT-D4): the
+  atom resolved energies contained the Lagrange multiplier of the charge
+  constraint, and the strain derivative missed the volume dependence of the
+  neutralising background of periodic cells.
+
 
 26.1 (2026-11-20)
 =================

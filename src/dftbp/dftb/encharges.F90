@@ -21,6 +21,7 @@ module dftbp_dftb_encharges
   use dftbp_dftb_coulomb, only : derivStressEwaldRec, ewaldReciprocal, getMaxGEwald,&
       & getOptimalAlphaEwald
   use dftbp_dftb_periodic, only : getLatticePoints, getNrOfNeighboursForAll, TNeighbourList
+  use dftbp_extlibs_blas, only : dsymv
   use dftbp_math_blasroutines, only : gemm, gemv, hemv
   use dftbp_math_errorfunction, only : erfwrap
   use dftbp_math_matrixops, only : symmatinv
@@ -1137,9 +1138,14 @@ contains
     qVec(:) = 0.0_dp
     call hemv(qVec, aInv, xVec)
 
-    ! Step 4: return atom resolved energies if requested, xVec is scratch
+    ! Step 4: return atom resolved energies if requested, xVec is scratch. E = 1/2 q^T A q - x^T q
+    ! with the atom block of A only: the Lagrange multiplier of the charge constraint (last element
+    ! of qVec) is not part of the energy (its term, multiplier * total charge / 2, would vanish only
+    ! for a neutral system)
     if (present(energies)) then
-      call hemv(xVec, aMat, qVec, alpha=0.5_dp, beta=-1.0_dp)
+      ! the atom block in place (leading dimension nDim): the section aMat(:nAtom, :nAtom) is not
+      ! contiguous and would be copied for the BLAS call
+      call dsymv('L', nAtom, 0.5_dp, aMat, nDim, qVec, 1, -1.0_dp, xVec, 1)
       energies(:) = energies(:) + xVec(:nAtom) * qVec(:nAtom)
     end if
     deallocate(xVec) ! free xVec to avoid using it later
@@ -1159,6 +1165,15 @@ contains
     if (present(stress)) then
       ! Coulomb part of -dE/de = -1/2 q^T dA/de q + q^T dx/de
       call gemv(stress, aMatdL, qVec, alpha=0.5_dp, beta=1.0_dp)
+      if (tPeriodic) then
+        ! Neutralising background -pi / (V alpha^2) in every element of A (aMatdL leaves it out, as
+        ! it shifts all potentials alike and does not change the charges): its energy
+        ! -pi Q^2 / (2 V alpha^2), Q = sum_i q_i, changes with the volume, -dE/de = -E (unit matrix)
+        tmp = -0.5_dp * pi / (volume * alpha**2) * sum(qVec(:nAtom))**2
+        do ii = 1, 3
+          stress(ii, ii) = stress(ii, ii) + tmp
+        end do
+      end if
     end if
 
     do iAt1 = 1, nAtom

@@ -217,46 +217,14 @@ contains
   !> Derivatives of the EEQ electrostatic energy of the container: gradient dE/dR and, in the stress
   !! convention of DFTB+, the negative strain derivative -dE/de, against central finite differences.
   $:TEST("containerEnergyDerivatives")
-    real(dp), parameter :: hh = 1.0e-4_dp
-    type(TEeqCont) :: eeq
-    real(dp) :: grad(3, 4), sigma(3, 3), coords(3, 4), strain(3, 3), energies(4), eFd(2)
-    integer :: iAt, ic, ii, jj, iSign
+    call checkEnergyDerivatives_(0.0_dp)
+  $:END_TEST()
 
-    call getEeqContainer_(latTri, coordsTri, .true., eeq)
-    grad(:,:) = 0.0_dp
-    call eeq%addGradients(grad)
-    sigma(:,:) = 0.0_dp
-    call eeq%addStress(sigma)
 
-    do iAt = 1, size(coordsTri, dim=2)
-      do ic = 1, 3
-        do iSign = 1, 2
-          coords(:,:) = coordsTri
-          coords(ic, iAt) = coords(ic, iAt) + real(3 - 2 * iSign, dp) * hh
-          call getEeqContainer_(latTri, coords, .true., eeq)
-          energies(:) = 0.0_dp
-          call eeq%getEnergies(energies)
-          eFd(iSign) = sum(energies)
-        end do
-        @:ASSERT(abs((eFd(1) - eFd(2)) / (2.0_dp * hh) - grad(ic, iAt)) < 1.0e-8_dp)
-      end do
-    end do
-
-    do ii = 1, 3
-      do jj = ii, 3
-        do iSign = 1, 2
-          strain(:,:) = unity
-          strain(ii, jj) = strain(ii, jj) + 0.5_dp * real(3 - 2 * iSign, dp) * hh
-          strain(jj, ii) = strain(jj, ii) + 0.5_dp * real(3 - 2 * iSign, dp) * hh
-          call getEeqContainer_(matmul(strain, latTri), matmul(strain, coordsTri), .true., eeq)
-          energies(:) = 0.0_dp
-          call eeq%getEnergies(energies)
-          eFd(iSign) = sum(energies)
-        end do
-        @:ASSERT(abs(-(eFd(1) - eFd(2)) / (2.0_dp * hh) - 0.5_dp * (sigma(ii, jj) + sigma(jj, ii)))&
-            & < 1.0e-8_dp)
-      end do
-    end do
+  !> Energy derivatives of the container for a charged cell: the neutralising background of the
+  !! Ewald sum, -pi Q^2 / (2 V alpha^2), depends on the volume.
+  $:TEST("containerEnergyDerivativesCharged")
+    call checkEnergyDerivatives_(0.6_dp)
   $:END_TEST()
 
 
@@ -352,11 +320,65 @@ contains
 
   end subroutine getDerivs_
 
+
+  !> Gradient dE/dR and negative strain derivative -dE/de of the EEQ energy of the container
+  !! (cell of the given total charge) against central finite differences
+  subroutine checkEnergyDerivatives_(charge)
+    real(dp), intent(in) :: charge
+
+    real(dp), parameter :: hh = 1.0e-4_dp
+    type(TEeqCont) :: eeq
+    real(dp) :: grad(3, 4), sigma(3, 3), coords(3, 4), strain(3, 3), energies(4), eFd(2)
+    integer :: iAt, ic, ii, jj, iSign
+
+    call getEeqContainer_(latTri, coordsTri, .true., eeq, charge)
+    grad(:,:) = 0.0_dp
+    call eeq%addGradients(grad)
+    sigma(:,:) = 0.0_dp
+    call eeq%addStress(sigma)
+
+    do iAt = 1, size(coordsTri, dim=2)
+      do ic = 1, 3
+        do iSign = 1, 2
+          coords(:,:) = coordsTri
+          coords(ic, iAt) = coords(ic, iAt) + real(3 - 2 * iSign, dp) * hh
+          call getEeqContainer_(latTri, coords, .true., eeq, charge)
+          energies(:) = 0.0_dp
+          call eeq%getEnergies(energies)
+          eFd(iSign) = sum(energies)
+        end do
+        @:ASSERT(abs((eFd(1) - eFd(2)) / (2.0_dp * hh) - grad(ic, iAt)) < 1.0e-8_dp)
+      end do
+    end do
+
+    do ii = 1, 3
+      do jj = ii, 3
+        do iSign = 1, 2
+          strain(:,:) = unity
+          strain(ii, jj) = strain(ii, jj) + 0.5_dp * real(3 - 2 * iSign, dp) * hh
+          strain(jj, ii) = strain(jj, ii) + 0.5_dp * real(3 - 2 * iSign, dp) * hh
+          call getEeqContainer_(matmul(strain, latTri), matmul(strain, coordsTri), .true., eeq,&
+              & charge)
+          energies(:) = 0.0_dp
+          call eeq%getEnergies(energies)
+          eFd(iSign) = sum(energies)
+        end do
+        @:ASSERT(abs(-(eFd(1) - eFd(2)) / (2.0_dp * hh) - 0.5_dp * (sigma(ii, jj) + sigma(jj, ii)))&
+            & < 1.0e-8_dp)
+      end do
+    end do
+
+  end subroutine checkEnergyDerivatives_
+
+
   !> EEQ container (fixed Ewald parameter, error function CN) for the low symmetry test cell
-  subroutine getEeqContainer_(latVecs, coords0, withEnergies, eeq)
+  subroutine getEeqContainer_(latVecs, coords0, withEnergies, eeq, charge)
     real(dp), intent(in) :: latVecs(:,:), coords0(:,:)
     logical, intent(in) :: withEnergies
     type(TEeqCont), intent(out) :: eeq
+
+    !> Total charge of the cell (default: neutral)
+    real(dp), intent(in), optional :: charge
 
     type(TEeqInput) :: input
     type(TNeighbourList) :: neigh
@@ -371,6 +393,7 @@ contains
     input%rad = radTri
     input%kcn = kcnTri
     input%nrChrg = 0.0_dp
+    if (present(charge)) input%nrChrg = charge
     input%parEwald = 0.35_dp
     input%tolEwald = 1.0e-12_dp
     input%cutoff = cutoff
