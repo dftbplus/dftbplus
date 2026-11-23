@@ -2941,15 +2941,18 @@ contains
 
     real(dp) :: placeHolderGradient(0,0), placeHolderCharges(0)
 
+    @:ASSERT(size(charges) == size(chargeCoords, dim=2))
+    @:ASSERT(all(shape(gradient) == shape(coords)))
+
     gradient(:,:) = 0.0_dp
     ! potential at group-0 of coordinates
     if (this%boundaryCond_ == boundaryCondsEnum%cluster) then
-      call addInvRPrimeClusterAsymm(env, size(coords, dim=2), size(chargeCoords, dim=2),&
-          & coords, chargeCoords, placeHolderCharges, charges, gradient, placeHolderGradient,&
+      call addInvRPrimeClusterAsymm(env, size(coords, dim=2), size(charges), coords,&
+          & chargeCoords, placeHolderCharges, charges, gradient, placeHolderGradient,&
           & tHamDeriv=.true., blurWidths1=blurWidths)
     else
-      call addInvRPrimePeriodicAsymm(env, size(coords, dim=2), size(chargeCoords, dim=2),&
-          & coords, chargeCoords, placeHolderCharges, charges, this%rLatPoints_,&
+      call addInvRPrimePeriodicAsymm(env, size(coords, dim=2), size(charges), coords,&
+          & chargeCoords, placeHolderCharges, charges, this%rLatPoints_,&
           & this%gLatPoints_, this%alpha, this%volume_, gradient, placeHolderGradient,&
           & tHamDeriv=.true., blurWidths1=blurWidths)
     end if

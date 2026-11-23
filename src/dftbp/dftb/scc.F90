@@ -1152,8 +1152,8 @@ contains
 
     if (present(gradients)) then
       gradients(:,:) = 0.0_dp
-      call this%coulomb%getPotentialGradient(env, locations, this%coord, this%deltaQAtom,&
-          & gradients) ! not implemented yet: , epsSoften=epsSoften)
+      call this%coulomb%getPotentialGradient(env, locations, this%coord(:,:this%nAtom),&
+          & this%deltaQAtom, gradients) ! not implemented yet: , epsSoften=epsSoften)
     end if
 
   end subroutine getInternalElStatPotential

@@ -60,6 +60,11 @@ Fixed
   depended on the Ewald parameter and its diagonal was off by
   pi Q^2 / (2 V^2 alpha^2). Neutral systems are not affected.
 
+- The gradient of the electrostatic potential of the atomic charges (API
+  getElStatPotential with gradients) read past the charge array for
+  periodic systems, as the positions passed include the periodic images:
+  undefined results, or an abort in builds with bounds checking.
+
 
 26.1 (2026-11-20)
 =================
