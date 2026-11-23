@@ -7,7 +7,8 @@ set(sources-fypp
   atomicmass.F90
   file.F90
   memman.F90
-  schedule.F90)
+  schedule.F90
+  timer.F90)
 
 set(sources-fypp-f90)
 foreach(source-fypp IN LISTS sources-fypp)

@@ -7,19 +7,24 @@
 
 !> Time stages in the code
 module dftbp_common_timer
+  use, intrinsic :: iso_fortran_env, only : int64
+  use dftbp_common_accuracy, only : dp
   implicit none (type, external)
 
   private
   public :: TTimer
 
   !> Simple timer object
+  !!
+  !! The clock counts are 64 bit integers and the times double precision, so that the count does not
+  !! wrap and the times keep their resolution during long runs.
   type :: TTimer
     private
-    real :: startTime = 0.0
-    real :: endTime = -1.0
-    integer :: startCount = 0
-    integer :: endCount = -1
-    integer :: countRate = 1
+    real(dp) :: startTime = 0.0_dp
+    real(dp) :: endTime = -1.0_dp
+    integer(int64) :: startCount = 0_int64
+    integer(int64) :: endCount = -1_int64
+    integer(int64) :: countRate = 1_int64
   contains
     procedure :: start
     procedure :: stop => stopTimer
@@ -61,11 +66,11 @@ contains
     class(TTimer), intent(in) :: this
 
     !> Cpu time evolved between the last start() and stop() calls.
-    real :: cpuTime
+    real(dp) :: cpuTime
 
-    real :: endTime
+    real(dp) :: endTime
 
-    if (this%endTime < 0.0) then
+    if (this%endTime < 0.0_dp) then
       call cpu_time(endTime)
     else
       endTime = this%endTime
@@ -82,19 +87,19 @@ contains
     class(TTimer), intent(in) :: this
 
     !> Wall clock time evolved between the last start() and stop() calls.
-    real :: wallClockTime
+    real(dp) :: wallClockTime
 
-    integer :: endCount
+    integer(int64) :: endCount
 
-    if (this%endCount < 0) then
+    if (this%endCount < 0_int64) then
       call system_clock(count=endCount)
     else
       endCount = this%endCount
     end if
-    if (this%countRate == 0) then
-      wallClockTime = 0.0
+    if (this%countRate == 0_int64) then
+      wallClockTime = 0.0_dp
     else
-      wallClockTime = real(endCount - this%startCount) / real(this%countRate)
+      wallClockTime = real(endCount - this%startCount, dp) / real(this%countRate, dp)
     end if
 
   end function getWallClockTime

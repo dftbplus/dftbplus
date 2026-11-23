@@ -26,6 +26,12 @@ Changed
 Fixed
 -----
 
+- Wall clock times of the timers were wrong (negative) for intervals in
+  which the default integer count of system_clock wraps (every 24.9 days
+  of uptime with gfortran, every 59.7 hours with Intel compilers), and
+  timer CPU times lost resolution in long runs: the timers now use 64 bit
+  clock counts and double precision times.
+
 
 26.1 (2026-11-20)
 =================
