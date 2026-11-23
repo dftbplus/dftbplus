@@ -140,6 +140,9 @@ module dftbp_timedep_linresptypes
     !> Whether Arnoldi solver tests should be made (with results written to file)
     logical :: testArnoldi = .false.
 
+    !> Use A+B as the positive definite metric for full hybrid response
+    logical :: useSymmetricMetric = .false.
+
     ! Stratmann related
 
     !> Subspace dimension factor Stratmann diagonaliser

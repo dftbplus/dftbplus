@@ -6403,9 +6403,14 @@ contains
       end select
     end if
 
+    if (input%ctrl%lrespini%useSymmetricMetric .and.&
+        & (.not. isHybLinResp .or. input%ctrl%lrespini%isTDA)) then
+      call error("SymmetricMetric requires full hybrid linear response.")
+    end if
+
     if (isHybLinResp) then
-      if (input%ctrl%lrespini%iLinRespSolver /= linRespSolverTypes%Stratmann) then
-        call error("TD-LC-DFTB implemented only for Stratmann diagonaliser.")
+      if (isOnsiteCorrected) then
+        call error("Onsite corrections are unavailable for hybrid functional excited states.")
       end if
       if (tPeriodic) then
         call error("hybrid functional excited states for periodic geometries are currently&

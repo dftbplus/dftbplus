@@ -6023,15 +6023,17 @@ available for range separated calculations.
   Casida equations. The keyword is required and expects either an
   \iscb{Arpack} or \iscb{Stratmann} block.
   \begin{ptable}
-    \kw{Arpack}    & p & \is{RangeSeparated} = \is{No} & & \\
+    \kw{Arpack}    & p & & & \\
     \kw{Stratmann} & p & & & \\
   \end{ptable}
 
-  \iscb{Arpack} refers to the Implicitly Restarted Arnoldi Method
-  \cite{Lehoucq97arpackusers} and is available only for the conventional TD-DFTB
-  method with local functionals (\kw{RangeSeparated=None}). It has three options:
+  \iscb{Arpack} uses implicitly restarted iterations
+  \cite{Lehoucq97arpackusers} for local and range-separated functionals.
+  It uses a symmetric solver for local response and the Tamm--Dancoff
+  approximation. Full hybrid response uses a nonsymmetric solver by default.
   \begin{ptable}
     \kw{WriteStatusArnoldi}     & l & & No & \\
+    \kw{SymmetricMetric}        & l & & No & \\
     \kw{TestArnoldi}            & l & & No & \\
     \kw{StatesAround}           & r & & & \\
   \end{ptable}
@@ -6039,6 +6041,8 @@ available for range separated calculations.
   \item[\is{WriteStatusArnoldi}] If set to \is{Yes}, the file ARPACK.DAT is
     created, which allows the user to follow the progress of the Arnoldi
     diagonalisation.
+  \item[\is{SymmetricMetric}] For full hybrid response, use the generalized
+    symmetric solver with positive definite $A+B$ as the metric.
   \item[\is{TestArnoldi}] If set to \is{Yes}, the file TEST\_ARPACK.DAT is
     created, which gives data on the quality of the resulting eigenstates.
   \item[\is{StatesAround}]\modif{\modtype{energy}} Optionally shift
