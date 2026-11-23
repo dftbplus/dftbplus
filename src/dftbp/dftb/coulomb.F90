@@ -2548,7 +2548,7 @@ contains
 
     type(TDynNeighList), pointer :: pNeighList
     integer :: iAtom1, iInv, ii, jj, kk
-    real(dp) :: g(3), g2, intermed, intermed2
+    real(dp) :: g(3), g2, intermed, intermed2, qSum
     real(dp) :: stressTmp(3,3), localStress(3,3)
     integer :: iFirst, iLast
 
@@ -2599,6 +2599,13 @@ contains
 
     call assembleChunks(env, localStress)
     stress(:,:) = stress + localStress
+
+    ! Neutralising background of a net-charged cell: strain derivative of its term in the sum over
+    ! all pairs, -pi (sum_i q_i)^2 / (V alpha^2)
+    qSum = sum(q)
+    do ii = 1, 3
+      stress(ii, ii) = stress(ii, ii) + pi * qSum**2 / (volume * alpha**2)
+    end do
 
     stress(:,:) = stress / volume
 

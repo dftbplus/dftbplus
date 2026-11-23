@@ -25,6 +25,22 @@ module test_dftb_coulomb
   private
   public :: tests
 
+  !> Lattice vectors (columns) of a triclinic cell holding three point charges, and their positions
+  real(dp), parameter :: stressLatVecs(3, 3) = reshape([8.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 9.0_dp,&
+      & 0.0_dp, 0.5_dp, 1.0_dp, 10.0_dp], [3, 3])
+  real(dp), parameter :: stressCoords(3, 3) = reshape([1.0_dp, 1.0_dp, 1.0_dp, 4.0_dp, 5.0_dp,&
+      & 3.0_dp, 6.0_dp, 2.0_dp, 7.0_dp], [3, 3])
+
+  !> Charges of a neutral and of a net-charged (total charge 1) cell
+  real(dp), parameter :: neutralCharges(3) = [0.7_dp, -0.2_dp, -0.5_dp]
+  real(dp), parameter :: chargedCharges(3) = [0.7_dp, -0.2_dp, 0.5_dp]
+
+  !> Components of the stress tensor checked against the strain derivatives of the energy
+  integer, parameter :: strainComps(2, 3) = reshape([1, 1, 3, 3, 1, 2], [2, 3])
+
+  !> Tolerance of the comparison of stress tensors
+  real(dp), parameter :: stressTol = 1.0e-9_dp
+
 contains
 
 
@@ -195,6 +211,48 @@ contains
   $:END_TEST()
 
 
+  !> Ewald stress of a neutral cell equals the strain derivative of the energy
+  $:TEST("stressNeutralCell")
+    real(dp) :: energy, stress(3, 3)
+    integer :: iComp
+
+    call getEnergyAndStress_(stressLatVecs, stressCoords, neutralCharges, 0.2_dp, energy, stress)
+    do iComp = 1, size(strainComps, dim=2)
+      associate (ii => strainComps(1, iComp), jj => strainComps(2, iComp))
+        @:ASSERT(abs(stress(ii, jj) - getStrainDerivative_(stressLatVecs, stressCoords,&
+            & neutralCharges, 0.2_dp, ii, jj)) < stressTol)
+      end associate
+    end do
+  $:END_TEST()
+
+
+  !> Ewald stress of a net-charged cell equals the strain derivative of the energy, which contains
+  !! the energy of the neutralising background, -pi Q^2 / (2 V alpha^2)
+  $:TEST("stressChargedCell")
+    real(dp) :: energy, stress(3, 3)
+    integer :: iComp
+
+    call getEnergyAndStress_(stressLatVecs, stressCoords, chargedCharges, 0.2_dp, energy, stress)
+    do iComp = 1, size(strainComps, dim=2)
+      associate (ii => strainComps(1, iComp), jj => strainComps(2, iComp))
+        @:ASSERT(abs(stress(ii, jj) - getStrainDerivative_(stressLatVecs, stressCoords,&
+            & chargedCharges, 0.2_dp, ii, jj)) < stressTol)
+      end associate
+    end do
+  $:END_TEST()
+
+
+  !> Energy and stress of a net-charged cell do not depend on the Ewald parameter
+  $:TEST("stressChargedCellAlpha")
+    real(dp) :: energy1, energy2, stress1(3, 3), stress2(3, 3)
+
+    call getEnergyAndStress_(stressLatVecs, stressCoords, chargedCharges, 0.2_dp, energy1, stress1)
+    call getEnergyAndStress_(stressLatVecs, stressCoords, chargedCharges, 0.3_dp, energy2, stress2)
+    @:ASSERT(abs(energy1 - energy2) < 1.0e-9_dp)
+    @:ASSERT(all(abs(stress1 - stress2) < stressTol))
+  $:END_TEST()
+
+
   function tests()
     type(test_list) :: tests
 
@@ -206,6 +264,101 @@ contains
     $:STOP_ON_MISSING_TEST_ITEMS()
 
   end function tests
+
+
+  !> Energy and stress tensor of point charges in a periodic cell from the Ewald sum
+  subroutine getEnergyAndStress_(latVecs, coords, charges, alpha, energy, stress)
+
+    !> Lattice vectors (columns)
+    real(dp), intent(in) :: latVecs(:,:)
+
+    !> Positions of the charges
+    real(dp), intent(in) :: coords(:,:)
+
+    !> Charges
+    real(dp), intent(in) :: charges(:)
+
+    !> Ewald parameter
+    real(dp), intent(in) :: alpha
+
+    !> Electrostatic energy
+    real(dp), intent(out) :: energy
+
+    !> Stress tensor
+    real(dp), intent(out) :: stress(:,:)
+
+    type(TCoulombInput) :: input
+    type(TCoulomb) :: coulomb
+    type(TEnvironment) :: env
+    type(TNeighbourList) :: neighbourList
+    type(TOrbitals) :: orb
+    real(dp) :: invLatVecs(3, 3), recVecs(3, 3), energies(size(charges))
+    integer :: species(size(charges)), iNeighbour(0:0, size(charges)), img2CentCell(size(charges))
+    integer :: iAt
+
+    input%ewaldAlpha = alpha
+    input%tolEwald = 1.0e-12_dp
+    input%boundaryCond = boundaryCondsEnum%pbc3d
+    invLatVecs(:,:) = latVecs
+    call invert33(invLatVecs)
+    recVecs(:,:) = 2.0_dp * pi * transpose(invLatVecs)
+    species(:) = 1
+    iNeighbour(:,:) = 0
+    img2CentCell(:) = [(iAt, iAt = 1, size(charges))]
+
+    call TCoulomb_init(coulomb, input, env, size(charges))
+    call coulomb%updateLatVecs(latVecs, recVecs, abs(determinant33(latVecs)))
+    call coulomb%updateCoords(env, neighbourList, coords, species)
+    call coulomb%updateCharges(env, orb, species, charges)
+    call coulomb%updateShifts(env, orb, species, iNeighbour, img2CentCell)
+    energies(:) = 0.0_dp
+    call coulomb%addEnergy(energies)
+    energy = sum(energies)
+    stress(:,:) = 0.0_dp
+    call coulomb%addStress(env, coords, species, iNeighbour, img2CentCell, stress)
+
+  end subroutine getEnergyAndStress_
+
+
+  !> Component of the stress tensor as the central finite difference strain derivative of the
+  !! energy, -1/V dE/d(strain_ij)
+  function getStrainDerivative_(latVecs, coords, charges, alpha, ii, jj) result(stress)
+
+    !> Lattice vectors (columns)
+    real(dp), intent(in) :: latVecs(:,:)
+
+    !> Positions of the charges
+    real(dp), intent(in) :: coords(:,:)
+
+    !> Charges
+    real(dp), intent(in) :: charges(:)
+
+    !> Ewald parameter
+    real(dp), intent(in) :: alpha
+
+    !> Component of the strain
+    integer, intent(in) :: ii, jj
+
+    !> Component of the stress tensor
+    real(dp) :: stress
+
+    real(dp), parameter :: delta = 1.0e-5_dp
+    real(dp) :: strain(3, 3), energyPlus, energyMinus, dummyStress(3, 3)
+    integer :: kk
+
+    strain(:,:) = 0.0_dp
+    do kk = 1, 3
+      strain(kk, kk) = 1.0_dp
+    end do
+    strain(ii, jj) = strain(ii, jj) + delta
+    call getEnergyAndStress_(matmul(strain, latVecs), matmul(strain, coords), charges, alpha,&
+        & energyPlus, dummyStress)
+    strain(ii, jj) = strain(ii, jj) - 2.0_dp * delta
+    call getEnergyAndStress_(matmul(strain, latVecs), matmul(strain, coords), charges, alpha,&
+        & energyMinus, dummyStress)
+    stress = -(energyPlus - energyMinus) / (2.0_dp * delta * abs(determinant33(latVecs)))
+
+  end function getStrainDerivative_
 
 
 end module test_dftb_coulomb
