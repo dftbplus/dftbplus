@@ -5,6 +5,28 @@ Change Log
 Notable project changes since release 1.3.1 (2017-02-22).
 
 
+Unreleased
+==========
+
+Added
+-----
+
+
+Changed
+-------
+
+- On-site corrections for Casida TD-DFTB are now controlled independently by an
+  ``OnSiteCorrection`` block in ``ExcitedState {Casida {}}``. The corresponding
+  block in ``Hamiltonian = DFTB`` now applies only to the ground state, and both
+  corrections are disabled by default. Inputs using parser versions before 16
+  retain the previous behaviour: a Hamiltonian on-site correction is also
+  applied to the Casida response.
+
+
+Fixed
+-----
+
+
 26.1 (2026-11-20)
 =================
 
