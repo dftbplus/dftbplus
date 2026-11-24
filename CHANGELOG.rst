@@ -49,6 +49,11 @@ Fixed
 - Fixed periodic NonAufbau forces without spin purification and the pressure
   and lattice derivatives reported for spin-purified states.
 
+- API setRefCharges with collinear spin: the input charges of the charge
+  mixer were set in the charge/magnetisation instead of the up/down
+  representation, so the next SCC cycle started inconsistently (more SCC
+  iterations, a different result if the iterations are limited).
+
 
 26.1 (2026-11-20)
 =================
