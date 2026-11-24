@@ -947,11 +947,26 @@ contains
   end subroutine LinRespGrad_old
 
 
-  !> Diagonalize the matrix-free Casida operator using ARPACK or PARPACK.
+  !> Solves the RPA equations at finite T using the matrix-free ARPACK or PARPACK diagonaliser.
   !!
-  !! Full hybrid response uses the product (A-B)(A+B), optionally with
-  !! A+B as a symmetric metric. TDA uses A and local full response uses
-  !! the symmetric Casida transformation. All modes return omega**2.
+  !!  [A  B] X   =    [C  0] X
+  !!                W
+  !!  [B  A] Y   =    [0 -C] Y
+  !!
+  !! (see definitions in Marc Casida, in Recent Advances in Density Functional Methods,
+  !!  World Scientific, 1995, Part I, p. 155.)
+  !!
+  !! For local functionals, the Hermitian eigenvalue problem is given by Omega F = w^2 F, with
+  !! S = -C (A-B)^{-1} C, Omega = -S^{-1/2} (A+B) S^{-1/2}, and
+  !! F = (X+Y) * sqrt(w/wia). The code diagonalises dedicated singlet/triplet submatrices.
+  !! See Dominguez JCTC 9 4901 (2013).
+  !!
+  !! For full hybrid response, the nonsymmetric formulation diagonalises
+  !! (A-B)(A+B) (X+Y) = w^2 (X+Y). The optional symmetric-metric formulation instead uses
+  !! (A+B)(A-B)(A+B) (X+Y) = w^2 (A+B) (X+Y).
+  !!
+  !! Under TDA, the code diagonalises A without a Hermitian transformation. Its eigenvector is
+  !! already X = X+Y = X-Y, so no F -> (X+Y) conversion is needed. All modes return w^2.
   subroutine buildAndDiagExcMatrixArpack(iGlobal, fGlobal, env, orb, lr, rpa, transChrg,&
       & denseDesc, ovrXev, grndEigVecs, gammaMat, lrGamma, species0, eval, sym, xpy, xmy, isSpectrumFolded,&
       & shiftSpace)
@@ -1028,6 +1043,7 @@ contains
       write(env%stdOut,'(A)') '>> Using Tamm-Dancoff Approximation in Linear Response'
     end if
 
+    ! The local chunk of each RPA vector has this size under MPI.
     nLoc = fGlobal - iGlobal + 1
     nexc = size(eval)
     fullHybrid = rpa%tHybridXc .and. .not. lr%isTDA
