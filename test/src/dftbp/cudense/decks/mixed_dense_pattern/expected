@@ -1,0 +1,2 @@
+CuSolver: sparsity pattern not usable on the GPU \(two entries share a dense element\)
+MixedPrecision: the GPU-resident path does not apply to this geometry, the eigenproblem is solved in double precision on the dense path \(reported once\)

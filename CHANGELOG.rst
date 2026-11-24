@@ -19,6 +19,10 @@ Added
   the hamiltonian and overlap on the GPU from their sparse form and returns
   the (energy weighted) density matrix in sparse form
 
+- CuSolver: mixed precision eigensolver (MixedPrecision), with a residual
+  check of the refined eigenvectors and a double precision solve when it
+  fails
+
 
 Changed
 -------

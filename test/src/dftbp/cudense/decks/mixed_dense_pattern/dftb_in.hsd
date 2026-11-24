@@ -1,0 +1,36 @@
+# CuSolver with MixedPrecision on the cell of factor_checked_cell: too close to twice the
+# Slater-Koster cutoff to be classified up front, the sparsity pattern is refused, the dense path
+# solves in double precision, and the output says so once
+InputVersion = 26.1
+Geometry = {
+  TypeNames = { "O" "H" }
+  TypesAndCoordinates [Bohr] = {
+    1  0.0          0.00 0.0
+    2  1.43         1.11 0.0
+    2 -1.43         1.11 0.0
+    1 10.979999999  0.00 0.0
+    2 12.409999999 -1.11 0.0
+    2  9.549999999 -1.11 0.0
+  }
+  Periodic = Yes
+  LatticeVectors [Bohr] = {
+    21.959999998  0.0           0.0
+     0.0         21.959999998   0.0
+     0.0          0.0          21.959999998
+  }
+}
+Hamiltonian = DFTB {
+  SCC = Yes
+  SCCTolerance = 1.0E-10
+  MaxAngularMomentum = { O = "p"; H = "s" }
+  SlaterKosterFiles = Type2FileNames {
+    Prefix = "@SLAKOS@/mio-1-1/"
+    Separator = "-"
+    Suffix = ".skf"
+  }
+  KPointsAndWeights = { 0.0 0.0 0.0 1.0 }
+  Solver = CuSolver {
+    MixedPrecision = Yes
+  }
+}
+Parallel { UseOmpThreads = Yes }

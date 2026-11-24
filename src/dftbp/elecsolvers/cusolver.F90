@@ -9,7 +9,8 @@
 
 !> Dense generalised eigensolver on one NVIDIA GPU (cuSOLVER/cuBLAS, cudensec.c): real Gamma-point
 !! problems, one process. In the GPU-resident mode H and S go to the GPU in
-!! sparse storage and the eigenvectors stay there for the (energy-weighted) density matrix.
+!! sparse storage and the eigenvectors stay there for the (energy-weighted) density matrix; the
+!! mixed-precision mode diagonalises in FP32 and refines the occupied eigenvectors in FP64.
 module dftbp_elecsolvers_cusolver
   use dftbp_common_accuracy, only : dp
 #:if WITH_CUSOLVER
@@ -52,6 +53,9 @@ module dftbp_elecsolvers_cusolver
     !! not apply)
     logical :: gpuResident = .true.
 
+    !> FP32 eigensolver with one FP64 refinement of the occupied eigenvectors (needs gpuResident)
+    logical :: mixedPrecision = .false.
+
   end type TCuSolverInp
 
 
@@ -61,6 +65,9 @@ module dftbp_elecsolvers_cusolver
     !> Sparse H/S to the GPU, eigenvectors kept there
     logical :: gpuResident
 
+    !> FP32 eigensolver with FP64 refinement
+    logical :: mixedPrecision
+
     !> What the current cell allows for the GPU-resident path (patternCells), decided once per cell
     integer :: patternCell = patternCells%checked
 
@@ -69,6 +76,9 @@ module dftbp_elecsolvers_cusolver
 
     !> Whether a cell was decided yet
     logical :: isPatternCellSet = .false.
+
+    !> Whether a mixed-precision solve taken by the dense path (double precision) was reported
+    logical :: isMixedDenseReported = .false.
 
   contains
 
@@ -92,6 +102,7 @@ contains
     type(TCuSolverInp), intent(in) :: inp
 
     this%gpuResident = inp%gpuResident
+    this%mixedPrecision = inp%mixedPrecision
   #:if WITH_CUSOLVER
     if (.not. cudenseClaim()) then
       call error("Only one CuSolver solver can be active in a process&

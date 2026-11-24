@@ -2,7 +2,7 @@
 # the SK cutoff: no two periodic images of an atom within the cutoff of another), Gamma point,
 # electronic temperature 0 (gap 1.3 eV).
 # Default solver on the CPU; its results are the reference of the GPU solver tests
-# C60_cell_CuSolver and C60_cell_CuSolver_host (same _autotest.tag).
+# C60_cell_CuSolver, C60_cell_CuSolver_host and C60_cell_CuSolver_MP (same _autotest.tag).
 InputVersion = 26.1
 
 Geometry = GenFormat {

@@ -1,0 +1,2 @@
+CuSolver: GPU-resident path off for this cell
+MixedPrecision: the GPU-resident path does not apply to this geometry, the eigenproblem is solved in double precision on the dense path \(reported once\)

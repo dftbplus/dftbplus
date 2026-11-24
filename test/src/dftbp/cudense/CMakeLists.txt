@@ -1,4 +1,4 @@
-# Tests of the GPU solver (cudensec.c): through the C API and dftb+ decks
+# Tests of the GPU solver (cudensec.c): through its C functions, the C API and dftb+ decks
 # (decks.sh; with callcount.c, a library for LD_PRELOAD that counts calls to the CUDA libraries).
 # They run as the other tests of the build, through the test runner (MPI launcher), on one
 # process (the GPU solver needs a single process): only with TEST_MPI_PROCS = 1.
@@ -13,6 +13,10 @@ separate_arguments(test_runner UNIX_COMMAND "${TEST_RUNNER}")
 
 add_executable(test_cudense_device cudadevice.c)
 target_link_libraries(test_cudense_device CUDA::cudart)
+
+add_executable(test_cudense_mixedprecision mixedprecision.c)
+target_link_libraries(test_cudense_mixedprecision dftbplus m)
+set_target_properties(test_cudense_mixedprecision PROPERTIES LINKER_LANGUAGE C)
 
 add_library(test_cudense_callcount MODULE callcount.c)
 target_link_libraries(test_cudense_callcount ${CMAKE_DL_LIBS})
@@ -33,6 +37,10 @@ set(device $<TARGET_FILE:test_cudense_device>)
 set(run_decks sh ${CMAKE_CURRENT_SOURCE_DIR}/decks.sh $<TARGET_FILE:dftb+> ${slakos} ${decks}
     ${CMAKE_CURRENT_BINARY_DIR}/decks)
 
+add_test(NAME cudense/mixedprecision
+    COMMAND ${device} ${test_runner} $<TARGET_FILE:test_cudense_mixedprecision>)
+set_tests_properties(cudense/mixedprecision PROPERTIES LABELS "gpu" SKIP_RETURN_CODE 77)
+
 if(WITH_API)
   add_test(NAME cudense/instances
       COMMAND ${device} ${test_runner} $<TARGET_FILE:test_cudense_instances> ${slakos}
@@ -51,3 +59,8 @@ set_tests_properties(cudense/resident PROPERTIES LABELS "gpu" SKIP_RETURN_CODE 7
 add_test(NAME cudense/factor COMMAND ${device} ${run_decks} factor_checked_cell)
 set_tests_properties(cudense/factor PROPERTIES LABELS "gpu" SKIP_RETURN_CODE 77
     ENVIRONMENT "RUNNER=${TEST_RUNNER};LD_PRELOAD=$<TARGET_FILE:test_cudense_callcount>")
+
+add_test(NAME cudense/mixeddense
+    COMMAND ${device} ${run_decks} mixed_dense_cell mixed_dense_pattern)
+set_tests_properties(cudense/mixeddense PROPERTIES LABELS "gpu" SKIP_RETURN_CODE 77
+    ENVIRONMENT "RUNNER=${TEST_RUNNER}")

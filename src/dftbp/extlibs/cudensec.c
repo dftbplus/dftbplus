@@ -20,6 +20,18 @@
  * weighted columns, and the (energy weighted) density matrix is gathered back into sparse storage
  * on the device.
  *
+ * Mixed-precision eigensolver (dftbp_extlibs_cudense_set_mixed, GPU-resident mode only):
+ * A = L^-1 H L^-T is diagonalised in FP32, then the columns with occupation f > 1e-15 are refined
+ * once in FP64 (Fermi filling from the given electron count and kT): first-order rotations between
+ * pairs of different occupation, Loewdin orthonormalisation inside groups of equal occupation,
+ * exact FP64 Rayleigh-Ritz inside the Fermi window. The density matrix is invariant to the
+ * rotations left out; the energy-weighted one gets their residual coupling as an extra term
+ * (V Delta V^T). Accuracy on water (W1000/W2000, also with the Fermi level moved into the valence
+ * band): charges 1e-8 e, EDM 3e-9 against FP64. After the refinement a residual of the refined
+ * columns is measured (see mixedResidual); above the given limit the call solves the eigenproblem
+ * again in FP64 (dftbp_extlibs_cudense_mixed_status reports it). The eigenpairs are returned in
+ * ascending order of the eigenvalues, as from the FP64 solver.
+ *
  * Host/GPU overlap (GPU-resident mode): dftbp_extlibs_cudense_factor_sparse factorises S
  * asynchronously, so the host can do other work (the Ewald coordinate update) before the solve
  * picks up the factor; with dftbp_extlibs_cudense_set_edm_ahead on, the density-matrix call also
@@ -80,6 +92,23 @@ typedef struct {
   int hasFactor;            /* ss holds a valid factor */
   int hasVectors;           /* hh holds the eigenvectors of the last solve */
   const double *hostVectors; /* host array the eigenvectors of the last solve were copied to */
+  int mixed;                /* mixed-precision eigensolver in GPU-resident solves */
+  double mpNel;             /* its electron count, electronic temperature and spin degeneracy */
+  double mpKT;
+  double mpSpin;
+  float *mpV32;             /* FP32 eigenvectors (n x n); float scratch afterwards */
+  float *mpR32;             /* float scratch (n x n), inside work after the FP32 syevd */
+  float *mpE32;             /* float scratch (n x n), inside work */
+  float *mpW32;             /* FP32 eigenvalues */
+  double *mpF;              /* device copy of the occupations */
+  double *mpFill;           /* host occupations (0..1) of the last mixed solve */
+  double *mpG;              /* V_O^T V_O - I, then Delta (mpK x mpK), inside work */
+  int mpK;                  /* refined columns of the last mixed solve, 0 if none or Delta used */
+  double mpMaxResidual;     /* residual above which a mixed solve is redone in FP64 */
+  double mpResidual;        /* residual of the last mixed solve */
+  int mpStatus;             /* last sparse solve: 0 not mixed, 1 mixed, 2 mixed redone in FP64 */
+  double *mpProbe;          /* probe vectors and products of mixedResidual (6 n MP_PROBES) */
+  int *mpPerm;              /* device permutation (n) */
   /* ss holds a factor queued by dftbp_extlibs_cudense_factor_sparse, info unchecked */
   int factorPending;
   double *eig;              /* host copy of the eigenvalues of the last sparse solve */
@@ -90,8 +119,32 @@ typedef struct {
   /* pinned host buffer, sparse storage (allocated for edmCap entries, grow only) */
   double *edmPrim;
   long long edmCap;
+  int edmMpK;               /* mpK before the queued computation (restored if it is discarded) */
   cudaEvent_t edmDone;
 } TCuDense;
+
+/* element-wise kernels (cudense_kernels.cu) */
+int dftbp_extlibs_cudense_kernels_d2f(const double *a, float *b, size_t nn);
+int dftbp_extlibs_cudense_kernels_f2d(const float *a, double *b, size_t nn);
+int dftbp_extlibs_cudense_kernels_addf(double *a, const float *b, size_t nn);
+int dftbp_extlibs_cudense_kernels_residual(double *r, const double *v, const double *w, size_t n,
+    size_t k);
+int dftbp_extlibs_cudense_kernels_sub_identity(double *g, size_t k);
+int dftbp_extlibs_cudense_kernels_rotation(double *s, double *g, const double *w, const double *f,
+    size_t n, size_t k, size_t wlo, double delta, double epsf);
+int dftbp_extlibs_cudense_kernels_mean_filling(double *d, const double *f, size_t ld, size_t m);
+int dftbp_extlibs_cudense_kernels_probes(double *x, size_t nn);
+int dftbp_extlibs_cudense_kernels_gather_columns(double *dst, const double *src, const int *q,
+    size_t n, size_t m);
+int dftbp_extlibs_cudense_kernels_permute_square(double *d, const double *g, const int *q,
+    size_t kOld, size_t kNew);
+
+/* mixed precision: occupied columns (f > MP_TAU), pairs treated as equally occupied (MP_EPSF),
+ * smallest gap of a first-order rotation (Hartree), probe vectors of the residual */
+#define MP_TAU 1e-15
+#define MP_EPSF 1e-12
+#define MP_DELTA 1e-5
+#define MP_PROBES 8
 
 static TCuDense ctx = {0};
 
@@ -290,6 +343,13 @@ static void freeBuffers(void)
   cudaFree(ctx.weights); cudaFree(ctx.work); cudaFree(ctx.info); free(ctx.hostWork);
   cudaFree(ctx.pos); cudaFree(ctx.kMirror); cudaFree(ctx.posMirror); cudaFree(ctx.sparseVals);
   cudaFree(ctx.mirrorVals);
+  cudaFree(ctx.mpV32); cudaFree(ctx.mpW32); cudaFree(ctx.mpF); free(ctx.mpFill);
+  cudaFree(ctx.mpProbe); cudaFree(ctx.mpPerm);
+  ctx.mpV32 = ctx.mpR32 = ctx.mpE32 = ctx.mpW32 = NULL;
+  ctx.mpF = ctx.mpG = ctx.mpFill = ctx.mpProbe = NULL;
+  ctx.mpPerm = NULL;
+  ctx.mpK = 0;
+  ctx.mpStatus = 0;
   free(ctx.eig); free(ctx.edmWeights); cudaFreeHost(ctx.edmPrim);
   ctx.eig = ctx.edmWeights = ctx.edmPrim = NULL;
   ctx.edmCap = 0;
@@ -347,8 +407,9 @@ static int setup(int n)
 }
 
 /**
- * Grows the device and host workspaces to at least dev and host bytes. The syevd workspace (about
- * 4 n^2 doubles) is only allocated by the calls that run syevd.
+ * Grows the device and host workspaces to at least dev and host bytes. The FP64 syevd workspace
+ * (about 4 n^2 doubles) is only allocated by the paths that run FP64 syevd, so a mixed-precision
+ * run fits larger n.
  */
 static int ensureWork(size_t dev, size_t host)
 {
@@ -665,6 +726,355 @@ static int scatterSparse(double *dense, const double *sparseHost, int n)
 }
 
 /**
+ * Switches the mixed-precision eigensolver of the GPU-resident solves on (on != 0) or off; nel is
+ * the electron count, kT the electronic temperature (Hartree, Fermi filling) and spinDeg the
+ * electrons per state (2 without spin polarisation). A solve whose residual after the refinement
+ * (mixedResidual) exceeds maxResidual is redone in FP64. Call before every solve if they can
+ * change.
+ */
+void dftbp_extlibs_cudense_set_mixed(int on, double nel, double kT, double spinDeg,
+    double maxResidual)
+{
+  ctx.mixed = on;
+  ctx.mpNel = nel;
+  ctx.mpKT = kT;
+  ctx.mpSpin = spinDeg;
+  ctx.mpMaxResidual = maxResidual;
+}
+
+/**
+ * How the last GPU-resident solve went: 0 not in mixed precision, 1 mixed precision, 2 mixed
+ * precision redone in FP64 because the residual was too large. residual: that of the mixed solve
+ * (0 if none).
+ */
+int dftbp_extlibs_cudense_mixed_status(double *residual)
+{
+  *residual = (ctx.mpStatus != 0) ? ctx.mpResidual : 0.0;
+  return ctx.mpStatus;
+}
+
+/**
+ * Buffers of the mixed-precision solver for the current size. The float scratch R, E (n x n each)
+ * and G/Delta (k x k, k <= n) live in the device workspace, which the FP32 syevd needs only before
+ * them; nothing else touches the workspace until the next potrf/syevd. Pointers are refreshed on
+ * every call since ensureWork may move the workspace.
+ */
+static int setupMixed(int n)
+{
+  size_t nn = (size_t)n * (size_t)n, dev, host, half, scratch;
+
+  if (ctx.mpV32 == NULL) {
+    CHECK(cudaMalloc((void **)&ctx.mpV32, nn * sizeof(float)));
+    CHECK(cudaMalloc((void **)&ctx.mpW32, (size_t)n * sizeof(float)));
+    CHECK(cudaMalloc((void **)&ctx.mpF, (size_t)n * sizeof(double)));
+    CHECK(cudaMalloc((void **)&ctx.mpProbe, 6 * (size_t)n * MP_PROBES * sizeof(double)));
+    CHECK(cudaMalloc((void **)&ctx.mpPerm, (size_t)n * sizeof(int)));
+    ctx.mpFill = (double *)malloc((size_t)n * sizeof(double));
+    if (ctx.mpFill == NULL) return report("malloc of the occupations", -1);
+  }
+  CHECK(cusolverDnXsyevd_bufferSize(ctx.solver, ctx.params, CUSOLVER_EIG_MODE_VECTOR,
+      CUBLAS_FILL_MODE_LOWER, n, CUDA_R_32F, ctx.mpV32, n, CUDA_R_32F, ctx.mpW32, CUDA_R_32F, &dev,
+      &host));
+  half = (nn * sizeof(float) + 255) & ~(size_t)255;
+  scratch = 2 * half + nn * sizeof(double);
+  if (scratch > dev) dev = scratch;
+  if (ctx.devPotrf > dev) dev = ctx.devPotrf;
+  if (ctx.hostPotrf > host) host = ctx.hostPotrf;
+  CHECK(ensureWork(dev, host));
+  ctx.mpR32 = (float *)ctx.work;
+  ctx.mpE32 = (float *)((char *)ctx.work + half);
+  ctx.mpG = (double *)((char *)ctx.work + 2 * half);
+  return 0;
+}
+
+/** Fermi occupations (0..1) of the ascending eigenvalues w with spin * sum(f) = nel */
+static void fermiFilling(const double *w, int n, double nel, double kT, double spin, double *f)
+{
+  double lo = w[0] - 1.0, hi = w[n - 1] + 1.0, mu = 0.0, sum, x;
+  int it, ii;
+
+  if (kT < 1e-10) kT = 1e-10;
+  for (it = 0; it < 100; it++) {
+    mu = 0.5 * (lo + hi);
+    sum = 0.0;
+    for (ii = 0; ii < n; ii++) {
+      x = (w[ii] - mu) / kT;
+      sum += (x > 700.0) ? 0.0 : spin / (1.0 + exp(x));
+    }
+    if (sum > nel) hi = mu; else lo = mu;
+  }
+  for (ii = 0; ii < n; ii++) {
+    x = (w[ii] - mu) / kT;
+    f[ii] = (x > 700.0) ? 0.0 : 1.0 / (1.0 + exp(x));
+  }
+}
+
+/**
+ * Residual of the k refined columns V_O (in hh) of A (in dm), occupations f (in mpF): res[0] for
+ * the commutator C = A P - P A of P = V_O diag(f) V_O^T, i.e. the coupling left between states of
+ * different occupation (Hartree), res[1] for the orthonormality error G = V_O^T V_O - I. Both are
+ * the Frobenius norm per square root of the number of rows (n, k), estimated from MP_PROBES fixed
+ * +-1 probe vectors x as the root mean square of the elements of C x and G x. About
+ * (4 n + 12 k) n MP_PROBES flops, against about n^3 of the FP32 eigensolver.
+ */
+static int mixedResidual(int n, int k, double res[2])
+{
+  const double one = 1.0, zero = 0.0, mone = -1.0;
+  const int pp = MP_PROBES;
+  size_t np = (size_t)n * pp;
+  double *xx = ctx.mpProbe, *z1 = xx + np, *z2 = z1 + np, *z3 = z2 + np, *y1 = z3 + np;
+  double *y2 = y1 + np, nrm;
+
+  CHECK(dftbp_extlibs_cudense_kernels_probes(xx, np));
+  /* z2 = A P x, z3 = A x, then z2 -= P z3 */
+  CHECK(cublasDgemm(ctx.blas, CUBLAS_OP_T, CUBLAS_OP_N, k, pp, n, &one, ctx.hh, n, xx, n, &zero,
+      y1, k));
+  CHECK(cublasDdgmm(ctx.blas, CUBLAS_SIDE_LEFT, k, pp, y1, k, ctx.mpF, 1, y1, k));
+  CHECK(cublasDgemm(ctx.blas, CUBLAS_OP_N, CUBLAS_OP_N, n, pp, k, &one, ctx.hh, n, y1, k, &zero,
+      z1, n));
+  CHECK(cublasDgemm(ctx.blas, CUBLAS_OP_N, CUBLAS_OP_N, n, pp, n, &one, ctx.dm, n, z1, n, &zero,
+      z2, n));
+  CHECK(cublasDgemm(ctx.blas, CUBLAS_OP_N, CUBLAS_OP_N, n, pp, n, &one, ctx.dm, n, xx, n, &zero,
+      z3, n));
+  CHECK(cublasDgemm(ctx.blas, CUBLAS_OP_T, CUBLAS_OP_N, k, pp, n, &one, ctx.hh, n, z3, n, &zero,
+      y1, k));
+  CHECK(cublasDdgmm(ctx.blas, CUBLAS_SIDE_LEFT, k, pp, y1, k, ctx.mpF, 1, y1, k));
+  CHECK(cublasDgemm(ctx.blas, CUBLAS_OP_N, CUBLAS_OP_N, n, pp, k, &mone, ctx.hh, n, y1, k, &one,
+      z2, n));
+  CHECK(cublasDnrm2(ctx.blas, (int)np, z2, 1, &nrm));
+  res[0] = nrm / sqrt((double)np);
+  /* y2 = V_O^T V_O y - y, y the first k rows of x */
+  CHECK(cublasDgemm(ctx.blas, CUBLAS_OP_N, CUBLAS_OP_N, n, pp, k, &one, ctx.hh, n, xx, n, &zero,
+      z1, n));
+  CHECK(cudaMemcpy2D(y2, (size_t)k * sizeof(double), xx, (size_t)n * sizeof(double),
+      (size_t)k * sizeof(double), pp, cudaMemcpyDeviceToDevice));
+  CHECK(cublasDgemm(ctx.blas, CUBLAS_OP_T, CUBLAS_OP_N, k, pp, n, &one, ctx.hh, n, z1, n, &mone,
+      y2, k));
+  CHECK(cublasDnrm2(ctx.blas, k * pp, y2, 1, &nrm));
+  res[1] = nrm / sqrt((double)k * pp);
+  return 0;
+}
+
+static const double *sortKeys;
+
+/** Ascending order of sortKeys, ties in index order */
+static int compareKeys(const void *a, const void *b)
+{
+  int ia = *(const int *)a, ib = *(const int *)b;
+
+  if (sortKeys[ia] < sortKeys[ib]) return -1;
+  if (sortKeys[ia] > sortKeys[ib]) return 1;
+  return (ia > ib) - (ia < ib);
+}
+
+static int permuteMixed(int n, double *eigval, int *qq, double *buf);
+
+/**
+ * Eigenpairs of a mixed solve in ascending order of the eigenvalues (the refinement moves them by
+ * up to the FP32 error, which can swap close neighbours, also across the last refined column):
+ * permutes eigval, the columns of hh, the occupations and Delta (with zero rows and columns for
+ * unrefined columns moved among the refined ones). Nothing changes if eigval is ascending.
+ */
+static int sortMixed(int n, double *eigval)
+{
+  int *qq, ii, status;
+  double *buf;
+
+  for (ii = 1; ii < n && eigval[ii - 1] <= eigval[ii]; ii++);
+  if (ii >= n) return 0;
+  qq = (int *)malloc((size_t)n * sizeof(int));
+  buf = (double *)malloc((size_t)n * sizeof(double));
+  status = (qq == NULL || buf == NULL) ? report("malloc of the eigenvalue order", -1)
+      : permuteMixed(n, eigval, qq, buf);
+  free(qq);
+  free(buf);
+  return status;
+}
+
+/** Work of sortMixed, qq and buf: host scratch of n elements */
+static int permuteMixed(int n, double *eigval, int *qq, double *buf)
+{
+  int ii, lo, hi, kNew;
+
+  for (ii = 0; ii < n; ii++) qq[ii] = ii;
+  sortKeys = eigval;
+  qsort(qq, (size_t)n, sizeof(int), compareKeys);
+  for (lo = 0; qq[lo] == lo; lo++);
+  for (hi = n; qq[hi - 1] == hi - 1; hi--);
+  /* columns lo..hi-1: copy to tmp, gather back in the new order */
+  for (ii = lo; ii < hi; ii++) qq[ii] -= lo;
+  CHECK(cudaMemcpy(ctx.mpPerm, qq + lo, (size_t)(hi - lo) * sizeof(int), cudaMemcpyHostToDevice));
+  CHECK(cudaMemcpy(ctx.tmp, ctx.hh + (size_t)lo * n, (size_t)(hi - lo) * n * sizeof(double),
+      cudaMemcpyDeviceToDevice));
+  CHECK(dftbp_extlibs_cudense_kernels_gather_columns(ctx.hh + (size_t)lo * n, ctx.tmp, ctx.mpPerm,
+      (size_t)n, (size_t)(hi - lo)));
+  for (ii = lo; ii < hi; ii++) qq[ii] += lo;
+  for (ii = lo; ii < hi; ii++) buf[ii] = eigval[qq[ii]];
+  memcpy(eigval + lo, buf + lo, (size_t)(hi - lo) * sizeof(double));
+  for (ii = lo; ii < hi; ii++) buf[ii] = ctx.mpFill[qq[ii]];
+  memcpy(ctx.mpFill + lo, buf + lo, (size_t)(hi - lo) * sizeof(double));
+  CHECK(cudaMemcpy(ctx.mpF, ctx.mpFill, (size_t)n * sizeof(double), cudaMemcpyHostToDevice));
+  /* Delta (mpK x mpK) to the new order, grown to the last position of a refined column */
+  kNew = ctx.mpK;
+  for (ii = lo; ii < hi; ii++) {
+    if (qq[ii] < ctx.mpK && ii + 1 > kNew) kNew = ii + 1;
+  }
+  if (lo < kNew) {
+    CHECK(cudaMemcpy(ctx.mpPerm, qq, (size_t)kNew * sizeof(int), cudaMemcpyHostToDevice));
+    CHECK(dftbp_extlibs_cudense_kernels_permute_square(ctx.tmp, ctx.mpG, ctx.mpPerm,
+        (size_t)ctx.mpK, (size_t)kNew));
+    CHECK(cudaMemcpy(ctx.mpG, ctx.tmp, (size_t)kNew * (size_t)kNew * sizeof(double),
+        cudaMemcpyDeviceToDevice));
+    ctx.mpK = kNew;
+  }
+  return 0;
+}
+
+/**
+ * After the refinement of k columns: with a residual (mixedResidual) up to ctx.mpMaxResidual the
+ * eigenpairs are put in ascending order, above it (or if it is not a number) the eigenproblem, A
+ * still in dm, is solved again in FP64.
+ */
+static int checkMixed(int n, int k, double *eigval)
+{
+  double res[2];
+
+  CHECK(mixedResidual(n, k, res));
+  /* the larger of the two, not a number if either is not (the check then fails) */
+  ctx.mpResidual = (isnan(res[0]) || isnan(res[1])) ? NAN : fmax(res[0], res[1]);
+  if (ctx.mpResidual <= ctx.mpMaxResidual) {
+    return sortMixed(n, eigval);
+  }
+  ctx.mpStatus = 2;
+  ctx.mpK = 0;
+  CHECK(cudaMemcpy(ctx.hh, ctx.dm, (size_t)n * (size_t)n * sizeof(double),
+      cudaMemcpyDeviceToDevice));
+  CHECK(ensureWork(ctx.devSyevd, ctx.hostSyevd));
+  CHECK(cusolverDnXsyevd(ctx.solver, ctx.params, CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_LOWER,
+      n, CUDA_R_64F, ctx.hh, n, CUDA_R_64F, ctx.ww, CUDA_R_64F, ctx.work, ctx.lwork, ctx.hostWork,
+      ctx.lhostWork, ctx.info));
+  CHECK(checkInfo("eigensolver (syevd)"));
+  CHECK(cudaMemcpy(eigval, ctx.ww, (size_t)n * sizeof(double), cudaMemcpyDeviceToHost));
+  return 0;
+}
+
+/**
+ * FP32 eigenpairs of A (in hh), refined in FP64 for the occupied columns; eigenvectors to hh,
+ * eigenvalues to eigval (refined ones for the occupied columns, FP32 ones above), checked by
+ * checkMixed. Uses dm (A) and tmp as scratch.
+ */
+static int solveMixed(int n, double *eigval)
+{
+  const double one = 1.0, zero = 0.0;
+  const float onef = 1.0f, zerof = 0.0f;
+  size_t nn = (size_t)n * (size_t)n, nk;
+  int ii, k = 0, wlo, nw, lw, status = 0;
+  float *w32 = NULL;
+  double *diagS = NULL, *diagG, *vw, *mw = NULL, *gw = NULL, *ew = NULL, *wk = NULL, *dt = NULL;
+
+  CHECK(setupMixed(n));
+  ctx.mpK = 0;
+  ctx.mpStatus = 1;
+  ctx.mpResidual = 0.0;
+  CHECK(cudaMemcpy(ctx.dm, ctx.hh, nn * sizeof(double), cudaMemcpyDeviceToDevice));
+  CHECK(dftbp_extlibs_cudense_kernels_d2f(ctx.hh, ctx.mpV32, nn));
+  CHECK(cusolverDnXsyevd(ctx.solver, ctx.params, CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_LOWER,
+      n,
+      CUDA_R_32F, ctx.mpV32, n, CUDA_R_32F, ctx.mpW32, CUDA_R_32F, ctx.work, ctx.lwork,
+          ctx.hostWork,
+      ctx.lhostWork, ctx.info));
+  CHECK(checkInfo("eigensolver (FP32 syevd)"));
+  CHECK(dftbp_extlibs_cudense_kernels_f2d(ctx.mpV32, ctx.hh, nn));
+  w32 = (float *)malloc((size_t)n * sizeof(float));
+  if (w32 == NULL) return report("malloc of the FP32 eigenvalues", -1);
+  TRY(cudaMemcpy(w32, ctx.mpW32, (size_t)n * sizeof(float), cudaMemcpyDeviceToHost));
+  for (ii = 0; ii < n; ii++) eigval[ii] = w32[ii];
+  free(w32);
+  w32 = NULL;
+  fermiFilling(eigval, n, ctx.mpNel, ctx.mpKT, ctx.mpSpin, ctx.mpFill);
+  for (k = n; k > 0 && ctx.mpFill[k - 1] <= MP_TAU; k--);
+  for (wlo = 0; wlo < k && ctx.mpFill[wlo] >= 1.0 - MP_TAU; wlo++);
+  if (k == 0) return 0;
+  nk = (size_t)n * (size_t)k;
+  CHECK(cudaMemcpy(ctx.ww, eigval, (size_t)n * sizeof(double), cudaMemcpyHostToDevice));
+  CHECK(cudaMemcpy(ctx.mpF, ctx.mpFill, (size_t)n * sizeof(double), cudaMemcpyHostToDevice));
+  /* R = A V_O - V_O diag(w) (FP64), G = V_O^T V_O - I (FP64), S = V^T R (TF32: R is small) */
+  CHECK(cublasDgemm(ctx.blas, CUBLAS_OP_N, CUBLAS_OP_N, n, k, n, &one, ctx.dm, n, ctx.hh, n, &zero,
+      ctx.tmp, n));
+  CHECK(dftbp_extlibs_cudense_kernels_residual(ctx.tmp, ctx.hh, ctx.ww, n, k));
+  CHECK(cublasDsyrk(ctx.blas, CUBLAS_FILL_MODE_LOWER, CUBLAS_OP_T, k, n, &one, ctx.hh, n, &zero,
+      ctx.mpG, k));
+  CHECK(dftbp_extlibs_cudense_kernels_sub_identity(ctx.mpG, k));
+  CHECK(dftbp_extlibs_cudense_kernels_d2f(ctx.tmp, ctx.mpR32, nk));
+  CHECK(cublasGemmEx(ctx.blas, CUBLAS_OP_T, CUBLAS_OP_N, n, k, n, &onef, ctx.mpV32, CUDA_R_32F, n,
+      ctx.mpR32, CUDA_R_32F, n, &zerof, ctx.mpE32, CUDA_R_32F, n, CUBLAS_COMPUTE_32F_FAST_TF32,
+      CUBLAS_GEMM_DEFAULT));
+  CHECK(dftbp_extlibs_cudense_kernels_f2d(ctx.mpE32, ctx.tmp, nk));
+  /* first-order eigenvalues of the fully occupied columns */
+  diagS = (double *)malloc(2 * (size_t)k * sizeof(double));
+  if (diagS == NULL) return report("malloc of the diagonals", -1);
+  diagG = diagS + k;
+  TRY(cublasDcopy(ctx.blas, k, ctx.tmp, n + 1, ctx.weights, 1));
+  TRY(cudaMemcpy(diagS, ctx.weights, (size_t)k * sizeof(double), cudaMemcpyDeviceToHost));
+  TRY(cublasDcopy(ctx.blas, k, ctx.mpG, k + 1, ctx.weights, 1));
+  TRY(cudaMemcpy(diagG, ctx.weights, (size_t)k * sizeof(double), cudaMemcpyDeviceToHost));
+  for (ii = 0; ii < wlo; ii++) eigval[ii] += diagS[ii] / (1.0 + diagG[ii]);
+  free(diagS);
+  diagS = NULL;
+  /* rotation E (in tmp) and Delta (in mpG); V_O += V E (TF32: E is small) */
+  CHECK(dftbp_extlibs_cudense_kernels_rotation(ctx.tmp, ctx.mpG, ctx.ww, ctx.mpF, n, k, wlo,
+      MP_DELTA, MP_EPSF));
+  CHECK(dftbp_extlibs_cudense_kernels_d2f(ctx.tmp, ctx.mpR32, nk));
+  CHECK(cublasGemmEx(ctx.blas, CUBLAS_OP_N, CUBLAS_OP_N, n, k, n, &onef, ctx.mpV32, CUDA_R_32F, n,
+      ctx.mpR32, CUDA_R_32F, n, &zerof, ctx.mpE32, CUDA_R_32F, n, CUBLAS_COMPUTE_32F_FAST_TF32,
+      CUBLAS_GEMM_DEFAULT));
+  CHECK(dftbp_extlibs_cudense_kernels_addf(ctx.hh, ctx.mpE32, nk));
+  /* Fermi window: Rayleigh-Ritz in FP64, Delta carried into the rotated window basis */
+  nw = k - wlo;
+  if (nw > 0) {
+    vw = ctx.hh + (size_t)wlo * (size_t)n;
+    TRY(cudaMalloc((void **)&mw, (size_t)nw * (size_t)nw * sizeof(double)));
+    TRY(cudaMalloc((void **)&gw, (size_t)nw * (size_t)nw * sizeof(double)));
+    TRY(cudaMalloc((void **)&ew, (size_t)nw * sizeof(double)));
+    TRY(cudaMalloc((void **)&dt, (size_t)k * (size_t)nw * sizeof(double)));
+    TRY(cublasDgemm(ctx.blas, CUBLAS_OP_N, CUBLAS_OP_N, n, nw, n, &one, ctx.dm, n, vw, n, &zero,
+        ctx.tmp, n));
+    TRY(cublasDgemm(ctx.blas, CUBLAS_OP_T, CUBLAS_OP_N, nw, nw, n, &one, vw, n, ctx.tmp, n, &zero,
+        mw, nw));
+    TRY(cublasDgemm(ctx.blas, CUBLAS_OP_T, CUBLAS_OP_N, nw, nw, n, &one, vw, n, vw, n, &zero, gw,
+        nw));
+    TRY(cusolverDnDsygvd_bufferSize(ctx.solver, CUSOLVER_EIG_TYPE_1, CUSOLVER_EIG_MODE_VECTOR,
+        CUBLAS_FILL_MODE_LOWER, nw, mw, nw, gw, nw, ew, &lw));
+    TRY(cudaMalloc((void **)&wk, (size_t)(lw > 0 ? lw : 1) * sizeof(double)));
+    TRY(cusolverDnDsygvd(ctx.solver, CUSOLVER_EIG_TYPE_1, CUSOLVER_EIG_MODE_VECTOR,
+        CUBLAS_FILL_MODE_LOWER, nw, mw, nw, gw, nw, ew, wk, lw, ctx.info));
+    TRY(checkInfo("Fermi-window Rayleigh-Ritz (sygvd)"));
+    TRY(cublasDgemm(ctx.blas, CUBLAS_OP_N, CUBLAS_OP_N, n, nw, nw, &one, vw, n, mw, nw, &zero,
+        ctx.tmp, n));
+    TRY(cudaMemcpy(vw, ctx.tmp, (size_t)n * (size_t)nw * sizeof(double),
+        cudaMemcpyDeviceToDevice));
+    TRY(cudaMemcpy(eigval + wlo, ew, (size_t)nw * sizeof(double), cudaMemcpyDeviceToHost));
+    TRY(cublasDgemm(ctx.blas, CUBLAS_OP_N, CUBLAS_OP_N, k, nw, nw, &one, ctx.mpG + (size_t)wlo
+        * k,
+        k, mw, nw, &zero, dt, k));
+    TRY(cudaMemcpy(ctx.mpG + (size_t)wlo * k, dt, (size_t)k * (size_t)nw * sizeof(double),
+        cudaMemcpyDeviceToDevice));
+    TRY(cublasDgemm(ctx.blas, CUBLAS_OP_T, CUBLAS_OP_N, nw, k, nw, &one, mw, nw, ctx.mpG + wlo, k,
+        &zero, dt, nw));
+    TRY(cudaMemcpy2D(ctx.mpG + wlo, (size_t)k * sizeof(double), dt, (size_t)nw * sizeof(double),
+        (size_t)nw * sizeof(double), k, cudaMemcpyDeviceToDevice));
+  }
+
+cleanup:
+  free(w32);
+  free(diagS);
+  cudaFree(mw); cudaFree(gw); cudaFree(ew); cudaFree(dt); cudaFree(wk);
+  if (status != 0) return status;
+  ctx.mpK = k;
+  return checkMixed(n, k, eigval);
+}
+
+/**
  * Like dftbp_extlibs_cudense_solve, but H and S come in DFTB+'s sparse storage of the current
  * pattern (S only read if reuseFactor is 0 or no factor is held). Only the eigenvalues go to the
  * host; the eigenvectors stay on the device for dftbp_extlibs_cudense_dm_sparse. Returns 0 on
@@ -680,6 +1090,7 @@ int dftbp_extlibs_cudense_solve_sparse(int n, const double *ham, const double *o
   ctx.hasVectors = 0;
   ctx.sparseVectors = 0;
   ctx.hasEig = 0;
+  ctx.mpStatus = 0;
   if (!factorUsable(reuseFactor)) {
     ctx.hasFactor = 0;
     ctx.factorPending = 0;
@@ -695,12 +1106,16 @@ int dftbp_extlibs_cudense_solve_sparse(int n, const double *ham, const double *o
       CUBLAS_DIAG_NON_UNIT, n, n, &one, ctx.ss, n, ctx.hh, n));
   CHECK(cublasDtrsm(ctx.blas, CUBLAS_SIDE_RIGHT, CUBLAS_FILL_MODE_LOWER, CUBLAS_OP_T,
       CUBLAS_DIAG_NON_UNIT, n, n, &one, ctx.ss, n, ctx.hh, n));
-  CHECK(ensureWork(ctx.devSyevd, ctx.hostSyevd));
-  CHECK(cusolverDnXsyevd(ctx.solver, ctx.params, CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_LOWER,
-      n, CUDA_R_64F, ctx.hh, n, CUDA_R_64F, ctx.ww, CUDA_R_64F, ctx.work, ctx.lwork, ctx.hostWork,
-      ctx.lhostWork, ctx.info));
-  CHECK(checkInfo("eigensolver (syevd)"));
-  CHECK(cudaMemcpy(eigval, ctx.ww, (size_t)n * sizeof(double), cudaMemcpyDeviceToHost));
+  if (ctx.mixed) {
+    CHECK(solveMixed(n, eigval));
+  } else {
+    CHECK(ensureWork(ctx.devSyevd, ctx.hostSyevd));
+    CHECK(cusolverDnXsyevd(ctx.solver, ctx.params, CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_LOWER,
+        n, CUDA_R_64F, ctx.hh, n, CUDA_R_64F, ctx.ww, CUDA_R_64F, ctx.work, ctx.lwork, ctx.hostWork,
+        ctx.lhostWork, ctx.info));
+    CHECK(checkInfo("eigensolver (syevd)"));
+    CHECK(cudaMemcpy(eigval, ctx.ww, (size_t)n * sizeof(double), cudaMemcpyDeviceToHost));
+  }
   memcpy(ctx.eig, eigval, (size_t)n * sizeof(double));
   ctx.hasEig = 1;
   ctx.sparseVectors = 1;
@@ -736,7 +1151,7 @@ int dftbp_extlibs_cudense_factor_sparse(int n, const double *over)
  * Queues C diag(weights) C^T, gathered into sparse storage in ctx.sparseVals (device), for the kk
  * leading columns (nNeg negative ones). See dftbp_extlibs_cudense_dm_sparse.
  */
-static int dmQueue(int n, const double *weights, int kk, int nNeg)
+static int dmQueue(int n, const double *weights, int energyWeighted, int kk, int nNeg)
 {
   const double one = 1.0;
   cusparseSpVecDescr_t vx;
@@ -750,6 +1165,29 @@ static int dmQueue(int n, const double *weights, int kk, int nNeg)
     ctx.backCols = kk;
   }
   CHECK(weightedProduct(n, weights, kk, nNeg));
+  if (energyWeighted && ctx.mixed && ctx.mpK > 0) {
+    int mm = (ctx.mpK < kk) ? ctx.mpK : kk;
+    const float spin = (float)ctx.mpSpin, onef = 1.0f, zerof = 0.0f;
+    if (mm > 0) {
+      /* tmp += spin C_O (Delta o fbar) C_O^T (TF32: Delta is small); Delta o fbar in dm (free
+       * again), so Delta itself is kept */
+      CHECK(cudaMemcpyAsync(ctx.dm, ctx.mpG, (size_t)ctx.mpK * (size_t)mm * sizeof(double),
+          cudaMemcpyDeviceToDevice, 0));
+      CHECK(dftbp_extlibs_cudense_kernels_mean_filling(ctx.dm, ctx.mpF, ctx.mpK, mm));
+      CHECK(dftbp_extlibs_cudense_kernels_d2f(ctx.hh, ctx.mpR32, (size_t)n * (size_t)mm));
+      CHECK(dftbp_extlibs_cudense_kernels_d2f(ctx.dm, ctx.mpV32, (size_t)ctx.mpK * (size_t)mm));
+      CHECK(cublasGemmEx(ctx.blas, CUBLAS_OP_N, CUBLAS_OP_N, n, mm, mm, &spin, ctx.mpR32,
+          CUDA_R_32F, n,
+          ctx.mpV32, CUDA_R_32F, ctx.mpK, &zerof, ctx.mpE32, CUDA_R_32F, n,
+          CUBLAS_COMPUTE_32F_FAST_TF32, CUBLAS_GEMM_DEFAULT));
+      CHECK(cublasGemmEx(ctx.blas, CUBLAS_OP_N, CUBLAS_OP_T, n, n, mm, &onef, ctx.mpE32, CUDA_R_32F,
+          n,
+          ctx.mpR32, CUDA_R_32F, n, &zerof, ctx.mpV32, CUDA_R_32F, n, CUBLAS_COMPUTE_32F_FAST_TF32,
+          CUBLAS_GEMM_DEFAULT));
+      CHECK(dftbp_extlibs_cudense_kernels_addf(ctx.tmp, ctx.mpV32, (size_t)n * (size_t)n));
+    }
+    ctx.mpK = 0;
+  }
   CHECK(cusparseCreateDnVec(&vy, (int64_t)n * (int64_t)n, ctx.tmp, CUDA_R_64F));
   CHECK(cusparseCreateSpVec(&vx, (int64_t)n * (int64_t)n, ctx.nnz, ctx.pos, ctx.sparseVals,
       CUSPARSE_INDEX_64I, CUSPARSE_INDEX_BASE_ZERO, CUDA_R_64F));
@@ -782,7 +1220,8 @@ static int queueEdm(int n, const double *dmWeights)
     CHECK(cudaMallocHost((void **)&ctx.edmPrim, (size_t)cap * sizeof(double)));
     ctx.edmCap = cap;
   }
-  CHECK(dmQueue(n, ctx.edmWeights, kk, nNeg));
+  ctx.edmMpK = ctx.mpK;
+  CHECK(dmQueue(n, ctx.edmWeights, 1, kk, nNeg));
   CHECK(cudaMemcpyAsync(ctx.edmPrim, ctx.sparseVals, (size_t)ctx.nnz * sizeof(double),
       cudaMemcpyDeviceToHost, 0));
   CHECK(cudaEventRecord(ctx.edmDone, 0));
@@ -820,8 +1259,9 @@ void dftbp_extlibs_cudense_set_edm_ahead(int on)
 /**
  * Sparse storage of C diag(weights) C^T for the eigenvectors of the last
  * dftbp_extlibs_cudense_solve_sparse, added to prim (length nnz of the pattern). The eigenvectors
- * C = L^-T Y are back-transformed here, for the weighted columns only. energyWeighted: the weights
- * are fillings times eigenvalues (energy-weighted density matrix). With the queueing on
+ * C = L^-T Y are back-transformed here, for the weighted columns only. energyWeighted (weights =
+ * fillings times eigenvalues) adds, after a mixed-precision solve, the residual coupling
+ * C Delta C^T of the unrotated pairs (once per solve). With the queueing on
  * (dftbp_extlibs_cudense_set_edm_ahead), a density-matrix call also queues the energy-weighted one;
  * the energy-weighted call then waits for that result if its weights are equal. Returns 0 on
  * success, -1 if no sparse solve result is held.
@@ -841,11 +1281,12 @@ int dftbp_extlibs_cudense_dm_sparse(int n, const double *weights, double *prim, 
       return 0;
     }
     dropPending();
+    ctx.mpK = ctx.edmMpK;
   }
   if (dmColumns(weights, n, &kk, &nNeg) != 0) {
     return report("dftbp_extlibs_cudense_dm_sparse: weights change sign twice", -1);
   }
-  CHECK(dmQueue(n, weights, kk, nNeg));
+  CHECK(dmQueue(n, weights, energyWeighted, kk, nNeg));
   gathered = (double *)malloc((size_t)ctx.nnz * sizeof(double));
   if (gathered == NULL) return report("malloc of the gathered density matrix", -1);
   status = (int)cudaMemcpy(gathered, ctx.sparseVals, (size_t)ctx.nnz * sizeof(double),
@@ -862,9 +1303,9 @@ int dftbp_extlibs_cudense_dm_sparse(int n, const double *weights, double *prim, 
 }
 
 /**
- * Releases the device buffers and handles and returns every setting to its initial state (the
- * queueing of the energy-weighted density matrix off, no pattern, no factor), so that a solver
- * instance created afterwards starts as in a new process
+ * Releases the device buffers and handles and returns every setting to its initial state (mixed
+ * precision and the queueing of the energy-weighted density matrix off, no pattern, no factor), so
+ * that a solver instance created afterwards starts as in a new process
  */
 void dftbp_extlibs_cudense_final(void)
 {

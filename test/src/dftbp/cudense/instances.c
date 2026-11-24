@@ -9,9 +9,11 @@
  * DFTB+ instances with the GPU solver created one after the other in one process (C API, one MPI
  * process). The state of the GPU solver is process global, so every instance must start from its
  * defaults, whatever the instance before it used:
- *   A  CuSolver
- *   C  CuSolver (the input of A)
- * The Mermin energy of C must be bitwise that of A.
+ *   A  CuSolver, MixedPrecision = No
+ *   B  CuSolver, MixedPrecision = Yes
+ *   C  CuSolver, MixedPrecision = No (the input of A)
+ * The Mermin energy of C must be bitwise that of A; the one of B must differ from it (otherwise the
+ * test could not see a mixed-precision setting left over from B).
  *
  *   test_cudense_instances <directory holding mio-1-1/>
  */
@@ -89,16 +91,18 @@ static double energyOf(const char *name, const char *slakos, const char *solver)
 
 int main(int argc, char **argv)
 {
-  double eA, eC;
+  double eA, eB, eC;
 
   if (argc != 2) {
     fprintf(stderr, "usage: %s <directory holding mio-1-1/>\n", argv[0]);
     return 2;
   }
   MPI_Init(&argc, &argv);
-  eA = energyOf("A", argv[1], "CuSolver {}");
-  eC = energyOf("C", argv[1], "CuSolver {}");
-  expect(eC == eA, "an instance after another one gives the same energy");
+  eA = energyOf("A", argv[1], "CuSolver { MixedPrecision = No }");
+  eB = energyOf("B", argv[1], "CuSolver { MixedPrecision = Yes }");
+  eC = energyOf("C", argv[1], "CuSolver { MixedPrecision = No }");
+  expect(eB != eA, "mixed precision changes the energy (the test can see it)");
+  expect(eC == eA, "an instance after a mixed-precision one solves in double precision");
   MPI_Finalize();
   printf("%d failure(s)\n", failures);
   return failures != 0;

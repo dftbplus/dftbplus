@@ -2595,6 +2595,7 @@ at a time (through the API, finalise an instance before creating the next one,
 which then starts from the default settings). It accepts following options:
 \begin{ptable}
   \kw{GpuResident} & l& & Yes & \\
+  \kw{MixedPrecision} & l& GpuResident = Yes & No & \\
 \end{ptable}
 \begin{description}
 \item[\is{GpuResident}] The hamiltonian and overlap matrices are assembled on
@@ -2607,11 +2608,31 @@ which then starts from the default settings). It accepts following options:
   host instead (noted once in the output), as are geometries whose sparsity
   pattern turns out not to be usable on the GPU, spin polarised calculations and
   hybrid functionals.
+\item[\is{MixedPrecision}] The eigenproblem is solved in single precision and
+  the occupied eigenvectors are refined once in double precision. The results
+  differ from those of the double precision solver at the level of the SCC
+  tolerance. After the refinement a residual of the refined eigenvectors is
+  measured: the coupling left between states of different occupation (the
+  commutator of the hamiltonian and the occupation weighted projector, in
+  Hartree) and their deviation from orthonormality, both as Frobenius norms per
+  square root of the matrix rows, estimated with 8 fixed random vectors. If the
+  larger of the two exceeds $10^{-7}$ (refined solves give about $10^{-9}$, an
+  unrefined single precision solve about $10^{-6}$; at $10^{-7}$ the charges are
+  off by at most about $3 \cdot 10^{-7}$ electrons), the eigenproblem is solved
+  again in double precision for that step, with a note in the output. This
+  needs the memory of the double precision solver. The eigenvalues are returned
+  in ascending order, as from the double precision solver. Mixed precision needs
+  Fermi filling without spin polarisation and acts on the GPU-resident path
+  only: geometries solved through the dense matrices (a cell narrower than twice
+  the Slater-Koster cutoff, or a sparsity pattern that is not usable on the GPU)
+  are solved in double precision, with a note in the output the first time.
 \end{description}
 
 Example:\invparskip
 \begin{verbatim}
-  Solver = CuSolver {}
+  Solver = CuSolver {
+    MixedPrecision = Yes
+  }
 \end{verbatim}
 
 \subsubsection{ELPA}

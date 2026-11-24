@@ -36,7 +36,7 @@ endif()
 
 if(WITH_CUSOLVER)
   list(APPEND sources-fpp ${curdir}/cudense.F90)
-  list(APPEND sources-c ${curdir}/cudensec.c)
+  list(APPEND sources-c ${curdir}/cudensec.c ${curdir}/cudense_kernels.cu)
 endif()
 
 if(WITH_MBD)

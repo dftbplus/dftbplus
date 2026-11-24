@@ -1,0 +1,30 @@
+# CuSolver with MixedPrecision on a cell narrower than twice the Slater-Koster cutoff (10 A < 2 x
+# 10.98 bohr): periodic images share dense matrix elements, the dense path solves in double
+# precision, and the output says so once
+InputVersion = 26.1
+Geometry = GenFormat {
+3 S
+O H
+1 1 5.00 5.00 5.30
+2 2 5.76 5.10 5.89
+3 2 4.24 4.90 5.89
+0.0 0.0 0.0
+10.0 0.0 0.0
+0.0 10.0 0.0
+0.0 0.0 10.0
+}
+Hamiltonian = DFTB {
+  SCC = Yes
+  SCCTolerance = 1.0E-10
+  MaxAngularMomentum = { O = "p"; H = "s" }
+  SlaterKosterFiles = Type2FileNames {
+    Prefix = "@SLAKOS@/mio-1-1/"
+    Separator = "-"
+    Suffix = ".skf"
+  }
+  KPointsAndWeights = { 0.0 0.0 0.0 1.0 }
+  Solver = CuSolver {
+    MixedPrecision = Yes
+  }
+}
+Parallel { UseOmpThreads = Yes }

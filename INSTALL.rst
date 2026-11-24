@@ -71,7 +71,10 @@ Additionally there are optional requirements for some DFTB+ features:
 
 * The `CUDA toolkit <https://developer.nvidia.com/cuda-toolkit>`_
   (cuSOLVER, cuBLAS, cuSPARSE) for the dense eigensolver on one NVIDIA
-  GPU (`-DWITH_CUSOLVER`).
+  GPU (`-DWITH_CUSOLVER`). The GPU architecture the CUDA kernels are
+  compiled for must be set with `CMAKE_CUDA_ARCHITECTURES` (or the
+  environment variable `CUDAARCHS`), e.g. 80 for A100, 90 for H100, or
+  `native` (CMake 3.24 or newer) for the GPU of the build machine.
 
 * The `PLUMED2 <https://github.com/plumed/plumed2/>`_ library for
   metadynamics simulations. If you build DFTB+ with MPI, the linked
@@ -322,9 +325,10 @@ Parallelism options
 |                 |        |MAGMA library (if provided) for GPU acceleration. |
 +-----------------+--------+--------------------------------------------------+
 |-DWITH_CUSOLVER  | N      |Dense eigensolver on one NVIDIA GPU (CUDA         |
-|                 |        |toolkit). Requires that MPI is also enabled; the  |
-|                 |        |binary must be run with a single MPI-process. Not |
-|                 |        |possible with INSTANCE_SAFE_BUILD.                |
+|                 |        |toolkit). Requires that MPI is also enabled and   |
+|                 |        |CMAKE_CUDA_ARCHITECTURES set; the binary must be  |
+|                 |        |run with a single MPI-process. Not possible with  |
+|                 |        |INSTANCE_SAFE_BUILD.                              |
 +-----------------+--------+--------------------------------------------------+
 
 

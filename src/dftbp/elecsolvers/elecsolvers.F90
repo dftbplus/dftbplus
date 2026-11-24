@@ -107,6 +107,7 @@ module dftbp_elecsolvers_elecsolvers
     generic :: getCholesky => getCholeskyReal, getCholeskyCmplx
     procedure :: updateElectronicTemp => TElectronicSolver_updateElectronicTemp
     procedure :: isGpuResident => TElectronicSolver_isGpuResident
+    procedure :: isMixedPrecision => TElectronicSolver_isMixedPrecision
 
   end type TElectronicSolver
 
@@ -262,6 +263,23 @@ contains
     end if
 
   end function TElectronicSolver_isGpuResident
+
+
+  !> Whether the GPU-resident solves use the mixed-precision eigensolver
+  pure function TElectronicSolver_isMixedPrecision(this) result(isMixedPrecision)
+
+    !> Instance
+    class(TElectronicSolver), intent(in) :: this
+
+    !> Whether it is used
+    logical :: isMixedPrecision
+
+    isMixedPrecision = .false.
+    if (allocated(this%cuSolver)) then
+      isMixedPrecision = this%cuSolver%mixedPrecision
+    end if
+
+  end function TElectronicSolver_isMixedPrecision
 
 
   !> Returns the name of the solver used.

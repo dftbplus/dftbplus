@@ -234,6 +234,11 @@ function (dftbp_ensure_config_consistency)
     if(NOT WITH_MPI)
       message(FATAL_ERROR "WITH_CUSOLVER requires WITH_MPI")
     endif()
+    if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES AND NOT DEFINED ENV{CUDAARCHS})
+      message(FATAL_ERROR "WITH_CUSOLVER requires CMAKE_CUDA_ARCHITECTURES (or the environment \
+variable CUDAARCHS), the GPU architecture the CUDA kernels are compiled for: e.g. 80 for A100, 90 \
+for H100, native for the GPU of the build machine (CMake 3.24 or newer)")
+    endif()
   endif()
 
   if(INSTANCE_SAFE_BUILD)

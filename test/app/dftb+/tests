@@ -88,6 +88,7 @@ solvers/SiC64_distorted_CuSolver       #? WITH_CUSOLVER and MPI_PROCS == 1
 solvers/C60_cell                       #? MPI_PROCS <= 1
 solvers/C60_cell_CuSolver              #? WITH_CUSOLVER and MPI_PROCS == 1
 solvers/C60_cell_CuSolver_host         #? WITH_CUSOLVER and MPI_PROCS == 1
+solvers/C60_cell_CuSolver_MP           #? WITH_CUSOLVER and MPI_PROCS == 1
 solvers/C60_cell_3iter                 #? MPI_PROCS <= 1
 solvers/C60_cell_CuSolver_3iter        #? WITH_CUSOLVER and MPI_PROCS == 1
 

@@ -1352,6 +1352,9 @@ contains
     !> Nr. of buffered Cholesky-decompositions
     integer :: nBufferedCholesky
 
+    !> Whether the mixed-precision mode of the GPU eigensolver is used
+    logical :: isMixedGpu
+
     !> Whether electron dynamics starts from the ground-state eigenvectors (no restart, or
     !! populations)
     logical :: isElecDynFromEigvecs
@@ -1775,6 +1778,18 @@ contains
     call ensureSolverCompatibility(env, input%ctrl%solver%iSolver, this%kPoint,&
         & input%ctrl%parallelOpts, this%nIndepSpin, this%nSpin, this%tempElec,&
         & input%ctrl%isASICallbackEnabled)
+  #:if WITH_CUSOLVER
+    ! the refinement of the mixed-precision GPU eigensolver computes its own Fermi filling
+    isMixedGpu = .false.
+    if (allocated(input%ctrl%solver%cuSolver)) then
+      isMixedGpu = input%ctrl%solver%cuSolver%mixedPrecision
+    end if
+    if (isMixedGpu .and. (this%nSpin /= 1 .or. this%iDistribFn /= fillingTypes%Fermi&
+        & .or. this%tFixEf .or. input%ctrl%isNonAufbau)) then
+      call error("MixedPrecision = Yes requires a spin-unpolarised calculation with Fermi&
+          & filling (no fixed Fermi level, no non-Aufbau filling)")
+    end if
+  #:endif
     nBufferedCholesky = countBufferedCholesky_(this%tRealHS, this%parallelKS%nLocalKS)
     call TElectronicSolver_init(this%electronicSolver, input%ctrl%solver, nBufferedCholesky)
     if (allocated(this%electronicSolver%cuSolver)) then

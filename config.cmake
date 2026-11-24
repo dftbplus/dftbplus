@@ -19,7 +19,8 @@ option(WITH_GPU "Whether DFTB+ should support GPU-acceleration" FALSE)
 
 option(WITH_CUSOLVER "Whether DFTB+ should support the dense eigensolver on one NVIDIA GPU" FALSE)
 # Solver = CuSolver: needs the CUDA toolkit (cuSOLVER, cuBLAS, cuSPARSE) and an MPI-parallel build,
-# which must be run with a single MPI-process. Independent of WITH_GPU.
+# which must be run with a single MPI-process. Independent of WITH_GPU. The GPU architecture of its
+# CUDA kernels must be set with CMAKE_CUDA_ARCHITECTURES (or the environment variable CUDAARCHS).
 
 option(WITH_ELSI "Whether DFTB+ with MPI-parallelism should use the ELSI libraries" FALSE)
 # Works only with MPI-parallel build.

@@ -2913,6 +2913,11 @@ contains
           & (WITH_CUSOLVER, WITH_MPI) in order to use the CuSolver solver")
     #:endif
       call getChildValue(value1, "GpuResident", ctrl%solver%cuSolver%gpuResident, .true.)
+      call getChildValue(value1, "MixedPrecision", ctrl%solver%cuSolver%mixedPrecision, .false.,&
+          & child=child)
+      if (ctrl%solver%cuSolver%mixedPrecision .and. .not. ctrl%solver%cuSolver%gpuResident) then
+        call detailedError(child, "MixedPrecision = Yes requires GpuResident = Yes")
+      end if
 
     case default
       call detailedError(value1, "Unknown electronic solver")

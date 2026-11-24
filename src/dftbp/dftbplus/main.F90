@@ -143,7 +143,8 @@ module dftbp_dftbplus_main
 #:if WITH_CUSOLVER
   use dftbp_elecsolvers_cusolver, only : patternCells
   use dftbp_extlibs_cudense, only : cudenseDmSparse, cudenseFactorSparse, cudenseHasPattern,&
-      & cudenseHasSparseResult, cudenseSetEdmAhead, cudenseSetPattern, cudenseSolveSparse
+      & cudenseHasSparseResult, cudenseMixedMaxResidual, cudenseMixedRedone, cudenseSetEdmAhead,&
+      & cudenseSetMixed, cudenseSetPattern, cudenseSolveSparse
 #:endif
 #:if WITH_SOCKETS
   use dftbp_dftbplus_mainio, only : receiveGeometryFromSocket
@@ -3483,6 +3484,12 @@ contains
 
     nSpin = size(ints%hamiltonian, dim=2)
     call env%globalTimer%startTimer(globalTimers%diagonalization)
+  #:if WITH_SCALAPACK and WITH_CUSOLVER
+    ! mixed-precision GPU eigensolver: the refinement needs the current Fermi filling parameters
+    if (electronicSolver%isMixedPrecision()) then
+      call cudenseSetMixed(.true., sum(nEl), tempElec, 2.0_dp)
+    end if
+  #:endif
     if (nSpin /= 4) then
       if (tRealHS) then
         call buildAndDiagDenseRealHam(env, denseDesc, ints, species, neighbourList,&
@@ -3669,6 +3676,7 @@ contains
   #:if WITH_SCALAPACK and WITH_CUSOLVER
     logical :: isGpuResident
     integer :: patternStatus
+    real(dp) :: mixedResidual
   #:endif
 
     eigen(:,:) = 0.0_dp
@@ -3700,11 +3708,25 @@ contains
             if (cudenseSolveSparse(ints%hamiltonian(:,iSpin), ints%overlap,&
                 & electronicSolver%hasCholesky(1), eigen(:,iSpin)) == 0) then
               electronicSolver%hasCholesky(1) = .true.
+              if (cudenseMixedRedone(mixedResidual)) then
+                write(env%stdOut, "(A,ES9.2,A,ES9.2,A)") "MixedPrecision: residual",&
+                    & mixedResidual, " above", cudenseMixedMaxResidual,&
+                    & ", eigenproblem solved in double precision"
+              end if
               cycle
             end if
             ! the factor held is the sparse path's (or none), the dense path below needs S
             electronicSolver%hasCholesky(1) = .false.
           end if
+        end if
+      end if
+      ! the mixed-precision eigensolver acts on the GPU-resident path only
+      if (electronicSolver%isMixedPrecision()) then
+        if (.not. electronicSolver%cuSolver%isMixedDenseReported) then
+          write(env%stdOut, "(A)") "MixedPrecision: the GPU-resident path does not apply to this&
+              & geometry, the eigenproblem is solved in double precision on the dense path&
+              & (reported once)"
+          electronicSolver%cuSolver%isMixedDenseReported = .true.
         end if
       end if
     #:endif

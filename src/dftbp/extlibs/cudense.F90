@@ -16,7 +16,8 @@ module dftbp_extlibs_cudense
 
   private
   public :: cudenseClaim, cudenseSolve, cudenseDm, cudenseFinal
-  public :: cudenseSetPattern, cudenseSolveSparse, cudenseDmSparse
+  public :: cudenseSetPattern, cudenseSolveSparse, cudenseDmSparse, cudenseSetMixed
+  public :: cudenseMixedRedone, cudenseMixedMaxResidual
   public :: cudenseFactorSparse, cudenseSetEdmAhead, cudenseHasSparseResult, cudenseDropPattern
   public :: cudenseHasPattern
 
@@ -95,6 +96,20 @@ module dftbp_extlibs_cudense
       integer(c_int), value :: on
     end subroutine dftbp_extlibs_cudense_set_edm_ahead
 
+    subroutine dftbp_extlibs_cudense_set_mixed(on, nel, kT, spinDeg, maxResidual)&
+        & bind(C, name="dftbp_extlibs_cudense_set_mixed")
+      import :: c_double, c_int
+      integer(c_int), value :: on
+      real(c_double), value :: nel, kT, spinDeg, maxResidual
+    end subroutine dftbp_extlibs_cudense_set_mixed
+
+    function dftbp_extlibs_cudense_mixed_status(residual) result(status)&
+        & bind(C, name="dftbp_extlibs_cudense_mixed_status")
+      import :: c_double, c_int
+      real(c_double), intent(out) :: residual
+      integer(c_int) :: status
+    end function dftbp_extlibs_cudense_mixed_status
+
     subroutine dftbp_extlibs_cudense_final() bind(C, name="dftbp_extlibs_cudense_final")
     end subroutine dftbp_extlibs_cudense_final
 
@@ -110,6 +125,14 @@ module dftbp_extlibs_cudense
 
   !> Relative spare room when the index arrays grow (the sparse length changes every MD step)
   real, parameter :: growSlack = 0.05
+
+  !> Residual of the refined columns of a mixed-precision solve above which the solve is redone in
+  !! double precision: the larger of the commutator of the matrix and the occupation-weighted
+  !! projector of these columns (Hartree) and of their orthonormality error, Frobenius norms per
+  !! square root of the rows. Refined solves give at most 4e-9, single precision without refinement
+  !! at least 1e-6 (water and electrode systems, 2 848 to 12 000 orbitals); at 1e-7 the charges are
+  !! off by about 3e-7 e or less.
+  real(dp), parameter :: cudenseMixedMaxResidual = 1.0e-7_dp
 
   !> Whether a solver instance holds the GPU state of this module (cudenseClaim, cudenseFinal)
   logical, save :: isClaimed = .false.
@@ -368,7 +391,8 @@ contains
     !> Sparse storage the result is added to
     real(dp), intent(inout) :: prim(:)
 
-    !> Whether the weights are fillings times eigenvalues (energy-weighted density matrix)
+    !> Whether the weights are fillings times eigenvalues (energy-weighted density matrix; adds the
+    !! residual coupling term of a mixed-precision solve)
     logical, intent(in) :: energyWeighted
 
     integer :: status
@@ -434,6 +458,47 @@ contains
     call dftbp_extlibs_cudense_set_edm_ahead(merge(1_c_int, 0_c_int, on))
 
   end subroutine cudenseSetEdmAhead
+
+
+  !> Switches the mixed-precision eigensolver (FP32 eigenvectors refined in FP64) of the following
+  !! cudenseSolveSparse calls on or off. The refinement needs the Fermi filling: electron count,
+  !! electronic temperature and electrons per state.
+  subroutine cudenseSetMixed(on, nEl, kT, spinDegeneracy)
+
+    !> Whether to use it
+    logical, intent(in) :: on
+
+    !> Number of electrons
+    real(dp), intent(in) :: nEl
+
+    !> Electronic temperature (Hartree)
+    real(dp), intent(in) :: kT
+
+    !> Electrons per state (2 without spin polarisation)
+    real(dp), intent(in) :: spinDegeneracy
+
+    call dftbp_extlibs_cudense_set_mixed(merge(1_c_int, 0_c_int, on), nEl, kT, spinDegeneracy,&
+        & cudenseMixedMaxResidual)
+
+  end subroutine cudenseSetMixed
+
+
+  !> Whether the last cudenseSolveSparse was a mixed-precision solve redone in double precision
+  !! because its residual after the refinement was above cudenseMixedMaxResidual
+  function cudenseMixedRedone(residual) result(isRedone)
+
+    !> Residual of the mixed-precision solve
+    real(dp), intent(out) :: residual
+
+    !> Whether it was redone
+    logical :: isRedone
+
+    real(c_double) :: res
+
+    isRedone = dftbp_extlibs_cudense_mixed_status(res) == 2_c_int
+    residual = real(res, dp)
+
+  end function cudenseMixedRedone
 
 
   !> Releases the GPU buffers, returns the GPU solver state to its initial settings and releases
