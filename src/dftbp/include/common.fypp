@@ -19,6 +19,7 @@
 #:set WITH_OMP = defined('WITH_OMP')
 #:set WITH_GPU = defined('WITH_GPU')
 #:set WITH_MAGMA = defined('WITH_MAGMA')
+#:set WITH_CUSOLVER = defined('WITH_CUSOLVER')
 #:set WITH_ELSI = defined('WITH_ELSI')
 #:set WITH_PEXSI = defined('WITH_PEXSI') and WITH_ELSI
 #:set WITH_ELPA = defined('WITH_ELPA')

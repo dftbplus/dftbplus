@@ -76,6 +76,7 @@ module dftbp_dftbplus_initprogram
       & fStopDriver, fStopSCC, hessianOut, mdOut, resultsTag, userOut
   use dftbp_dftbplus_qdepextpotproxy, only : TQDepExtPotProxy
   use dftbp_dftbplus_transportio, only : readContactShifts
+  use dftbp_elecsolvers_cusolver, only : TCuSolver_init
   use dftbp_elecsolvers_dmsolvertypes, only : densityMatrixTypes
   use dftbp_elecsolvers_elecsolvers, only : electronicSolverTypes, TElectronicSolver,&
       & TElectronicSolver_init
@@ -1768,9 +1769,13 @@ contains
         & this%tFixEf, this%tSetFillingTemp, this%tFillKSep)
 
     call ensureSolverCompatibility(env, input%ctrl%solver%iSolver, this%kPoint,&
-        & input%ctrl%parallelOpts, this%nIndepSpin, this%tempElec, input%ctrl%isASICallbackEnabled)
+        & input%ctrl%parallelOpts, this%nIndepSpin, this%nSpin, this%tempElec,&
+        & input%ctrl%isASICallbackEnabled)
     nBufferedCholesky = countBufferedCholesky_(this%tRealHS, this%parallelKS%nLocalKS)
     call TElectronicSolver_init(this%electronicSolver, input%ctrl%solver, nBufferedCholesky)
+    if (allocated(this%electronicSolver%cuSolver)) then
+      call TCuSolver_init(this%electronicSolver%cuSolver, input%ctrl%solver%cuSolver)
+    end if
 
     if (input%ctrl%isNonAufbau) then
       ! for the moment, as this has not been derived
@@ -2139,6 +2144,13 @@ contains
       call TElpa_init(this%electronicSolver%elpa, env, input%ctrl%solver%elpa,&
           & this%denseDesc%fullSize, input%ctrl%timingLevel)
     end if
+
+  #:if WITH_MPI
+    if (this%electronicSolver%iSolver == electronicSolverTypes%cuSolver&
+        & .and. env%mpi%groupComm%size /= 1) then
+      call error("The CuSolver solver requires a single process per group (start one MPI process)")
+    end if
+  #:endif
 
     if (this%deltaDftb%isNonAufbau .and. .not.this%electronicSolver%providesEigenvals) then
       call error("Eigensolver that calculates eigenvalues is required for Delta DFTB")
@@ -5169,6 +5181,10 @@ contains
       call TElpa_final(this%electronicSolver%elpa)
     end if
 
+    if (allocated(this%electronicSolver%cuSolver)) then
+      call this%electronicSolver%cuSolver%final()
+    end if
+
     if (this%tProjEigenvecs) then
       call destruct(this%iOrbRegion)
       call destruct(this%regionLabels)
@@ -5940,8 +5956,8 @@ contains
 
 
   !> Check for compatibility between requested electronic solver and features of the calculation
-  subroutine ensureSolverCompatibility(env, iSolver, kPoints, parallelOpts, nIndepSpin, tempElec,&
-      & isCallBackApiEnabled)
+  subroutine ensureSolverCompatibility(env, iSolver, kPoints, parallelOpts, nIndepSpin, nSpin,&
+      & tempElec, isCallBackApiEnabled)
 
     !> Environment
     type(TEnvironment), intent(in) :: env
@@ -5957,6 +5973,9 @@ contains
 
     !> Number of indepdent hamiltonian matrices at a given k-value
     integer, intent(in) :: nIndepSpin
+
+    !> Number of spin components (1, 2 colinear, 4 non-colinear or spin-orbit)
+    integer, intent(in) :: nSpin
 
     !> Temperature of the electrons
     real(dp), intent(in) :: tempElec
@@ -5998,9 +6017,20 @@ contains
       call error("This solver requires a finite electron broadening")
     end if
 
+    if (iSolver == electronicSolverTypes%cuSolver) then
+      if (any(kPoints /= 0.0_dp) .or. size(kPoints, dim=2) /= 1) then
+        call error("The CuSolver solver requires a single Gamma-point (real) calculation")
+      end if
+      if (nSpin == 4) then
+        call error("The CuSolver solver does not support non-collinear spin or spin-orbit coupling&
+            & (complex hamiltonian)")
+      end if
+    end if
+
     if (isCallBackApiEnabled .and. .not. any(iSolver == [electronicSolverTypes%qr,&
         & electronicSolverTypes%divideandconquer, electronicSolverTypes%relativelyrobust,&
-        & electronicSolverTypes%elpa, electronicSolverTypes%magmaGvd])) then
+        & electronicSolverTypes%elpa, electronicSolverTypes%magmaGvd,&
+        & electronicSolverTypes%cuSolver])) then
       ! there are not dense matrices for ASI to work with
       call error("ASI interface incompatible with the current choice of electronic solver")
     end if
@@ -6878,7 +6908,8 @@ contains
         iDm = densityMatrixTypes%fromEigenVecs
       end if
     end if
-    call  TDensityMatrix_init(densityMatrix, iDm)
+    call TDensityMatrix_init(densityMatrix, iDm,&
+        & useCudense=(electronicSolver%iSolver == electronicSolverTypes%cuSolver))
 
   end subroutine densityMatrixSource
 
@@ -6964,6 +6995,8 @@ contains
             & tPeriodic, tStress, tDipole)
       case(electronicSolverTypes%magmaGvd)
         call error("REKS is not compatible with MAGMA GPU solver")
+      case(electronicSolverTypes%cuSolver)
+        call error("REKS is not compatible with the CuSolver GPU solver")
       case(electronicSolverTypes%omm, electronicSolverTypes%pexsi, electronicSolverTypes%ntpoly,&
           & electronicSolverTypes%elpadm, electronicSolverTypes%elpa)
         call error("REKS is not compatible with ELSI-solvers")

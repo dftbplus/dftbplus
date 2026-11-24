@@ -10,6 +10,7 @@
 !> Contains computer environment settings
 module dftbp_elecsolvers_elecsolvers
   use dftbp_common_accuracy, only : dp, lc
+  use dftbp_elecsolvers_cusolver, only : TCuSolver, TCuSolverInp
   use dftbp_elecsolvers_elecsolvertypes, only : electronicSolverTypes
   use dftbp_elecsolvers_elpa, only : TElpa, TElpaInp
   use dftbp_elecsolvers_elsisolver, only : TElsiSolver, TElsiSolverInp
@@ -34,6 +35,9 @@ module dftbp_elecsolvers_elecsolvers
 
     !> Input for the ELPA solver
     type(TElpaInp), allocatable :: elpa
+
+    !> Input for the cuSOLVER eigensolver
+    type(TCuSolverInp), allocatable :: cuSolver
 
   end type TElectronicSolverInp
 
@@ -75,6 +79,9 @@ module dftbp_elecsolvers_elecsolvers
 
     !> State counting, if only a part of the spectrum is being calculated
     type(TPartialDiag), public :: partialDiag
+
+    !> cuSOLVER eigensolver
+    type(TCuSolver), public, allocatable :: cuSolver
 
     !> Are Choleskii factors already available for the overlap matrix
     logical, public, allocatable :: hasCholesky(:)
@@ -140,14 +147,15 @@ contains
         & [electronicSolverTypes%qr, electronicSolverTypes%divideandconquer,&
         & electronicSolverTypes%relativelyrobust, electronicSolverTypes%elpa,&
         & electronicSolverTypes%elpadm, electronicSolverTypes%ntpoly,&
-        & electronicSolverTypes%magmaGvd, electronicSolverTypes%pexsi])
+        & electronicSolverTypes%magmaGvd, electronicSolverTypes%pexsi,&
+        & electronicSolverTypes%cuSolver])
 
     !> TS term for electrons is available
     this%providesElectronEntropy = any(this%iSolver ==&
         & [electronicSolverTypes%qr, electronicSolverTypes%divideandconquer,&
         & electronicSolverTypes%relativelyrobust, electronicSolverTypes%elpa,&
         & electronicSolverTypes%elpadm, electronicSolverTypes%magmaGvd,&
-        & electronicSolverTypes%pexsi])
+        & electronicSolverTypes%pexsi, electronicSolverTypes%cuSolver])
 
     !> Electron chemical potential is either available or provided externally. Note this can get
     !> over-riden in initprogram (e.g. if the boundary conditions are contacts with different
@@ -156,7 +164,8 @@ contains
         & [electronicSolverTypes%qr, electronicSolverTypes%divideandconquer,&
         & electronicSolverTypes%relativelyrobust, electronicSolverTypes%elpa,&
         & electronicSolverTypes%elpadm, electronicSolverTypes%ntpoly,&
-        & electronicSolverTypes%magmaGvd, electronicSolverTypes%pexsi, electronicSolverTypes%gf])
+        & electronicSolverTypes%magmaGvd, electronicSolverTypes%pexsi, electronicSolverTypes%gf,&
+        & electronicSolverTypes%cuSolver])
 
     !> The electronic Helmholtz free energy of the system is available (U - TS + mu N_elec). Note
     !> that chemical potential logical can be re-defined elsewhere.
@@ -174,6 +183,10 @@ contains
       allocate(this%elpa)
     end if
 
+    if (this%iSolver == electronicSolverTypes%cuSolver) then
+      allocate(this%cuSolver)
+    end if
+
   end subroutine TElectronicSolver_init
 
 
@@ -189,7 +202,7 @@ contains
     providesEigenvalues = any(iSolver ==&
         & [electronicSolverTypes%qr, electronicSolverTypes%divideandconquer,&
         & electronicSolverTypes%relativelyrobust, electronicSolverTypes%elpa,&
-        & electronicSolverTypes%magmaGvd])
+        & electronicSolverTypes%magmaGvd, electronicSolverTypes%cuSolver])
 
   end function providesEigenvalues
 
@@ -270,6 +283,9 @@ contains
 
     case(electronicSolverTypes%elpa)
       write(buffer, "(A)") "ELPA"
+
+    case(electronicSolverTypes%cuSolver)
+      write(buffer, "(A)") "cuSOLVER (GPU)"
 
     case default
       write(buffer, "(A,I0,A)") "Invalid electronic solver! (iSolver = ", this%iSolver, ")"

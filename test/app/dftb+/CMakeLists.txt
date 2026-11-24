@@ -24,9 +24,15 @@ foreach(line IN LISTS dftbplus_tests_raw)
 endforeach()
 
 foreach(test IN LISTS tests)
+  # Tests of the GPU solver need a CUDA device: started through test_cudense_device, they are
+  # skipped on a machine without one (test/src/dftbp/cudense)
+  set(device)
+  if(WITH_CUSOLVER AND test MATCHES "_CuSolver")
+    set(device $<TARGET_FILE:test_cudense_device>)
+  endif()
   add_test(
     NAME app/dftb+/${test}
-    COMMAND ${srcdir}/bin/autotest2
+    COMMAND ${device} ${srcdir}/bin/autotest2
         -r ${srcdir} -w ${builddir} -d ${srcdir}/bin/tagdiff
         -P "${TEST_RUNNER}" -p "$<TARGET_FILE:dftb+>"
 	-G ${srcdir}/bin/globalpostrun.sh
@@ -35,4 +41,7 @@ foreach(test IN LISTS tests)
     app/dftb+/${test}
     PROPERTIES
     ENVIRONMENT "DFTBPLUS_PARAM_DIR=${PROJECT_SOURCE_DIR}/external")
+  if(device)
+    set_tests_properties(app/dftb+/${test} PROPERTIES LABELS "gpu" SKIP_RETURN_CODE 77)
+  endif()
 endforeach()

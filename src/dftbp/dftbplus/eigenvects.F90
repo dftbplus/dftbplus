@@ -230,6 +230,14 @@ contains
 
     @:ASSERT(jobz == 'n' .or. jobz == 'N' .or. jobz == 'v' .or. jobz == 'V')
 
+    if (electronicSolver%iSolver == electronicSolverTypes%cuSolver) then
+      ! one process, the Cholesky factor of S stays on the GPU (no host copy kept)
+      call electronicSolver%cuSolver%solveReal(HSqr, SSqr, electronicSolver%hasCholesky(iCholesky),&
+          & eigenVals, eigenVecs)
+      electronicSolver%hasCholesky(iCholesky) = .true.
+      return
+    end if
+
     if (electronicSolver%hasCholesky(iCholesky)) then
       call electronicSolver%getCholesky(iCholesky, SSqr)
     end if

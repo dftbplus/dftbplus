@@ -1,0 +1,40 @@
+# Tests of the GPU solver (cudensec.c): through the C API and dftb+ decks (decks.sh).
+# They run as the other tests of the build, through the test runner (MPI launcher), on one
+# process (the GPU solver needs a single process): only with TEST_MPI_PROCS = 1.
+# The tests that need an NVIDIA GPU (label "gpu") are started through test_cudense_device
+# (cudadevice.c), which reports them as skipped on a machine without one; the refusals stop before
+# the GPU is used. The application tests of the solver (test/app/dftb+, *_CuSolver*) are started
+# the same way.
+
+set(slakos ${PROJECT_SOURCE_DIR}/external/slakos/origin)
+set(decks ${CMAKE_CURRENT_SOURCE_DIR}/decks)
+separate_arguments(test_runner UNIX_COMMAND "${TEST_RUNNER}")
+
+add_executable(test_cudense_device cudadevice.c)
+target_link_libraries(test_cudense_device CUDA::cudart)
+
+# through the C API, which the library has only with WITH_API
+if(WITH_API)
+  add_executable(test_cudense_instances instances.c)
+  target_link_libraries(test_cudense_instances dftbplus MPI::MPI_C)
+  target_include_directories(test_cudense_instances PRIVATE ${PROJECT_SOURCE_DIR}/src/dftbp/api)
+  set_target_properties(test_cudense_instances PROPERTIES LINKER_LANGUAGE C)
+endif()
+
+if(NOT TEST_MPI_PROCS EQUAL 1)
+  return()
+endif()
+
+set(device $<TARGET_FILE:test_cudense_device>)
+set(run_decks sh ${CMAKE_CURRENT_SOURCE_DIR}/decks.sh $<TARGET_FILE:dftb+> ${slakos} ${decks}
+    ${CMAKE_CURRENT_BINARY_DIR}/decks)
+
+if(WITH_API)
+  add_test(NAME cudense/instances
+      COMMAND ${device} ${test_runner} $<TARGET_FILE:test_cudense_instances> ${slakos}
+      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  set_tests_properties(cudense/instances PROPERTIES LABELS "gpu" SKIP_RETURN_CODE 77)
+endif()
+
+add_test(NAME cudense/refusals COMMAND ${run_decks} refuse_cusolver_noncolinear)
+set_tests_properties(cudense/refusals PROPERTIES ENVIRONMENT "RUNNER=${TEST_RUNNER}")

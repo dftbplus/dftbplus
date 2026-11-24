@@ -162,6 +162,10 @@ if(WITH_MAGMA)
   target_link_libraries(dftbplus PUBLIC Magma::Magma)
 endif()
 
+if(WITH_CUSOLVER)
+  target_link_libraries(dftbplus PUBLIC CUDA::cusolver CUDA::cublas CUDA::cudart Threads::Threads)
+endif()
+
 
 # Installation
 

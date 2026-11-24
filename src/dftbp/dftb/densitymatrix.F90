@@ -19,6 +19,10 @@ module dftbp_dftb_densitymatrix
   use dftbp_elecsolvers_dmsolvertypes, only : densityMatrixTypes
   use dftbp_math_blasroutines, only : herk
   use dftbp_type_commontypes, only : TParallelKS
+#:if WITH_CUSOLVER
+  use dftbp_extlibs_cudense, only : cudenseDm
+  use dftbp_io_message, only : error
+#:endif
 #:if WITH_SCALAPACK
   use dftbp_extlibs_scalapackfx, only : blacsgrid, blocklist, pblasfx_pgemm, pblasfx_pher,&
       & pblasfx_pherk, pblasfx_psyr, pblasfx_psyrk, pblasfx_ptranc, size
@@ -74,6 +78,9 @@ module dftbp_dftb_densitymatrix
     !> Weights of the k'-points
     real(dp), allocatable :: kWeightPrime(:)
 
+    !> Whether the eigenvectors of the CuSolver solver may still be on the GPU (cudenseDm)
+    logical :: useCudense = .false.
+
   contains
 
     !> Returns the density matrix
@@ -106,7 +113,7 @@ contains
 
 
   !> Initialise the density matrix container
-  subroutine TDensityMatrix_init(this, iDensityMatrixAlgorithm)
+  subroutine TDensityMatrix_init(this, iDensityMatrixAlgorithm, useCudense)
 
     !> Instance
     type(TDensityMatrix), intent(out) :: this
@@ -114,7 +121,13 @@ contains
     !> Density matrix generation method
     integer, intent(in) :: iDensityMatrixAlgorithm
 
+    !> Whether the eigenvectors of the CuSolver solver may still be on the GPU
+    logical, intent(in), optional :: useCudense
+
     this%iDensityMatrixAlgorithm = iDensityMatrixAlgorithm
+    if (present(useCudense)) then
+      this%useCudense = useCudense
+    end if
 
   end subroutine TDensityMatrix_init
 
@@ -373,7 +386,8 @@ contains
     !> Error status
     type(TStatus), intent(out) :: errStatus
 
-    call makeDensityMtxRealBlacs(myBlacs, desc, filling, eigenvecs, densityMatrix)
+    call makeDensityMtxRealBlacs(myBlacs, desc, filling, eigenvecs, densityMatrix,&
+        & useCudense=this%useCudense)
 
   end subroutine getDensityMatrix_real_blacs
 
@@ -406,7 +420,8 @@ contains
     !> Error status
     type(TStatus), intent(out) :: errStatus
 
-    call makeDensityMtxRealBlacs(myBlacs, desc, filling, eigenvecs, egyDensityMatrix, eigenvals)
+    call makeDensityMtxRealBlacs(myBlacs, desc, filling, eigenvecs, egyDensityMatrix, eigenvals,&
+        & useCudense=this%useCudense)
 
   end subroutine getEDensityMatrix_real_blacs
 
@@ -815,7 +830,8 @@ contains
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
   !> Create density or energy weighted density matrix (real) for both triangles.
-  subroutine makeDensityMtxRealBlacs(myBlacs, desc, filling, eigenVecs, densityMtx, eigenVals)
+  subroutine makeDensityMtxRealBlacs(myBlacs, desc, filling, eigenVecs, densityMtx, eigenVals,&
+      & useCudense)
 
     !> BLACS grid information
     type(blacsgrid), intent(in) :: myBlacs
@@ -835,6 +851,9 @@ contains
     !> Eigenvalues, if energy weighted density matrix required
     real(dp), intent(in), optional :: eigenVals(:)
 
+    !> Whether the eigenvectors of the CuSolver solver may still be on the GPU
+    logical, intent(in), optional :: useCudense
+
     integer  :: ii, jj, iGlob, iLoc, blockSize, iLev, nTiny
     type(blocklist) :: blocks
     real(dp), allocatable :: work(:,:)
@@ -853,6 +872,27 @@ contains
     real(dp), parameter :: sqrtEps = sqrt(epsilon(1.0_rdp))
     real(dp), parameter :: dropTol = 16.0_dp * epsilon(1.0_rdp)
     integer, parameter :: maxRank1 = 32
+  #:if WITH_CUSOLVER
+    integer :: status
+  #:endif
+
+  #:if WITH_CUSOLVER
+    ! CuSolver solver (one process): the eigenvectors are still on the GPU
+    if (present(useCudense)) then
+      if (useCudense) then
+        if (present(eigenVals)) then
+          status = cudenseDm(eigenVecs, filling(:size(densityMtx, dim=2))&
+              & * eigenVals(:size(densityMtx, dim=2)), densityMtx)
+        else
+          status = cudenseDm(eigenVecs, filling(:size(densityMtx, dim=2)), densityMtx)
+        end if
+        if (status > 0) then
+          call error("cuBLAS density matrix product failed")
+        end if
+        if (status == 0) return
+      end if
+    end if
+  #:endif
 
     densityMtx(:, :) = 0.0_dp
     work = densityMtx

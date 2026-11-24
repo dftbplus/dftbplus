@@ -69,6 +69,10 @@ Additionally there are optional requirements for some DFTB+ features:
   is controlled at runtime by the `MAGMA_NUM_GPUS` shell variable
   (the usual default is 1).
 
+* The `CUDA toolkit <https://developer.nvidia.com/cuda-toolkit>`_
+  (cuSOLVER, cuBLAS) for the dense eigensolver on one NVIDIA GPU
+  (`-DWITH_CUSOLVER`).
+
 * The `PLUMED2 <https://github.com/plumed/plumed2/>`_ library for
   metadynamics simulations. If you build DFTB+ with MPI, the linked
   PLUMED library must also be MPI-aware (and must have been built with
@@ -317,6 +321,11 @@ Parallelism options
 |                 |        |will use GPU accelerated ELPA (if provided) or the|
 |                 |        |MAGMA library (if provided) for GPU acceleration. |
 +-----------------+--------+--------------------------------------------------+
+|-DWITH_CUSOLVER  | N      |Dense eigensolver on one NVIDIA GPU (CUDA         |
+|                 |        |toolkit). Requires that MPI is also enabled; the  |
+|                 |        |binary must be run with a single MPI-process. Not |
+|                 |        |possible with INSTANCE_SAFE_BUILD.                |
++-----------------+--------+--------------------------------------------------+
 
 
 Testing DFTB+
@@ -342,6 +351,10 @@ Testing DFTB+
 
   If you want to test the MPI enabled binary with more than one MPI-process, you
   should set the ``TEST_MPI_PROCS`` variable accordingly.
+
+  The tests of the GPU solver (``-DWITH_CUSOLVER``, ``TEST_MPI_PROCS`` = 1)
+  which need an NVIDIA GPU carry the label ``gpu``; on a machine without a
+  CUDA device they are reported as skipped.
 
   Testing with hybrid (MPI/OpenMP) parallelism can be specified by setting both,
   the ``TEST_MPI_PROCS`` and ``TEST_OMP_THREADS`` variables, e.g::

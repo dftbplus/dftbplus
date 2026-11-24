@@ -34,6 +34,11 @@ if(WITH_MAGMA)
     ${curdir}/magmac.c)
 endif()
 
+if(WITH_CUSOLVER)
+  list(APPEND sources-fpp ${curdir}/cudense.F90)
+  list(APPEND sources-c ${curdir}/cudensec.c)
+endif()
+
 if(WITH_MBD)
   list(APPEND sources-fpp ${curdir}/mbd.F90)
 endif()

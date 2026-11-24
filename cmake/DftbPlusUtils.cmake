@@ -112,6 +112,10 @@ function (dftbp_add_fypp_defines fyppflags)
     list(APPEND _fyppflags -DWITH_GPU)
   endif()
 
+  if(WITH_CUSOLVER)
+    list(APPEND _fyppflags -DWITH_CUSOLVER)
+  endif()
+
   if(WITH_MAGMA)
     list(APPEND _fyppflags -DWITH_MAGMA)
   endif()
@@ -225,6 +229,13 @@ function (dftbp_ensure_config_consistency)
     message(FATAL_ERROR "GPU support in MPI-parallelized applications requires ELSI or ELPA (built with GPU support)")
   endif()
 
+  if(WITH_CUSOLVER)
+    # the solvers keep the ScaLAPACK dense storage of the MPI build (one process)
+    if(NOT WITH_MPI)
+      message(FATAL_ERROR "WITH_CUSOLVER requires WITH_MPI")
+    endif()
+  endif()
+
   if(INSTANCE_SAFE_BUILD)
 
     if(WITH_POISSON)
@@ -241,6 +252,11 @@ function (dftbp_ensure_config_consistency)
 
     if(WITH_CHIMES)
       message(FATAL_ERROR "Instance safe build with ChIMES is not supported")
+    endif()
+
+    if(WITH_CUSOLVER)
+      message(FATAL_ERROR
+        "Instance safe build with the GPU solvers (WITH_CUSOLVER) is not supported")
     endif()
 
   endif()

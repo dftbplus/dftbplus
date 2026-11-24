@@ -5,6 +5,7 @@ set(DftbPlus_WITH_OMP @WITH_OMP@)
 set(DftbPlus_WITH_MPI @WITH_MPI@)
 set(DftbPlus_WITH_GPU @WITH_GPU@)
 set(DftbPlus_WITH_MAGMA @WITH_MAGMA@)
+set(DftbPlus_WITH_CUSOLVER @WITH_CUSOLVER@)
 set(DftbPlus_WITH_ELSI @WITH_ELSI@)
 set(DftbPlus_ELSI_WITH_PEXSI @ELSI_WITH_PEXSI@)
 set(DftbPlus_WITH_ELPA @WITH_ELPA@)
@@ -65,6 +66,25 @@ if(NOT TARGET DftbPlus::DftbPlus)
 
   if(DftbPlus_WITH_MAGMA AND NOT TARGET Magma::Magma)
     find_dependency(CustomMagma)
+  endif()
+
+  if(DftbPlus_WITH_CUSOLVER)
+    if(NOT TARGET CUDA::cusolver)
+      find_dependency(CUDAToolkit)
+    endif()
+    if(NOT TARGET Threads::Threads)
+      # FindThreads needs C or C++; a project with neither (e.g. Fortran only) gets the thread
+      # library the DFTB+ build found
+      get_property(_DftbPlus_languages GLOBAL PROPERTY ENABLED_LANGUAGES)
+      if("C" IN_LIST _DftbPlus_languages OR "CXX" IN_LIST _DftbPlus_languages)
+        find_dependency(Threads)
+      else()
+        add_library(Threads::Threads INTERFACE IMPORTED)
+        set_property(TARGET Threads::Threads PROPERTY
+            INTERFACE_LINK_LIBRARIES "@CMAKE_THREAD_LIBS_INIT@")
+      endif()
+      unset(_DftbPlus_languages)
+    endif()
   endif()
 
   if(DftbPlus_WITH_ARPACK AND NOT TARGET ARPACK::ARPACK)

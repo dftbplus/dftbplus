@@ -1,0 +1,33 @@
+# CuSolver (real Gamma-point solver) with non-collinear spin: refused at the start
+InputVersion = 26.1
+Geometry = GenFormat {
+3 C
+O H
+1 1 0.00000000 -1.00000000 0.00000000
+2 2 0.00000000 0.00000000 0.78306400
+3 2 0.00000000 0.00000000 -0.78306400
+}
+Hamiltonian = DFTB {
+  SCC = Yes
+  MaxAngularMomentum = { O = "p"; H = "s" }
+  SlaterKosterFiles = Type2FileNames {
+    Prefix = "@SLAKOS@/mio-1-1/"
+    Separator = "-"
+    Suffix = ".skf"
+  }
+  SpinPolarisation = NonColinear {
+    InitialSpins = {
+      AtomSpin = {
+        Atoms = 1
+        SpinPerAtom = { 0.0 0.0 1.0 }
+      }
+    }
+  }
+  SpinConstants = {
+    ShellResolvedSpin = Yes
+    O = { -0.030 -0.028 -0.028 -0.026 }
+    H = { -0.064 }
+  }
+  Solver = CuSolver {}
+}
+Parallel { UseOmpThreads = Yes }

@@ -11,6 +11,10 @@ Unreleased
 Added
 -----
 
+- Dense eigensolver on one NVIDIA GPU (Solver = CuSolver) using cuSOLVER
+  and cuBLAS (build option WITH_CUSOLVER, MPI-build run with a single
+  process, Gamma point, one active instance per process)
+
 
 Changed
 -------

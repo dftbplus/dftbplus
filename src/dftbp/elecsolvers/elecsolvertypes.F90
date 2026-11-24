@@ -42,6 +42,9 @@ module dftbp_elecsolvers_elecsolvertypes
     ! GPU accelerated solvers using MAGMA
     integer :: magmaGvd = 13
 
+    !> Dense eigensolver on one NVIDIA GPU (cuSOLVER)
+    integer :: cuSolver = 14
+
   end type TElecSolverTypesEnum
 
 

@@ -1,6 +1,7 @@
 set(curdir ${CMAKE_CURRENT_SOURCE_DIR})
 
 set(sources-fpp
+  ${curdir}/cusolver.F90
   ${curdir}/dmsolvertypes.F90
   ${curdir}/elecsolvers.F90
   ${curdir}/elecsolvertypes.F90

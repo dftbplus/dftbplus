@@ -2905,6 +2905,14 @@ contains
       ctrl%tFixEf = .true.
   #:endif
 
+    case ("cusolver")
+      ctrl%solver%isolver = electronicSolverTypes%cuSolver
+      allocate(ctrl%solver%cuSolver)
+    #:if not (WITH_CUSOLVER and WITH_SCALAPACK)
+      call detailedError(value1, "DFTB+ must be compiled with cuSOLVER and MPI/ScaLAPACK support&
+          & (WITH_CUSOLVER, WITH_MPI) in order to use the CuSolver solver")
+    #:endif
+
     case default
       call detailedError(value1, "Unknown electronic solver")
 

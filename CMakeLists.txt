@@ -124,6 +124,11 @@ if(WITH_ELPA AND NOT TARGET elpa::elpa)
   endif()
 endif()
 
+if(WITH_CUSOLVER)
+  find_package(CUDAToolkit REQUIRED)
+  find_package(Threads REQUIRED)
+endif()
+
 if(WITH_PLUMED)
   find_package(CustomPlumed REQUIRED)
   list(APPEND PKG_CONFIG_REQUIRES plumed)

@@ -2556,6 +2556,7 @@ following solvers become available:
 \begin{tabular}{|l|l|l|}
   \hline Library & Solver(s) & Note\\ \hline
   MAGMA~\cite{tdb10, tnld10, dghklty14,vuong2023accelerating} & \kwcb{MAGMA} & Serial \dftbp{}\\\hline
+  CUDA toolkit (cuSOLVER, cuBLAS) & \kwcb{CuSolver} & MPI parallel \dftbp{}, one process\\ \hline
   ELSI~\cite{YU2018267,yu2020elsi} & \kwcb{ELPA}, \kwcb{OMM}, \kwcb{PEXSI},
   \kwcb{NTPoly} & MPI parallel \dftbp{}\\ \hline
 \end{tabular}
@@ -2578,6 +2579,25 @@ It accepts following options:
 \item[\is{DensityMatrixGPU}] Use the GPU to construct the single
   particle density matrix from the eigenvectors.
 \end{description}
+
+\subsubsection{CuSolver}
+
+Dense eigensolver on one NVIDIA GPU (cuSOLVER and cuBLAS of the CUDA
+toolkit). It needs a binary compiled with \verb|WITH_CUSOLVER|, which is an MPI
+parallel binary that must be run with a single MPI-process, and is restricted to
+calculations at the $\Gamma$-point without spin polarisation or with colinear
+spin (no non-colinear spin or spin-orbit coupling) and without REKS. The
+Cholesky factor of the overlap matrix stays on the GPU for the further SCC
+iterations of a geometry, and the eigenvectors stay there for the (energy
+weighted) density matrix. The state of the GPU solver is held per process: only
+one \dftbp{} instance with the \is{CuSolver} solver can be active in a process
+at a time (through the API, finalise an instance before creating the next one,
+which then starts from the default settings). The solver has no options.
+
+Example:\invparskip
+\begin{verbatim}
+  Solver = CuSolver {}
+\end{verbatim}
 
 \subsubsection{ELPA}
 
