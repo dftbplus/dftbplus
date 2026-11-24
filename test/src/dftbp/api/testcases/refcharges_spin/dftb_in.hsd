@@ -1,0 +1,46 @@
+Geometry = GenFormat {
+5 C
+H
+1 1 0.00 0.00 0.00
+2 1 0.90 0.05 0.00
+3 1 2.00 0.00 0.10
+4 1 3.00 -0.05 0.00
+5 1 4.30 0.00 -0.05
+}
+
+Hamiltonian = DFTB {
+  SCC = Yes
+  SCCTolerance = 1.0E-10
+  # A few SCC iterations without requiring convergence: the result depends on the state of the
+  # charge mixer
+  MaxSCCIterations = 3
+  ConvergentSCCOnly = No
+  MaxAngularMomentum = {
+    H = "s"
+  }
+  SpinPolarisation = Colinear {
+    UnpairedElectrons = 1
+  }
+  SpinConstants = {
+    H = -0.064
+  }
+  SlaterKosterFiles = Type2FileNames {
+    Prefix = "slakos/origin/mio-1-1/"
+    Separator = "-"
+    Suffix = ".skf"
+  }
+}
+
+Options = {
+  WriteAutotestTag = No
+}
+
+ParserOptions = {
+  ParserVersion = 15
+}
+
+Parallel {
+  # Allow OMP threads explicitely to test for hybrid parallelisation with
+  # MPI-binary. (Check the manual before using this in production runs!)
+  UseOmpThreads = Yes
+}

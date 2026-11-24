@@ -15,6 +15,7 @@ module dftbp_dftbplus_mainapi
   use dftbp_common_status, only : TStatus
   use dftbp_geometry_boundarycond, only : boundaryCondsEnum
   use dftbp_dftb_periodic, only : setNeighbourListOrig => setNeighbourList
+  use dftbp_dftb_spin, only : qm2ud
   use dftbp_dftbplus_forcetypes, only : forceTypes
   use dftbp_dftbplus_initprogram, only : initElectronNumber, initReferenceCharges, TDftbPlusMain,&
       & updateReferenceShellCharges
@@ -406,6 +407,8 @@ contains
     !> Reference charges (atomic orbitals, atoms, spin channels)
     real(dp), intent(in) :: q0(:,:,:)
 
+    real(dp), allocatable :: qInpUpDown(:,:,:)
+
     ! Check data is consistent across MPI processes
   #:block DEBUG_CODE
 
@@ -417,7 +420,12 @@ contains
 
     if (allocated(main%qInput)) then
       main%qInput(:,:,:) = main%qInput + q0 - main%q0
-      call OrbitalEquiv_reduce(main%qInput, main%iEqOrbitals, main%orb,&
+      ! The reduced input charges of the mixer are in the up/down representation
+      qInpUpDown = main%qInput
+      if (main%nSpin == 2) then
+        call qm2ud(qInpUpDown)
+      end if
+      call OrbitalEquiv_reduce(qInpUpDown, main%iEqOrbitals, main%orb,&
           & main%qInpRed(1:main%nIneqOrb))
     end if
     main%q0(:,:,:) = q0

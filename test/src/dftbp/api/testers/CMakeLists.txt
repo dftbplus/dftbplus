@@ -83,6 +83,9 @@ target_link_libraries(test_intcharges dftbplus)
 add_executable(test_qdepextpot test_qdepextpot.f90 $<TARGET_OBJECTS:test_api_utils>)
 target_link_libraries(test_qdepextpot dftbplus)
 
+add_executable(test_refcharges_spin test_refcharges_spin.f90 $<TARGET_OBJECTS:test_api_utils>)
+target_link_libraries(test_refcharges_spin dftbplus)
+
 set(fypp_flags ${FYPP_BUILD_FLAGS})
 list(APPEND fypp_flags -I${projectdir}/src/dftbp/include -DRELEASE="'${releasename}'")
 
