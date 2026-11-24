@@ -1,0 +1,38 @@
+# CuSolver, GPU-resident path, on a cell 2e-9 bohr narrower than twice the Slater-Koster cutoff
+# (10.98 bohr for mio: 499 grid intervals of 0.02 bohr plus 1 bohr): too close to the limit to be
+# classified up front, so the sparsity pattern is checked, and it is refused, as the second oxygen
+# and its periodic image are both within the cutoff of the first (10.979999999 bohr away). The
+# dense path then factorises S once and keeps the factor for the further SCC iterations (run with
+# the counting library of callcount.c).
+InputVersion = 26.1
+Geometry = {
+  TypeNames = { "O" "H" }
+  TypesAndCoordinates [Bohr] = {
+    1  0.0          0.00 0.0
+    2  1.43         1.11 0.0
+    2 -1.43         1.11 0.0
+    1 10.979999999  0.00 0.0
+    2 12.409999999 -1.11 0.0
+    2  9.549999999 -1.11 0.0
+  }
+  Periodic = Yes
+  LatticeVectors [Bohr] = {
+    21.959999998  0.0           0.0
+     0.0         21.959999998   0.0
+     0.0          0.0          21.959999998
+  }
+}
+Hamiltonian = DFTB {
+  SCC = Yes
+  SCCTolerance = 1.0E-10
+  MaxAngularMomentum = { O = "p"; H = "s" }
+  SlaterKosterFiles = Type2FileNames {
+    Prefix = "@SLAKOS@/mio-1-1/"
+    Separator = "-"
+    Suffix = ".skf"
+  }
+  KPointsAndWeights = { 0.0 0.0 0.0 1.0 }
+  Solver = CuSolver {}
+}
+Analysis = { PrintForces = Yes }
+Parallel { UseOmpThreads = Yes }

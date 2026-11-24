@@ -14,7 +14,20 @@
  * again. The Cholesky factor of S also stays on the device and is reused when the caller says S is
  * unchanged. All matrices are column major, n x n, with leading dimension ld on the host.
  *
- * The state here (handles, buffers, factor) is process global: one solver
+ * GPU-resident mode (dftbp_extlibs_cudense_set_pattern, _solve_sparse, _dm_sparse): H and S arrive
+ * in DFTB+'s sparse storage and are scattered into the dense matrices on the device; the
+ * eigenvectors stay there (only the eigenvalues go to the host), are back-transformed only for the
+ * weighted columns, and the (energy weighted) density matrix is gathered back into sparse storage
+ * on the device.
+ *
+ * Host/GPU overlap (GPU-resident mode): dftbp_extlibs_cudense_factor_sparse factorises S
+ * asynchronously, so the host can do other work (the Ewald coordinate update) before the solve
+ * picks up the factor; with dftbp_extlibs_cudense_set_edm_ahead on, the density-matrix call also
+ * queues the energy-weighted density matrix (weights = fillings times the eigenvalues of the solve)
+ * into pinned host memory, and the energy-weighted call that follows only waits for it if its
+ * weights are the same.
+ *
+ * The state here (handles, buffers, factor, pattern, settings) is process global: one solver
  * instance at a time uses it, and dftbp_extlibs_cudense_final returns it to its initial state.
  * Messages go to stderr only on errors; the caller reports the status of a call.
  */
@@ -29,6 +42,7 @@
 #include <cuda_runtime.h>
 #include <cublas_v2.h>
 #include <cusolverDn.h>
+#include <cusparse.h>
 
 typedef struct {
   int n;                    /* size the buffers are allocated for, 0 if none */
@@ -49,9 +63,34 @@ typedef struct {
   size_t devPotrf, hostPotrf; /* workspace sizes of potrf and FP64 syevd for the current n */
   size_t devSyevd, hostSyevd;
   int *info;
+  cusparseHandle_t sparse;  /* GPU-resident mode */
+  long long nnz;            /* sparse storage length of the current pattern, 0 if none */
+  long long nMirror;        /* entries of off-diagonal atom blocks (also written transposed) */
+  long long nnzCap;         /* entries pos and sparseVals are allocated for (grow only) */
+  /* entries kMirror, posMirror and mirrorVals are allocated for (grow only) */
+  long long mirrorCap;
+  long long *pos;           /* dense position (column major) of every sparse entry */
+  long long *kMirror;       /* sparse index of the mirrored entries */
+  long long *posMirror;     /* their transposed dense position */
+  double *sparseVals;       /* sparse values (nnz) */
+  double *mirrorVals;       /* gathered mirrored values (nMirror) */
+  int patternValid;         /* the pattern belongs to the current geometry */
+  int sparseVectors;        /* hh holds L^-T-untransformed eigenvectors of a sparse solve */
+  int backCols;             /* leading columns of hh already back-transformed */
   int hasFactor;            /* ss holds a valid factor */
   int hasVectors;           /* hh holds the eigenvectors of the last solve */
   const double *hostVectors; /* host array the eigenvectors of the last solve were copied to */
+  /* ss holds a factor queued by dftbp_extlibs_cudense_factor_sparse, info unchecked */
+  int factorPending;
+  double *eig;              /* host copy of the eigenvalues of the last sparse solve */
+  int hasEig;
+  int edmAhead;             /* queue the energy-weighted density matrix after the density matrix */
+  int edmPending;           /* it is queued: result in edmPrim once edmDone has passed */
+  double *edmWeights;       /* its weights (n) */
+  /* pinned host buffer, sparse storage (allocated for edmCap entries, grow only) */
+  double *edmPrim;
+  long long edmCap;
+  cudaEvent_t edmDone;
 } TCuDense;
 
 static TCuDense ctx = {0};
@@ -249,6 +288,17 @@ static void freeBuffers(void)
 {
   cudaFree(ctx.hh); cudaFree(ctx.ss); cudaFree(ctx.ww); cudaFree(ctx.tmp); cudaFree(ctx.dm);
   cudaFree(ctx.weights); cudaFree(ctx.work); cudaFree(ctx.info); free(ctx.hostWork);
+  cudaFree(ctx.pos); cudaFree(ctx.kMirror); cudaFree(ctx.posMirror); cudaFree(ctx.sparseVals);
+  cudaFree(ctx.mirrorVals);
+  free(ctx.eig); free(ctx.edmWeights); cudaFreeHost(ctx.edmPrim);
+  ctx.eig = ctx.edmWeights = ctx.edmPrim = NULL;
+  ctx.edmCap = 0;
+  ctx.hasEig = ctx.edmPending = ctx.factorPending = 0;
+  ctx.pos = ctx.kMirror = ctx.posMirror = NULL;
+  ctx.sparseVals = ctx.mirrorVals = NULL;
+  ctx.nnz = ctx.nMirror = 0;
+  ctx.nnzCap = ctx.mirrorCap = 0;
+  ctx.sparseVectors = 0;
   ctx.hh = ctx.ss = ctx.ww = ctx.tmp = ctx.dm = ctx.weights = NULL;
   ctx.work = ctx.hostWork = NULL;
   ctx.lwork = ctx.lhostWork = 0;
@@ -282,6 +332,10 @@ static int setup(int n)
   CHECK(cudaMalloc((void **)&ctx.ww, (size_t)n * sizeof(double)));
   CHECK(cudaMalloc((void **)&ctx.weights, (size_t)n * sizeof(double)));
   CHECK(cudaMalloc((void **)&ctx.info, sizeof(int)));
+  ctx.eig = (double *)malloc((size_t)n * sizeof(double));
+  ctx.edmWeights = (double *)malloc((size_t)n * sizeof(double));
+  if (ctx.eig == NULL || ctx.edmWeights == NULL) return report("malloc of the eigenvalue copies",
+      -1);
   CHECK(cusolverDnXsyevd_bufferSize(ctx.solver, ctx.params, CUSOLVER_EIG_MODE_VECTOR,
       CUBLAS_FILL_MODE_LOWER, n, CUDA_R_64F, ctx.hh, n, CUDA_R_64F, ctx.ww, CUDA_R_64F,
           &ctx.devSyevd,
@@ -323,6 +377,34 @@ static int checkInfo(const char *where)
 }
 
 /**
+ * Discards a queued energy-weighted density matrix (every call that reuses its buffers comes here)
+ */
+static void dropPending(void)
+{
+  if (ctx.edmPending) {
+    cudaEventSynchronize(ctx.edmDone);
+    ctx.edmPending = 0;
+  }
+}
+
+/**
+ * Whether the factor held can be reused: a queued one (dftbp_extlibs_cudense_factor_sparse) is
+ * checked here
+ */
+static int factorUsable(int reuseFactor)
+{
+  if (!(reuseFactor && ctx.hasFactor)) return 0;
+  if (ctx.factorPending) {
+    ctx.factorPending = 0;
+    if (checkInfo("Cholesky factorisation of S (potrf, queued)") != 0) {
+      ctx.hasFactor = 0;
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/**
  * Solves H C = S C diag(eigval) (lowest first). If reuseFactor != 0 and a factor of the same size
  * is held, S is not read. The eigenvectors are copied to eigvec and kept on the device, tagged with
  * the address eigvec. Returns 0 on success.
@@ -333,12 +415,15 @@ int dftbp_extlibs_cudense_solve(int n, const double *ham, int ldh, const double 
 {
   const double one = 1.0;
 
+  dropPending();
   CHECK(setup(n));
   CHECK(ensureWork(ctx.devSyevd > ctx.devPotrf ? ctx.devSyevd : ctx.devPotrf,
       ctx.hostSyevd > ctx.hostPotrf ? ctx.hostSyevd : ctx.hostPotrf));
   ctx.hasVectors = 0;
-  if (!(reuseFactor && ctx.hasFactor)) {
+  ctx.sparseVectors = 0;
+  if (!factorUsable(reuseFactor)) {
     ctx.hasFactor = 0;
+    ctx.factorPending = 0;
     CHECK(matrixToDevice(ctx.ss, over, n, lds));
     CHECK(cusolverDnXpotrf(ctx.solver, ctx.params, CUBLAS_FILL_MODE_LOWER, n, CUDA_R_64F, ctx.ss, n,
         CUDA_R_64F, ctx.work, ctx.lwork, ctx.hostWork, ctx.lhostWork, ctx.info));
@@ -443,6 +528,7 @@ int dftbp_extlibs_cudense_dm(int n, const double *eigvec, const double *weights,
   if (!ctx.hasVectors || ctx.n != n || eigvec != ctx.hostVectors) {
     return -1;
   }
+  dropPending();
   if (dmColumns(weights, n, &kk, &nNeg) != 0) {
     return report("dftbp_extlibs_cudense_dm: weights change sign twice", -1);
   }
@@ -451,14 +537,348 @@ int dftbp_extlibs_cudense_dm(int n, const double *eigvec, const double *weights,
   return 0;
 }
 
+/* ---------------------------------------------------------------------------------------------- */
+/* GPU-resident mode: sparse H/S in, sparse (energy weighted) density matrix out                  */
+/* ---------------------------------------------------------------------------------------------- */
+
 /**
- * Releases the device buffers and handles and returns the state to its initial one (no factor), so
- * that a solver instance created afterwards starts as in a new process
+ * Spare room when a pattern buffer grows: the sparse length changes every MD step, mostly by little
+ */
+static long long grownLength(long long needed)
+{
+  return needed + needed / 20 + 1;
+}
+
+/**
+ * Sets the sparsity pattern for matrices of size n: entry k (0-based) of the sparse storage goes to
+ * the dense position pos[k] (column major, lower atom blocks and diagonal atom blocks); the nMirror
+ * entries kMirror[i] of off-diagonal atom blocks go also to posMirror[i]. Returns 0 if the pattern
+ * can be used (every entry placed, no dense element hit twice), -2 if two entries share a dense
+ * element, -3 if an entry is unplaced, another negative value on an error (the caller then uses
+ * the dense path for this geometry). With check == 0 the caller guarantees both
+ * (the cell is wider than twice the cutoff and the sparse blocks have no gaps) and the pattern is
+ * not checked. The device buffers are kept between calls and only grown.
+ */
+int dftbp_extlibs_cudense_set_pattern(int n, long long nnz, const long long *pos, long long nMirror,
+    const long long *kMirror, const long long *posMirror, int check)
+{
+  unsigned char *seen;
+  long long kk;
+  size_t nn = (size_t)n * (size_t)n;
+
+  dropPending();
+  CHECK(setup(n));
+  if (ctx.sparse == NULL) {
+    CHECK(cusparseCreate(&ctx.sparse));
+  }
+  ctx.sparseVectors = 0;
+  ctx.patternValid = 0;
+  seen = check ? (unsigned char *)calloc(nn / 8 + 1, 1) : NULL;
+  if (check && seen == NULL) return report("calloc of the pattern bitmap", -1);
+  for (kk = 0; check && kk < nnz + nMirror; kk++) {
+    long long pp = (kk < nnz) ? pos[kk] : posMirror[kk - nnz];
+    if (pp < 0 || (size_t)pp >= nn || (seen[pp >> 3] & (1u << (pp & 7)))) {
+      free(seen);
+      return (pp < 0 || (size_t)pp >= nn) ? -3 : -2;
+    }
+    seen[pp >> 3] |= (unsigned char)(1u << (pp & 7));
+  }
+  free(seen);
+  ctx.nnz = ctx.nMirror = 0;
+  if (nnz > ctx.nnzCap) {
+    long long cap = grownLength(nnz);
+    cudaFree(ctx.pos); cudaFree(ctx.sparseVals);
+    ctx.pos = NULL;
+    ctx.sparseVals = NULL;
+    ctx.nnzCap = 0;
+    CHECK(cudaMalloc((void **)&ctx.pos, (size_t)cap * sizeof(long long)));
+    CHECK(cudaMalloc((void **)&ctx.sparseVals, (size_t)cap * sizeof(double)));
+    ctx.nnzCap = cap;
+  }
+  if (nMirror > ctx.mirrorCap || ctx.mirrorCap == 0) {
+    long long cap = grownLength(nMirror);
+    cudaFree(ctx.kMirror); cudaFree(ctx.posMirror); cudaFree(ctx.mirrorVals);
+    ctx.kMirror = ctx.posMirror = NULL;
+    ctx.mirrorVals = NULL;
+    ctx.mirrorCap = 0;
+    CHECK(cudaMalloc((void **)&ctx.kMirror, (size_t)cap * sizeof(long long)));
+    CHECK(cudaMalloc((void **)&ctx.posMirror, (size_t)cap * sizeof(long long)));
+    CHECK(cudaMalloc((void **)&ctx.mirrorVals, (size_t)cap * sizeof(double)));
+    ctx.mirrorCap = cap;
+  }
+  CHECK(cudaMemcpy(ctx.pos, pos, (size_t)nnz * sizeof(long long), cudaMemcpyHostToDevice));
+  if (nMirror > 0) {
+    CHECK(cudaMemcpy(ctx.kMirror, kMirror, (size_t)nMirror * sizeof(long long),
+        cudaMemcpyHostToDevice));
+    CHECK(cudaMemcpy(ctx.posMirror, posMirror, (size_t)nMirror * sizeof(long long),
+        cudaMemcpyHostToDevice));
+  }
+  ctx.nnz = nnz;
+  ctx.nMirror = nMirror;
+  ctx.patternValid = 1;
+  return 0;
+}
+
+/**
+ * Forgets the pattern and the eigenvectors of the last sparse solve (as a rejected
+ * dftbp_extlibs_cudense_set_pattern does): the caller uses the dense path for the current cell.
+ */
+void dftbp_extlibs_cudense_drop_pattern(void)
+{
+  dropPending();
+  ctx.sparseVectors = 0;
+  ctx.patternValid = 0;
+}
+
+/** dense (n x n, on the device, zeroed here) <- sparse values on the host, through the pattern */
+static int scatterSparse(double *dense, const double *sparseHost, int n)
+{
+  cusparseSpVecDescr_t vx;
+  cusparseDnVecDescr_t vy;
+  int64_t nn = (int64_t)n * (int64_t)n;
+
+  CHECK(cudaMemset(dense, 0, (size_t)nn * sizeof(double)));
+  CHECK(cudaMemcpy(ctx.sparseVals, sparseHost, (size_t)ctx.nnz * sizeof(double),
+      cudaMemcpyHostToDevice));
+  CHECK(cusparseCreateDnVec(&vy, nn, dense, CUDA_R_64F));
+  CHECK(cusparseCreateSpVec(&vx, nn, ctx.nnz, ctx.pos, ctx.sparseVals, CUSPARSE_INDEX_64I,
+      CUSPARSE_INDEX_BASE_ZERO, CUDA_R_64F));
+  CHECK(cusparseScatter(ctx.sparse, vx, vy));
+  CHECK(cusparseDestroySpVec(vx));
+  if (ctx.nMirror > 0) {
+    cusparseDnVecDescr_t vs;
+    /* mirrored values: gather them from the sparse values, scatter to the transposed positions */
+    CHECK(cusparseCreateDnVec(&vs, ctx.nnz, ctx.sparseVals, CUDA_R_64F));
+    CHECK(cusparseCreateSpVec(&vx, ctx.nnz, ctx.nMirror, ctx.kMirror, ctx.mirrorVals,
+        CUSPARSE_INDEX_64I, CUSPARSE_INDEX_BASE_ZERO, CUDA_R_64F));
+    CHECK(cusparseGather(ctx.sparse, vs, vx));
+    CHECK(cusparseDestroySpVec(vx));
+    CHECK(cusparseDestroyDnVec(vs));
+    CHECK(cusparseCreateSpVec(&vx, nn, ctx.nMirror, ctx.posMirror, ctx.mirrorVals,
+        CUSPARSE_INDEX_64I,
+        CUSPARSE_INDEX_BASE_ZERO, CUDA_R_64F));
+    CHECK(cusparseScatter(ctx.sparse, vx, vy));
+    CHECK(cusparseDestroySpVec(vx));
+  }
+  CHECK(cusparseDestroyDnVec(vy));
+  return 0;
+}
+
+/**
+ * Like dftbp_extlibs_cudense_solve, but H and S come in DFTB+'s sparse storage of the current
+ * pattern (S only read if reuseFactor is 0 or no factor is held). Only the eigenvalues go to the
+ * host; the eigenvectors stay on the device for dftbp_extlibs_cudense_dm_sparse. Returns 0 on
+ * success, -1 if no pattern of size n is set.
+ */
+int dftbp_extlibs_cudense_solve_sparse(int n, const double *ham, const double *over,
+    int reuseFactor, double *eigval)
+{
+  const double one = 1.0;
+
+  if (!ctx.patternValid || ctx.n != n) return -1;
+  dropPending();
+  ctx.hasVectors = 0;
+  ctx.sparseVectors = 0;
+  ctx.hasEig = 0;
+  if (!factorUsable(reuseFactor)) {
+    ctx.hasFactor = 0;
+    ctx.factorPending = 0;
+    CHECK(scatterSparse(ctx.ss, over, n));
+    CHECK(ensureWork(ctx.devPotrf, ctx.hostPotrf));
+    CHECK(cusolverDnXpotrf(ctx.solver, ctx.params, CUBLAS_FILL_MODE_LOWER, n, CUDA_R_64F, ctx.ss, n,
+        CUDA_R_64F, ctx.work, ctx.lwork, ctx.hostWork, ctx.lhostWork, ctx.info));
+    CHECK(checkInfo("Cholesky factorisation of S (potrf)"));
+    ctx.hasFactor = 1;
+  }
+  CHECK(scatterSparse(ctx.hh, ham, n));
+  CHECK(cublasDtrsm(ctx.blas, CUBLAS_SIDE_LEFT, CUBLAS_FILL_MODE_LOWER, CUBLAS_OP_N,
+      CUBLAS_DIAG_NON_UNIT, n, n, &one, ctx.ss, n, ctx.hh, n));
+  CHECK(cublasDtrsm(ctx.blas, CUBLAS_SIDE_RIGHT, CUBLAS_FILL_MODE_LOWER, CUBLAS_OP_T,
+      CUBLAS_DIAG_NON_UNIT, n, n, &one, ctx.ss, n, ctx.hh, n));
+  CHECK(ensureWork(ctx.devSyevd, ctx.hostSyevd));
+  CHECK(cusolverDnXsyevd(ctx.solver, ctx.params, CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_LOWER,
+      n, CUDA_R_64F, ctx.hh, n, CUDA_R_64F, ctx.ww, CUDA_R_64F, ctx.work, ctx.lwork, ctx.hostWork,
+      ctx.lhostWork, ctx.info));
+  CHECK(checkInfo("eigensolver (syevd)"));
+  CHECK(cudaMemcpy(eigval, ctx.ww, (size_t)n * sizeof(double), cudaMemcpyDeviceToHost));
+  memcpy(ctx.eig, eigval, (size_t)n * sizeof(double));
+  ctx.hasEig = 1;
+  ctx.sparseVectors = 1;
+  ctx.backCols = 0;
+  return 0;
+}
+
+/**
+ * Factorises S (sparse storage of the current pattern) on the device without waiting for it: the
+ * next dftbp_extlibs_cudense_solve_sparse with reuseFactor set uses this factor (and reports a
+ * failed factorisation then). Invalidates the eigenvectors held. Returns 0 on success, -1 if no
+ * pattern of size n is set.
+ */
+int dftbp_extlibs_cudense_factor_sparse(int n, const double *over)
+{
+  if (!ctx.patternValid || ctx.n != n) return -1;
+  dropPending();
+  ctx.hasVectors = 0;
+  ctx.sparseVectors = 0;
+  ctx.hasEig = 0;
+  ctx.hasFactor = 0;
+  ctx.factorPending = 0;
+  CHECK(scatterSparse(ctx.ss, over, n));
+  CHECK(ensureWork(ctx.devPotrf, ctx.hostPotrf));
+  CHECK(cusolverDnXpotrf(ctx.solver, ctx.params, CUBLAS_FILL_MODE_LOWER, n, CUDA_R_64F, ctx.ss, n,
+      CUDA_R_64F, ctx.work, ctx.lwork, ctx.hostWork, ctx.lhostWork, ctx.info));
+  ctx.hasFactor = 1;
+  ctx.factorPending = 1;
+  return 0;
+}
+
+/**
+ * Queues C diag(weights) C^T, gathered into sparse storage in ctx.sparseVals (device), for the kk
+ * leading columns (nNeg negative ones). See dftbp_extlibs_cudense_dm_sparse.
+ */
+static int dmQueue(int n, const double *weights, int kk, int nNeg)
+{
+  const double one = 1.0;
+  cusparseSpVecDescr_t vx;
+  cusparseDnVecDescr_t vy;
+
+  if (kk > ctx.backCols) {
+    /* C = L^-T Y for the columns not transformed yet */
+    CHECK(cublasDtrsm(ctx.blas, CUBLAS_SIDE_LEFT, CUBLAS_FILL_MODE_LOWER, CUBLAS_OP_T,
+        CUBLAS_DIAG_NON_UNIT, n, kk - ctx.backCols, &one, ctx.ss, n,
+        ctx.hh + (size_t)ctx.backCols * (size_t)n, n));
+    ctx.backCols = kk;
+  }
+  CHECK(weightedProduct(n, weights, kk, nNeg));
+  CHECK(cusparseCreateDnVec(&vy, (int64_t)n * (int64_t)n, ctx.tmp, CUDA_R_64F));
+  CHECK(cusparseCreateSpVec(&vx, (int64_t)n * (int64_t)n, ctx.nnz, ctx.pos, ctx.sparseVals,
+      CUSPARSE_INDEX_64I, CUSPARSE_INDEX_BASE_ZERO, CUDA_R_64F));
+  CHECK(cusparseGather(ctx.sparse, vy, vx));
+  CHECK(cusparseDestroySpVec(vx));
+  CHECK(cusparseDestroyDnVec(vy));
+  return 0;
+}
+
+/**
+ * Queues the energy-weighted density matrix (weights = dmWeights times the eigenvalues of the last
+ * sparse solve) and its copy into pinned host memory; dftbp_extlibs_cudense_dm_sparse picks it up.
+ * Nothing is queued if the weights do not qualify (the energy-weighted call then computes it as
+ * usual).
+ */
+static int queueEdm(int n, const double *dmWeights)
+{
+  int ii, kk, nNeg;
+
+  for (ii = 0; ii < n; ii++) ctx.edmWeights[ii] = dmWeights[ii] * ctx.eig[ii];
+  if (dmColumns(ctx.edmWeights, n, &kk, &nNeg) != 0) return 0;
+  if (ctx.edmDone == NULL) {
+    CHECK(cudaEventCreateWithFlags(&ctx.edmDone, cudaEventDisableTiming));
+  }
+  if (ctx.nnz > ctx.edmCap) {
+    long long cap = grownLength(ctx.nnz);
+    cudaFreeHost(ctx.edmPrim);
+    ctx.edmPrim = NULL;
+    ctx.edmCap = 0;
+    CHECK(cudaMallocHost((void **)&ctx.edmPrim, (size_t)cap * sizeof(double)));
+    ctx.edmCap = cap;
+  }
+  CHECK(dmQueue(n, ctx.edmWeights, kk, nNeg));
+  CHECK(cudaMemcpyAsync(ctx.edmPrim, ctx.sparseVals, (size_t)ctx.nnz * sizeof(double),
+      cudaMemcpyDeviceToHost, 0));
+  CHECK(cudaEventRecord(ctx.edmDone, 0));
+  ctx.edmPending = 1;
+  return 0;
+}
+
+/**
+ * Whether the eigenvectors of a sparse (GPU-resident) solve are held, i.e.
+ * dftbp_extlibs_cudense_dm_sparse can be used
+ */
+int dftbp_extlibs_cudense_has_sparse_result(void)
+{
+  return ctx.sparseVectors;
+}
+
+/**
+ * Whether a sparsity pattern for matrices of size n is set, i.e. dftbp_extlibs_cudense_solve_sparse
+ * can be used (without one it returns -1 and leaves the device state, a factor of S included,
+ * untouched)
+ */
+int dftbp_extlibs_cudense_has_pattern(int n)
+{
+  return ctx.patternValid && ctx.n == n;
+}
+
+/**
+ * Switches the queueing of the energy-weighted density matrix after the density matrix on or off
+ */
+void dftbp_extlibs_cudense_set_edm_ahead(int on)
+{
+  ctx.edmAhead = on;
+}
+
+/**
+ * Sparse storage of C diag(weights) C^T for the eigenvectors of the last
+ * dftbp_extlibs_cudense_solve_sparse, added to prim (length nnz of the pattern). The eigenvectors
+ * C = L^-T Y are back-transformed here, for the weighted columns only. energyWeighted: the weights
+ * are fillings times eigenvalues (energy-weighted density matrix). With the queueing on
+ * (dftbp_extlibs_cudense_set_edm_ahead), a density-matrix call also queues the energy-weighted one;
+ * the energy-weighted call then waits for that result if its weights are equal. Returns 0 on
+ * success, -1 if no sparse solve result is held.
+ */
+int dftbp_extlibs_cudense_dm_sparse(int n, const double *weights, double *prim, int energyWeighted)
+{
+  double *gathered;
+  int kk, nNeg, status;
+  long long ik;
+
+  if (!ctx.sparseVectors || ctx.n != n) return -1;
+  if (ctx.edmPending) {
+    if (energyWeighted && memcmp(weights, ctx.edmWeights, (size_t)n * sizeof(double)) == 0) {
+      CHECK(cudaEventSynchronize(ctx.edmDone));
+      ctx.edmPending = 0;
+      for (ik = 0; ik < ctx.nnz; ik++) prim[ik] += ctx.edmPrim[ik];
+      return 0;
+    }
+    dropPending();
+  }
+  if (dmColumns(weights, n, &kk, &nNeg) != 0) {
+    return report("dftbp_extlibs_cudense_dm_sparse: weights change sign twice", -1);
+  }
+  CHECK(dmQueue(n, weights, kk, nNeg));
+  gathered = (double *)malloc((size_t)ctx.nnz * sizeof(double));
+  if (gathered == NULL) return report("malloc of the gathered density matrix", -1);
+  status = (int)cudaMemcpy(gathered, ctx.sparseVals, (size_t)ctx.nnz * sizeof(double),
+      cudaMemcpyDeviceToHost);
+  if (status == 0) {
+    for (ik = 0; ik < ctx.nnz; ik++) prim[ik] += gathered[ik];
+  }
+  free(gathered);
+  if (status != 0) return report("cudaMemcpy of the gathered density matrix", status);
+  if (!energyWeighted && ctx.edmAhead && ctx.hasEig) {
+    CHECK(queueEdm(n, weights));
+  }
+  return 0;
+}
+
+/**
+ * Releases the device buffers and handles and returns every setting to its initial state (the
+ * queueing of the energy-weighted density matrix off, no pattern, no factor), so that a solver
+ * instance created afterwards starts as in a new process
  */
 void dftbp_extlibs_cudense_final(void)
 {
+  dropPending();
+  if (ctx.edmDone != NULL) {
+    cudaEventDestroy(ctx.edmDone);
+    ctx.edmDone = NULL;
+  }
   freeBuffers();
   freeStaging();
+  if (ctx.sparse != NULL) {
+    cusparseDestroy(ctx.sparse);
+    ctx.sparse = NULL;
+  }
   if (ctx.blas != NULL) {
     cublasDestroy(ctx.blas);
     ctx.blas = NULL;

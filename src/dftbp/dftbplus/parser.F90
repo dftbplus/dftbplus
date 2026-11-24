@@ -2912,6 +2912,7 @@ contains
       call detailedError(value1, "DFTB+ must be compiled with cuSOLVER and MPI/ScaLAPACK support&
           & (WITH_CUSOLVER, WITH_MPI) in order to use the CuSolver solver")
     #:endif
+      call getChildValue(value1, "GpuResident", ctrl%solver%cuSolver%gpuResident, .true.)
 
     case default
       call detailedError(value1, "Unknown electronic solver")

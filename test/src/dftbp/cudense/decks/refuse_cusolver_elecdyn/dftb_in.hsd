@@ -1,0 +1,27 @@
+# Electron dynamics needs the ground-state eigenvectors, which the GPU-resident path keeps on the GPU
+InputVersion = 26.1
+Geometry = GenFormat {
+3 C
+O H
+1 1 0.00000000 -1.00000000 0.00000000
+2 2 0.00000000 0.00000000 0.78306400
+3 2 0.00000000 0.00000000 -0.78306400
+}
+Hamiltonian = DFTB {
+  SCC = Yes
+  SCCTolerance = 1.0E-10
+  MaxAngularMomentum = { O = "p"; H = "s" }
+  SlaterKosterFiles = Type2FileNames {
+    Prefix = "@SLAKOS@/mio-1-1/"
+    Separator = "-"
+    Suffix = ".skf"
+  }
+  Solver = CuSolver {}
+}
+ElectronDynamics = {
+  Steps = 10
+  TimeStep [au] = 0.2
+  Perturbation = Kick { PolarizationDirection = "z" }
+  FieldStrength [v/a] = 0.001
+}
+Parallel { UseOmpThreads = Yes }

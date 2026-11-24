@@ -1,0 +1,32 @@
+# CuSolver on the GPU-resident path: two water molecules in a cell of 20 A (wider than twice the
+# Slater-Koster cutoff), non-SCC with forces, so one eigenproblem. Run with the counting library of
+# callcount.c: the dense matrices are assembled by scatters on the GPU, and the eigenproblem is
+# solved once (not again through the dense matrices of the host).
+InputVersion = 26.1
+Geometry = GenFormat {
+6 S
+O H
+1 1 5.00 5.00 5.30
+2 2 5.76 5.10 5.89
+3 2 4.24 4.90 5.89
+4 1 2.00 7.00 6.40
+5 2 2.50 7.60 7.00
+6 2 1.30 7.30 5.90
+0.0 0.0 0.0
+20.0 0.0 0.0
+0.0 20.0 0.0
+0.0 0.0 20.0
+}
+Hamiltonian = DFTB {
+  SCC = No
+  MaxAngularMomentum = { O = "p"; H = "s" }
+  SlaterKosterFiles = Type2FileNames {
+    Prefix = "@SLAKOS@/mio-1-1/"
+    Separator = "-"
+    Suffix = ".skf"
+  }
+  KPointsAndWeights = { 0.0 0.0 0.0 1.0 }
+  Solver = CuSolver {}
+}
+Analysis = { PrintForces = Yes }
+Parallel { UseOmpThreads = Yes }

@@ -70,8 +70,8 @@ Additionally there are optional requirements for some DFTB+ features:
   (the usual default is 1).
 
 * The `CUDA toolkit <https://developer.nvidia.com/cuda-toolkit>`_
-  (cuSOLVER, cuBLAS) for the dense eigensolver on one NVIDIA GPU
-  (`-DWITH_CUSOLVER`).
+  (cuSOLVER, cuBLAS, cuSPARSE) for the dense eigensolver on one NVIDIA
+  GPU (`-DWITH_CUSOLVER`).
 
 * The `PLUMED2 <https://github.com/plumed/plumed2/>`_ library for
   metadynamics simulations. If you build DFTB+ with MPI, the linked

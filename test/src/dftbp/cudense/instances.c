@@ -29,7 +29,7 @@ static void expect(int ok, const char *what)
   if (!ok) failures++;
 }
 
-/* Two water molecules in a 20 A cell */
+/* Two water molecules in a 20 A cell (wider than twice the SK cutoff: GPU-resident path) */
 static const char *deckTemplate =
     "InputVersion = 26.1\n"
     "Geometry = GenFormat {\n"

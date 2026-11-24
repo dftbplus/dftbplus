@@ -163,7 +163,8 @@ if(WITH_MAGMA)
 endif()
 
 if(WITH_CUSOLVER)
-  target_link_libraries(dftbplus PUBLIC CUDA::cusolver CUDA::cublas CUDA::cudart Threads::Threads)
+  target_link_libraries(dftbplus PUBLIC CUDA::cusolver CUDA::cublas CUDA::cusparse CUDA::cudart
+      Threads::Threads)
 endif()
 
 

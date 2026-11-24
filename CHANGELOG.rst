@@ -15,6 +15,10 @@ Added
   and cuBLAS (build option WITH_CUSOLVER, MPI-build run with a single
   process, Gamma point, one active instance per process)
 
+- CuSolver: GPU-resident path (GpuResident, default Yes), which assembles
+  the hamiltonian and overlap on the GPU from their sparse form and returns
+  the (energy weighted) density matrix in sparse form
+
 
 Changed
 -------

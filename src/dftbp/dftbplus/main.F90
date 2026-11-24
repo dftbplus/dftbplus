@@ -140,6 +140,11 @@ module dftbp_dftbplus_main
       & pblasfx_ptran, pblasfx_ptranc, scalafx_pposv
   use dftbp_math_scalafxext, only : phermatinv, psymmatinv, distrib2replicated
 #:endif
+#:if WITH_CUSOLVER
+  use dftbp_elecsolvers_cusolver, only : patternCells
+  use dftbp_extlibs_cudense, only : cudenseDmSparse, cudenseFactorSparse, cudenseHasPattern,&
+      & cudenseHasSparseResult, cudenseSetEdmAhead, cudenseSetPattern, cudenseSolveSparse
+#:endif
 #:if WITH_SOCKETS
   use dftbp_dftbplus_mainio, only : receiveGeometryFromSocket
   use dftbp_io_ipisocket, only : IpiSocketComm
@@ -1143,6 +1148,17 @@ contains
     integer :: iKS, iConstrIter, nConstrIter
     logical :: isFirstDet
 
+    !! Whether S is factorised on the GPU (GPU-resident cuSOLVER path) while the host updates the
+    !! Coulomb interaction for the new coordinates
+    logical :: isGpuFactorAhead
+
+    !! Whether the last SCC iteration queued the energy-weighted density matrix on the GPU, and
+    !! whether the force calculation then collects it only after the gradient terms not needing it
+    logical :: isEdmAhead, isEdmDeferred
+
+    !! Weights of the deferred energy-weighted density matrix (fillings times eigenvalues)
+    real(dp), allocatable :: edmWeights(:)
+
     if (this%tDipole) allocate(dipoleTmp(3))
     isFirstDet = this%deltaDftb%iDeterminant == 1
 
@@ -1170,6 +1186,25 @@ contains
       this%tLatticeChanged = .false.
     end if
 
+    isGpuFactorAhead = .false.
+    isEdmAhead = .false.
+    isEdmDeferred = .false.
+  #:if WITH_SCALAPACK and WITH_CUSOLVER
+    if (this%electronicSolver%isGpuResident()) then
+      ! whether the cell can give a usable GPU sparsity pattern (decided once per cell)
+      if (this%tPeriodic) then
+        call this%electronicSolver%cuSolver%updatePatternCell(env%stdOut, this%cutOff%skCutOff,&
+            & this%latVec)
+      else
+        call this%electronicSolver%cuSolver%updatePatternCell(env%stdOut, this%cutOff%skCutOff)
+      end if
+    end if
+    isGpuFactorAhead = this%tCoordsChanged .and. isFirstDet&
+        & .and. this%hamiltonianType == hamiltonianTypes%dftb&
+        & .and. isGpuResidentSolve(this%electronicSolver, this%tHelical, allocated(this%hybridXc),&
+        & allocated(this%apiCallBack), this%nSpin)
+  #:endif
+
     if (this%tCoordsChanged) then
       call handleCoordinateChange(env, this%boundaryCond, this%coord0, this%latVec, this%invLatVec,&
           & this%species0, this%cutOff, this%orb, this%tPeriodic, this%tRealHS, this%tHelical,&
@@ -1179,7 +1214,8 @@ contains
           & this%nAllAtom, this%coord0Fold, this%coord, this%species, this%cellVec, this%rCellVec,&
           & this%denseDesc, this%nNeighbourSk, this%nNeighbourCam, this%nNeighbourCamSym,&
           & this%ints, this%H0, this%rhoPrim, this%iRhoPrim, this%ERhoPrim, this%iSparseStart,&
-          & this%cm5Cont, this%skOverCont, this%areNeighSetExternal, errStatus)
+          & this%cm5Cont, this%skOverCont, this%areNeighSetExternal, errStatus,&
+          & isSccUpdateDeferred=isGpuFactorAhead)
       @:PROPAGATE_ERROR(errStatus)
       this%tCoordsChanged = .false.
     end if
@@ -1239,6 +1275,28 @@ contains
             & this%ints%quadrupoleBra, this%ints%quadrupoleKet)
       end select
       call env%globalTimer%stopTimer(globalTimers%sparseH0S)
+
+    #:if WITH_SCALAPACK and WITH_CUSOLVER
+      if (isGpuFactorAhead) then
+        ! GPU-resident path: S is factorised on the GPU while the host updates the Coulomb
+        ! interaction (deferred from handleCoordinateChange); the solve then reuses the factor. A
+        ! cell whose periodic images share dense elements takes the dense path without a pattern.
+        if (this%electronicSolver%cuSolver%patternCell /= patternCells%shared) then
+          if (cudenseSetPattern(env%stdOut, this%neighbourList%iNeighbour, this%nNeighbourSK,&
+              & this%iSparseStart, this%img2CentCell, this%denseDesc%iAtomStart,&
+              & size(this%ints%overlap),&
+              & isUnique=this%electronicSolver%cuSolver%patternCell == patternCells%unique) == 0)&
+              & then
+            if (cudenseFactorSparse(this%ints%overlap, this%denseDesc%fullSize) == 0) then
+              this%electronicSolver%hasCholesky(1) = .true.
+            end if
+          end if
+        end if
+        if (allocated(this%scc)) then
+          call this%scc%updateCoords(env, this%coord0, this%coord, this%species, this%neighbourList)
+        end if
+      end if
+    #:endif
 
       if (this%tSetFillingTemp) then
         call this%temperatureProfile%getTemperature(this%tempElec)
@@ -1470,6 +1528,15 @@ contains
 
           call convertToUpDownRepr(this%ints%hamiltonian, this%ints%iHamiltonian)
 
+        #:if WITH_SCALAPACK and WITH_CUSOLVER
+          ! Last SCC iteration of a force calculation (e.g. one iteration per MD step with XLBOMD):
+          ! the GPU-resident path starts the energy-weighted density matrix right after the density
+          ! matrix, overlapping the charge, energy and gradient work on the host
+          isEdmAhead = this%tForces .and. this%forceType == forceTypes%orig&
+              & .and. iSccIter == this%maxSccIter .and. nConstrIter == 1
+          call cudenseSetEdmAhead(isEdmAhead)
+        #:endif
+
           call getDensity(env, this%negfInt, iSccIter, this%denseDesc, this%ints,&
               & this%neighbourList, this%symNeighbourList, this%nNeighbourSk, this%iSparseStart,&
               & this%img2CentCell, this%iCellVec, this%cellVec, this%kPoint, this%kWeight,&
@@ -1576,6 +1643,9 @@ contains
         if (tConverged .or. tStopScc) exit lpSCC
 
       end do lpSCC
+    #:if WITH_SCALAPACK and WITH_CUSOLVER
+      call cudenseSetEdmAhead(.false.)
+    #:endif
 
     end if REKS_SCC
 
@@ -1788,16 +1858,27 @@ contains
         call assignDipoleMoment(dipoleTmp, this%dipoleMoment, this%deltaDftb%iDeterminant,&
             & this%tDipole, this%reks, isSingleState=.false.)
       else
-        call env%globalTimer%startTimer(globalTimers%energyDensityMatrix)
-        call getEnergyWeightedDensity(env, this%negfInt, this%electronicSolver, this%denseDesc,&
-            & this%forceType, this%filling, this%eigen, this%kPoint, this%kWeight,&
-            & this%neighbourList, this%nNeighbourSK, this%orb, this%iSparseStart,&
-            & this%img2CentCell, this%iCellVec, this%cellVec, this%tRealHS, this%ints,&
-            & this%parallelKS, this%tHelical, this%species, this%coord, iSccIter, this%mu,&
-            & this%ERhoPrim, this%densityMatrix, this%eigvecsReal, this%SSqrReal, this%eigvecsCplx,&
-            & this%SSqrCplx, errStatus)
-        @:PROPAGATE_ERROR(errStatus)
-        call env%globalTimer%stopTimer(globalTimers%energyDensityMatrix)
+      #:if WITH_SCALAPACK and WITH_CUSOLVER
+        ! energy-weighted density matrix queued on the GPU (GPU-resident path, last SCC iteration):
+        ! getGradients collects it after the gradient terms that do not need it
+        isEdmDeferred = isEdmAhead .and. cudenseHasSparseResult() .and. allocated(this%scc)&
+            & .and. .not. allocated(this%tblite) .and. .not. allocated(this%iRhoPrim)
+        if (isEdmDeferred) then
+          edmWeights = this%filling(:,1,1) * this%eigen(:,1,1)
+        end if
+      #:endif
+        if (.not. isEdmDeferred) then
+          call env%globalTimer%startTimer(globalTimers%energyDensityMatrix)
+          call getEnergyWeightedDensity(env, this%negfInt, this%electronicSolver, this%denseDesc,&
+              & this%forceType, this%filling, this%eigen, this%kPoint, this%kWeight,&
+              & this%neighbourList, this%nNeighbourSK, this%orb, this%iSparseStart,&
+              & this%img2CentCell, this%iCellVec, this%cellVec, this%tRealHS, this%ints,&
+              & this%parallelKS, this%tHelical, this%species, this%coord, iSccIter, this%mu,&
+              & this%ERhoPrim, this%densityMatrix, this%eigvecsReal, this%SSqrReal,&
+              & this%eigvecsCplx, this%SSqrCplx, errStatus)
+          @:PROPAGATE_ERROR(errStatus)
+          call env%globalTimer%stopTimer(globalTimers%energyDensityMatrix)
+        end if
         call getGradients(env, this%parallelKS, this%boundaryCond, this%scc, this%tblite,&
             & this%isExtField, this%isXlbomd, this%nonSccDeriv, this%rhoPrim, this%ERhoPrim,&
             & this%qOutput, this%q0, this%skHamCont, this%skOverCont, this%repulsive,&
@@ -1809,7 +1890,7 @@ contains
             & this%chrgForces, this%dispersion, this%hybridXc, this%mdftb, this%SSqrReal,&
             & this%ints, this%denseDesc, this%halogenXCorrection, this%tHelical, this%coord0,&
             & this%deltaDftb, this%tPeriodic, this%tRealHS, this%kPoint, this%kWeight,&
-            & this%densityMatrix, errStatus)
+            & this%densityMatrix, errStatus, edmWeights=edmWeights)
         @:PROPAGATE_ERROR(errStatus)
 
         if (this%isCIopt) then
@@ -2439,7 +2520,8 @@ contains
       & areSolventNeighboursSym, thirdOrd, hybridXc, reks, mdftb, img2CentCell, iCellVec,&
       & neighbourList, symNeighbourList, nAllAtom, coord0Fold, coord, species, cellVec, rCellVec,&
       & denseDescr, nNeighbourSK, nNeighbourCam, nNeighbourCamSym, ints, H0, rhoPrim, iRhoPrim,&
-      & ERhoPrim, iSparseStart, cm5Cont, skOverCont, areNeighSetExternal, errStatus)
+      & ERhoPrim, iSparseStart, cm5Cont, skOverCont, areNeighSetExternal, errStatus,&
+      & isSccUpdateDeferred)
 
     !> Environment settings
     type(TEnvironment), intent(in) :: env
@@ -2576,9 +2658,17 @@ contains
     !> Status of operation
     type(TStatus), intent(out) :: errStatus
 
+    !> Whether the caller updates the Coulomb interaction (sccCalc) itself, later
+    logical, intent(in), optional :: isSccUpdateDeferred
+
     !> Total size of orbitals in the sparse data structures, where the decay of the overlap sets the
     !! sparsity pattern
     integer :: sparseSize
+
+    logical :: isSccDeferred
+
+    isSccDeferred = .false.
+    if (present(isSccUpdateDeferred)) isSccDeferred = isSccUpdateDeferred
 
     coord0Fold(:,:) = coord0
 
@@ -2623,7 +2713,7 @@ contains
       end if
     end if
 
-    if (allocated(sccCalc)) then
+    if (allocated(sccCalc) .and. .not. isSccDeferred) then
       call sccCalc%updateCoords(env, coord0, coord, species, neighbourList)
     end if
 
@@ -2670,6 +2760,37 @@ contains
     end if
 
   end subroutine handleCoordinateChange
+
+
+#:if WITH_SCALAPACK and WITH_CUSOLVER
+  !> Whether the GPU-resident cuSOLVER path (cudenseSolveSparse) solves the system: CuSolver solver
+  !! with GpuResident set, one real spin channel, no hybrid functional, H/S callback or helical
+  !! geometry
+  pure function isGpuResidentSolve(electronicSolver, tHelical, isHybridXc, isApiCallBack,&
+      & nSpinChannel)
+
+    !> Electronic solver information
+    type(TElectronicSolver), intent(in) :: electronicSolver
+
+    !> Whether the geometry is helical
+    logical, intent(in) :: tHelical
+
+    !> Whether a hybrid functional is used
+    logical, intent(in) :: isHybridXc
+
+    !> Whether an H/S callback is set (API)
+    logical, intent(in) :: isApiCallBack
+
+    !> Spin channels of the Hamiltonian
+    integer, intent(in) :: nSpinChannel
+
+    logical :: isGpuResidentSolve
+
+    isGpuResidentSolve = electronicSolver%isGpuResident() .and. .not. tHelical&
+        & .and. .not. isHybridXc .and. .not. isApiCallBack .and. nSpinChannel == 1
+
+  end function isGpuResidentSolve
+#:endif
 
 
 #:if WITH_TRANSPORT
@@ -3545,11 +3666,48 @@ contains
 
     integer :: iKS, iSpin, iK
     logical :: isSChanged, isHChanged
+  #:if WITH_SCALAPACK and WITH_CUSOLVER
+    logical :: isGpuResident
+    integer :: patternStatus
+  #:endif
 
     eigen(:,:) = 0.0_dp
 
+  #:if WITH_SCALAPACK and WITH_CUSOLVER
+    isGpuResident = isGpuResidentSolve(electronicSolver, tHelical, allocated(hybridXc),&
+        & allocated(apiCallBack), size(ints%hamiltonian, dim=2))
+  #:endif
+
     do iKS = 1, parallelKS%nLocalKS
       iSpin = parallelKS%localKS(2, iKS)
+    #:if WITH_SCALAPACK and WITH_CUSOLVER
+      ! GPU-resident cuSOLVER path: sparse H/S to the GPU, eigenvectors stay there (the density
+      ! matrices are gathered from them by cudenseDmSparse); the dense path below if the pattern
+      ! of this geometry is not usable
+      if (isGpuResident) then
+        ! (a cell whose periodic images share dense elements: dense path, no pattern tried; the
+        ! factor of S of the dense path is then kept for the further SCC iterations)
+        if (electronicSolver%cuSolver%patternCell /= patternCells%shared) then
+          if (.not. electronicSolver%hasCholesky(1)) then
+            patternStatus = cudenseSetPattern(env%stdOut, neighbourList%iNeighbour,&
+                & nNeighbourSK, iSparseStart, img2CentCell, denseDesc%iAtomStart,&
+                & size(ints%overlap),&
+                & isUnique=electronicSolver%cuSolver%patternCell == patternCells%unique)
+          end if
+          ! (no pattern for this geometry, refused by the check: dense path, whose factor of S is
+          ! then kept for the further SCC iterations)
+          if (cudenseHasPattern(size(eigen, dim=1))) then
+            if (cudenseSolveSparse(ints%hamiltonian(:,iSpin), ints%overlap,&
+                & electronicSolver%hasCholesky(1), eigen(:,iSpin)) == 0) then
+              electronicSolver%hasCholesky(1) = .true.
+              cycle
+            end if
+            ! the factor held is the sparse path's (or none), the dense path below needs S
+            electronicSolver%hasCholesky(1) = .false.
+          end if
+        end if
+      end if
+    #:endif
     #:if WITH_SCALAPACK
       call env%globalTimer%startTimer(globalTimers%sparseToDense)
       if (tHelical) then
@@ -4130,6 +4288,16 @@ contains
 
     #:if WITH_SCALAPACK
       if (.not. allocated(densityMatrix%deltaRhoOut)) then
+      #:if WITH_CUSOLVER
+        if (.not. tHelical) then
+          ! eigenvectors of a GPU-resident solve: density matrix gathered on the GPU
+          if (cudenseDmSparse(filling(:,iSpin), rhoPrim(:,iSpin), .false.) == 0) cycle
+          ! The eigenvectors of a GPU-resident solve exist on the GPU only
+          if (cudenseHasSparseResult()) then
+            @:RAISE_ERROR(errStatus, -1, "Density matrix from the eigenvectors on the GPU failed")
+          end if
+        end if
+      #:endif
         call densityMatrix%getDensityMatrix(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, work,&
             & eigvecs(:,:,iKS), filling(:,iSpin), errStatus)
         @:PROPAGATE_ERROR(errStatus)
@@ -6636,6 +6804,17 @@ contains
     ERhoPrim(:) = 0.0_dp
     do iKS = 1, parallelKS%nLocalKS
       iS = parallelKS%localKS(2, iKS)
+    #:if WITH_SCALAPACK and WITH_CUSOLVER
+      if (forceType == forceTypes%orig .and. .not. tHelical) then
+        ! eigenvectors of a GPU-resident solve: energy-weighted density matrix gathered on the GPU
+        if (cudenseDmSparse(filling(:,1,iS) * eigen(:,1,iS), ERhoPrim, .true.) == 0) cycle
+        ! The eigenvectors of a GPU-resident solve exist on the GPU only
+        if (cudenseHasSparseResult()) then
+          @:RAISE_ERROR(errStatus, -1, "Energy-weighted density matrix from the eigenvectors on the&
+              & GPU failed")
+        end if
+      end if
+    #:endif
 
       select case (forceType)
 
@@ -7139,7 +7318,7 @@ contains
       & groundDerivs, tripletderivs, mixedderivs, iRhoPrim, thirdOrd, solvation,&
       & areSolventNeighboursSym, qDepExtPot, chrgForces, dispersion, hybridXc, mdftb,&
       & SSqrReal, ints, denseDesc, halogenXCorrection, tHelical, coord0, deltaDftb, tPeriodic,&
-      & tRealHS, kPoint, kWeight, densityMatrix, errStatus)
+      & tRealHS, kPoint, kWeight, densityMatrix, errStatus, edmWeights)
 
     !> Environment settings
     type(TEnvironment), intent(inout) :: env
@@ -7168,8 +7347,8 @@ contains
     !> Sparse density matrix
     real(dp), intent(in) :: rhoPrim(:,:)
 
-    !> Energy  weighted density matrix
-    real(dp), intent(in) :: ERhoPrim(:)
+    !> Energy weighted density matrix (collected here if edmWeights is present)
+    real(dp), intent(inout) :: ERhoPrim(:)
 
     !> Electron populations (may be unallocated for non-scc case)
     real(dp), allocatable, intent(in) :: qOutput(:,:,:)
@@ -7306,10 +7485,16 @@ contains
     !> Error status
     type(TStatus), intent(inout) :: errStatus
 
+    !> Weights of an energy-weighted density matrix queued on the GPU (GPU-resident path, SCC,
+    !! no tblite, real H): it is collected into ERhoPrim after the gradient terms that do not need
+    !! it, and the H0/S derivative term is added last
+    real(dp), intent(in), optional :: edmWeights(:)
+
     real(dp), allocatable :: tmpDerivs(:,:), dQ(:,:,:), dipoleAtom(:,:)
-    logical :: tImHam, tExtChrg, tSccCalc
+    logical :: tImHam, tExtChrg, tSccCalc, isShiftDeferred
     integer :: nAtom, iAt
 
+    isShiftDeferred = present(edmWeights)
     tSccCalc = allocated(sccCalc)
     tImHam = allocated(iRhoPrim)
     tExtChrg = allocated(chrgForces)
@@ -7354,7 +7539,7 @@ contains
           call derivative_shift(env, derivs, nonSccDeriv, rhoPrim, iRhoPrim, ERhoPrim, skHamCont,&
               & skOverCont, coord, species, neighbourList%iNeighbour, nNeighbourSK, img2CentCell,&
               & iSparseStart, orb, potential%intBlock, potential%iorbitalBlock)
-        else
+        else if (.not. isShiftDeferred) then
           call derivative_shift(env, derivs, nonSccDeriv, rhoPrim, ERhoPrim, skHamCont, skOverCont,&
               & coord, species, neighbourList%iNeighbour, nNeighbourSK, img2CentCell, iSparseStart,&
               & orb, potential%intBlock)
@@ -7498,6 +7683,22 @@ contains
     end if
 
     derivs(:,:) = derivs + tmpDerivs
+
+  #:if WITH_SCALAPACK and WITH_CUSOLVER
+    if (isShiftDeferred) then
+      call env%globalTimer%startTimer(globalTimers%energyDensityMatrix)
+      ERhoPrim(:) = 0.0_dp
+      if (cudenseDmSparse(edmWeights, ERhoPrim, .true.) /= 0) then
+        @:RAISE_ERROR(errStatus, -1, "Energy-weighted density matrix on the GPU failed")
+      end if
+      call env%globalTimer%stopTimer(globalTimers%energyDensityMatrix)
+      ! derivative_shift overwrites its output: into tmpDerivs, then added
+      call derivative_shift(env, tmpDerivs, nonSccDeriv, rhoPrim, ERhoPrim, skHamCont, skOverCont,&
+          & coord, species, neighbourList%iNeighbour, nNeighbourSK, img2CentCell, iSparseStart,&
+          & orb, potential%intBlock)
+      derivs(:,:) = derivs + tmpDerivs
+    end if
+  #:endif
 
     call boundaryConds%alignVectorCentralCell(derivs, coord, coord0, nAtom)
 

@@ -106,6 +106,7 @@ module dftbp_elecsolvers_elecsolvers
     generic :: storeCholesky => storeCholeskyReal, storeCholeskyCmplx
     generic :: getCholesky => getCholeskyReal, getCholeskyCmplx
     procedure :: updateElectronicTemp => TElectronicSolver_updateElectronicTemp
+    procedure :: isGpuResident => TElectronicSolver_isGpuResident
 
   end type TElectronicSolver
 
@@ -243,6 +244,24 @@ contains
     this%providesFreeEnergy =  this%providesElectronEntropy .and. this%elecChemPotAvailable
 
   end subroutine TElectronicSolver_reset
+
+
+  !> Whether solves go through the GPU-resident cuSOLVER path (sparse H/S to the GPU, eigenvectors
+  !! kept there)
+  pure function TElectronicSolver_isGpuResident(this) result(isGpuResident)
+
+    !> Instance
+    class(TElectronicSolver), intent(in) :: this
+
+    !> Whether it is used
+    logical :: isGpuResident
+
+    isGpuResident = .false.
+    if (allocated(this%cuSolver)) then
+      isGpuResident = this%cuSolver%gpuResident
+    end if
+
+  end function TElectronicSolver_isGpuResident
 
 
   !> Returns the name of the solver used.

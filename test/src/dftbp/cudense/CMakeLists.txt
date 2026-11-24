@@ -1,4 +1,5 @@
-# Tests of the GPU solver (cudensec.c): through the C API and dftb+ decks (decks.sh).
+# Tests of the GPU solver (cudensec.c): through the C API and dftb+ decks
+# (decks.sh; with callcount.c, a library for LD_PRELOAD that counts calls to the CUDA libraries).
 # They run as the other tests of the build, through the test runner (MPI launcher), on one
 # process (the GPU solver needs a single process): only with TEST_MPI_PROCS = 1.
 # The tests that need an NVIDIA GPU (label "gpu") are started through test_cudense_device
@@ -12,6 +13,9 @@ separate_arguments(test_runner UNIX_COMMAND "${TEST_RUNNER}")
 
 add_executable(test_cudense_device cudadevice.c)
 target_link_libraries(test_cudense_device CUDA::cudart)
+
+add_library(test_cudense_callcount MODULE callcount.c)
+target_link_libraries(test_cudense_callcount ${CMAKE_DL_LIBS})
 
 # through the C API, which the library has only with WITH_API
 if(WITH_API)
@@ -36,5 +40,14 @@ if(WITH_API)
   set_tests_properties(cudense/instances PROPERTIES LABELS "gpu" SKIP_RETURN_CODE 77)
 endif()
 
-add_test(NAME cudense/refusals COMMAND ${run_decks} refuse_cusolver_noncolinear)
+add_test(NAME cudense/refusals
+    COMMAND ${run_decks} refuse_cusolver_noncolinear refuse_cusolver_elecdyn)
 set_tests_properties(cudense/refusals PROPERTIES ENVIRONMENT "RUNNER=${TEST_RUNNER}")
+
+add_test(NAME cudense/resident COMMAND ${device} ${run_decks} resident_cell)
+set_tests_properties(cudense/resident PROPERTIES LABELS "gpu" SKIP_RETURN_CODE 77
+    ENVIRONMENT "RUNNER=${TEST_RUNNER};LD_PRELOAD=$<TARGET_FILE:test_cudense_callcount>")
+
+add_test(NAME cudense/factor COMMAND ${device} ${run_decks} factor_checked_cell)
+set_tests_properties(cudense/factor PROPERTIES LABELS "gpu" SKIP_RETURN_CODE 77
+    ENVIRONMENT "RUNNER=${TEST_RUNNER};LD_PRELOAD=$<TARGET_FILE:test_cudense_callcount>")

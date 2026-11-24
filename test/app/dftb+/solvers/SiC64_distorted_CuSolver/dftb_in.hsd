@@ -1,6 +1,8 @@
 # Distorted SiC (64 atoms: the cell of scc/SiC_64, atoms moved by up to 0.1 A), Gamma point,
 # electronic temperature 0, an insulator (gap 4.7 eV).
-# GPU eigensolver; reference: SiC64_distorted (CPU).
+# GPU eigensolver: the cell is too small for the GPU-resident path (periodic images of an atom
+# within the SK cutoff of another), which falls back to the dense path; reference:
+# SiC64_distorted (CPU).
 InputVersion = 26.1
 
 Geometry = GenFormat {

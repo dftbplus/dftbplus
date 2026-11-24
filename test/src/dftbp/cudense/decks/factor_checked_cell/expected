@@ -1,0 +1,2 @@
+CuSolver: sparsity pattern not usable on the GPU \(two entries share a dense element\)
+^calls of cusolverDnXpotrf: 1$

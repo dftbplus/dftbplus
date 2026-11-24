@@ -1352,6 +1352,10 @@ contains
     !> Nr. of buffered Cholesky-decompositions
     integer :: nBufferedCholesky
 
+    !> Whether electron dynamics starts from the ground-state eigenvectors (no restart, or
+    !! populations)
+    logical :: isElecDynFromEigvecs
+
     character(sc), allocatable :: shellNamesTmp(:)
     logical :: tRequireDerivator
 
@@ -2093,6 +2097,24 @@ contains
     if (this%forceType == forceTypes%dynamicT0 .and. this%tempElec > minTemp) then
       call error("This ForceEvaluation method requires the electron temperature to be zero")
     end if
+  #:if WITH_CUSOLVER
+    ! The GPU-resident path of the CuSolver solver keeps the eigenvectors on the GPU. Electron
+    ! dynamics needs them unless it restarts (or probes) without populations.
+    isElecDynFromEigvecs = .false.
+    if (this%isElecDyn) then
+      isElecDynFromEigvecs = input%ctrl%elecDynInp%tPopulations&
+          & .or. .not. (input%ctrl%elecDynInp%tReadRestart .or. input%ctrl%elecDynInp%tProbe)
+    end if
+    if (allocated(input%ctrl%solver%cuSolver)) then
+      if (input%ctrl%solver%cuSolver%gpuResident .and. (this%forceType /= forceTypes%orig&
+          & .or. input%ctrl%tPrintEigVecs .or. input%ctrl%tProjEigenvecs&
+          & .or. this%iDistribFn /= fillingTypes%Fermi .or. isElecDynFromEigvecs)) then
+        call error("Solver CuSolver with GpuResident = Yes requires Fermi filling and the&
+            & traditional force evaluation, and provides no eigenvectors for output, projection&
+            & or electron dynamics (set GpuResident = No)")
+      end if
+    end if
+  #:endif
 
     tRequireDerivator = this%tForces
 

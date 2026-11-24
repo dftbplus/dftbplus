@@ -2556,7 +2556,7 @@ following solvers become available:
 \begin{tabular}{|l|l|l|}
   \hline Library & Solver(s) & Note\\ \hline
   MAGMA~\cite{tdb10, tnld10, dghklty14,vuong2023accelerating} & \kwcb{MAGMA} & Serial \dftbp{}\\\hline
-  CUDA toolkit (cuSOLVER, cuBLAS) & \kwcb{CuSolver} & MPI parallel \dftbp{}, one process\\ \hline
+  CUDA toolkit (cuSOLVER, cuBLAS, cuSPARSE) & \kwcb{CuSolver} & MPI parallel \dftbp{}, one process\\ \hline
   ELSI~\cite{YU2018267,yu2020elsi} & \kwcb{ELPA}, \kwcb{OMM}, \kwcb{PEXSI},
   \kwcb{NTPoly} & MPI parallel \dftbp{}\\ \hline
 \end{tabular}
@@ -2582,7 +2582,7 @@ It accepts following options:
 
 \subsubsection{CuSolver}
 
-Dense eigensolver on one NVIDIA GPU (cuSOLVER and cuBLAS of the CUDA
+Dense eigensolver on one NVIDIA GPU (cuSOLVER, cuBLAS and cuSPARSE of the CUDA
 toolkit). It needs a binary compiled with \verb|WITH_CUSOLVER|, which is an MPI
 parallel binary that must be run with a single MPI-process, and is restricted to
 calculations at the $\Gamma$-point without spin polarisation or with colinear
@@ -2592,7 +2592,22 @@ iterations of a geometry, and the eigenvectors stay there for the (energy
 weighted) density matrix. The state of the GPU solver is held per process: only
 one \dftbp{} instance with the \is{CuSolver} solver can be active in a process
 at a time (through the API, finalise an instance before creating the next one,
-which then starts from the default settings). The solver has no options.
+which then starts from the default settings). It accepts following options:
+\begin{ptable}
+  \kw{GpuResident} & l& & Yes & \\
+\end{ptable}
+\begin{description}
+\item[\is{GpuResident}] The hamiltonian and overlap matrices are assembled on
+  the GPU from their sparse form, the eigenvectors stay on the GPU and the
+  (energy weighted) density matrix is returned in sparse form. This requires
+  Fermi filling and the traditional force evaluation, and no eigenvectors are
+  available for output, projection or electron dynamics (except a restart
+  without populations). Cells which are narrower than twice the Slater-Koster
+  cutoff in a periodic direction are solved through the dense matrices on the
+  host instead (noted once in the output), as are geometries whose sparsity
+  pattern turns out not to be usable on the GPU, spin polarised calculations and
+  hybrid functionals.
+\end{description}
 
 Example:\invparskip
 \begin{verbatim}
