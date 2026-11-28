@@ -2596,6 +2596,7 @@ which then starts from the default settings). It accepts following options:
 \begin{ptable}
   \kw{GpuResident} & l& & Yes & \\
   \kw{MixedPrecision} & l& GpuResident = Yes & No & \\
+  \kw{OverlapCoordinateUpdate} & l& & Yes & \\
 \end{ptable}
 \begin{description}
 \item[\is{GpuResident}] The hamiltonian and overlap matrices are assembled on
@@ -2626,6 +2627,13 @@ which then starts from the default settings). It accepts following options:
   only: geometries solved through the dense matrices (a cell narrower than twice
   the Slater-Koster cutoff, or a sparsity pattern that is not usable on the GPU)
   are solved in double precision, with a note in the output the first time.
+\item[\is{OverlapCoordinateUpdate}] The coordinate updates of a dispersion
+  model whose charges do not depend on the SCC charges (\is{DftD4} with the EEQ
+  charge model) and of ChIMES run on the host while the GPU solves the first
+  eigenproblem of each geometry (the solve then runs on a helper thread, and
+  threads waiting for the GPU sleep instead of spinning). The output names the
+  overlapped updates at the start. The results are the same with \is{No}, which
+  runs the updates before the eigensolve.
 \end{description}
 
 Example:\invparskip

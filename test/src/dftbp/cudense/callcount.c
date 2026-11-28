@@ -7,9 +7,11 @@
 
 /*
  * Library for LD_PRELOAD: counts the calls of a process to the Cholesky factorisation
- * (cusolverDnXpotrf) and the dense eigensolver (cusolverDnXsyevd) of cuSOLVER and to the scatter of
- * cuSPARSE (cusparseScatter, which assembles the dense matrices of the GPU-resident path), and
- * prints the number of every function called at least once when the process exits:
+ * (cusolverDnXpotrf) and the dense eigensolver (cusolverDnXsyevd) of cuSOLVER, to the scatter of
+ * cuSPARSE (cusparseScatter, which assembles the dense matrices of the GPU-resident path) and to
+ * cudaSetDevice of the CUDA runtime (called by the solver only on the helper thread of a solve
+ * overlapped with host work, once per such solve), and prints the number of every function called
+ * at least once when the process exits:
  *   calls of <function>: <count>
  * The calls themselves go on to the CUDA libraries.
  */
@@ -28,10 +30,12 @@ typedef int (*TXsyevd)(void *handle, void *params, int jobz, int uplo, int64_t n
     void *a, int64_t lda, int dataTypeW, void *w, int computeType, void *bufferOnDevice,
     size_t workspaceInBytesOnDevice, void *bufferOnHost, size_t workspaceInBytesOnHost, int *info);
 typedef int (*TScatter)(void *handle, const void *vecX, void *vecY);
+typedef int (*TSetDevice)(int device);
 
-enum { POTRF, SYEVD, SCATTER, NFUNC };
+enum { POTRF, SYEVD, SCATTER, SETDEVICE, NFUNC };
 
-static const char *names[NFUNC] = {"cusolverDnXpotrf", "cusolverDnXsyevd", "cusparseScatter"};
+static const char *names[NFUNC] = {"cusolverDnXpotrf", "cusolverDnXsyevd", "cusparseScatter",
+    "cudaSetDevice"};
 
 static int counts[NFUNC] = {0};
 
@@ -74,6 +78,15 @@ int cusparseScatter(void *handle, const void *vecX, void *vecY)
   if (call == NULL && (call = (TScatter)next(SCATTER)) == NULL) return 1;
   counts[SCATTER]++;
   return call(handle, vecX, vecY);
+}
+
+int cudaSetDevice(int device)
+{
+  static TSetDevice call = NULL;
+
+  if (call == NULL && (call = (TSetDevice)next(SETDEVICE)) == NULL) return 1;
+  counts[SETDEVICE]++;
+  return call(device);
 }
 
 __attribute__((destructor)) static void reportCounts(void)

@@ -10,7 +10,9 @@
 !> Dense generalised eigensolver on one NVIDIA GPU (cuSOLVER/cuBLAS, cudensec.c): real Gamma-point
 !! problems, one process. In the GPU-resident mode H and S go to the GPU in
 !! sparse storage and the eigenvectors stay there for the (energy-weighted) density matrix; the
-!! mixed-precision mode diagonalises in FP32 and refines the occupied eigenvectors in FP64.
+!! mixed-precision mode diagonalises in FP32 and refines the occupied eigenvectors in FP64. The
+!! coordinate updates of charge-independent dispersion and ChIMES may run on the host while the GPU
+!! solves (overlapCoordinateUpdate, see initprogram and main).
 module dftbp_elecsolvers_cusolver
   use dftbp_common_accuracy, only : dp
 #:if WITH_CUSOLVER
@@ -56,6 +58,10 @@ module dftbp_elecsolvers_cusolver
     !> FP32 eigensolver with one FP64 refinement of the occupied eigenvectors (needs gpuResident)
     logical :: mixedPrecision = .false.
 
+    !> Coordinate updates of charge-independent dispersion and ChIMES on the host while the GPU
+    !! solves the first eigenproblem of a geometry (same results)
+    logical :: overlapCoordinateUpdate = .true.
+
   end type TCuSolverInp
 
 
@@ -67,6 +73,9 @@ module dftbp_elecsolvers_cusolver
 
     !> FP32 eigensolver with FP64 refinement
     logical :: mixedPrecision
+
+    !> Coordinate updates of charge-independent dispersion and ChIMES during the eigensolve
+    logical :: overlapCoordinateUpdate
 
     !> What the current cell allows for the GPU-resident path (patternCells), decided once per cell
     integer :: patternCell = patternCells%checked
@@ -103,6 +112,7 @@ contains
 
     this%gpuResident = inp%gpuResident
     this%mixedPrecision = inp%mixedPrecision
+    this%overlapCoordinateUpdate = inp%overlapCoordinateUpdate
   #:if WITH_CUSOLVER
     if (.not. cudenseClaim()) then
       call error("Only one CuSolver solver can be active in a process&

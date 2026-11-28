@@ -91,6 +91,10 @@ solvers/C60_cell_CuSolver_host         #? WITH_CUSOLVER and MPI_PROCS == 1
 solvers/C60_cell_CuSolver_MP           #? WITH_CUSOLVER and MPI_PROCS == 1
 solvers/C60_cell_3iter                 #? MPI_PROCS <= 1
 solvers/C60_cell_CuSolver_3iter        #? WITH_CUSOLVER and MPI_PROCS == 1
+solvers/C60_D4_MD                      #? MPI_PROCS <= 1
+solvers/C60_D4_MD_CuSolver             #? WITH_CUSOLVER and MPI_PROCS == 1
+solvers/CNOH_ChIMES_MD                 #? WITH_CHIMES and MPI_PROCS <= 1
+solvers/CNOH_ChIMES_MD_CuSolver        #? WITH_CUSOLVER and WITH_CHIMES and MPI_PROCS == 1
 
 xtb/gfn1_h2                            #? WITH_TBLITE and MPI_PROCS <= 1
 xtb/gfn1_mindless01                    #? WITH_TBLITE and MPI_PROCS <= 1

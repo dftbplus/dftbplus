@@ -23,6 +23,10 @@ Added
   check of the refined eigenvectors and a double precision solve when it
   fails
 
+- CuSolver: the coordinate updates of DFT-D4 with EEQ charges and of ChIMES
+  run on the host while the GPU solves the eigenproblem
+  (OverlapCoordinateUpdate, default Yes)
+
 
 Changed
 -------

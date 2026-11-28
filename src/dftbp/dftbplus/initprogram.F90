@@ -146,6 +146,9 @@ module dftbp_dftbplus_initprogram
 #:if WITH_SCALAPACK
   use dftbp_extlibs_scalapackfx, only : scalafx_getdescriptor, scalafx_getlocalshape
 #:endif
+#:if WITH_SCALAPACK and WITH_CUSOLVER
+  use dftbp_extlibs_cudense, only : cudenseSetBlockingSync
+#:endif
 #:if WITH_SOCKETS
   use dftbp_dftbplus_mainio, only : receiveGeometryFromSocket
   use dftbp_io_ipisocket, only : ipiSocketComm, ipiSocketCommInp
@@ -930,6 +933,14 @@ module dftbp_dftbplus_initprogram
 
     !> Whether atomic coordindates have changed since last geometry iteration
     logical :: tCoordsChanged
+
+    !> Whether the coordinate update of the dispersion (charge independent, e.g. D4 with EEQ
+    !! charges) runs while the GPU solves the first eigenproblem of a geometry (CuSolver)
+    logical :: isDispersionOverlapped = .false.
+
+    !> Whether the coordinate update of the repulsive (with ChIMES) runs while the GPU solves the
+    !! first eigenproblem of a geometry (CuSolver)
+    logical :: isRepulsiveOverlapped = .false.
 
     !> Plumed calculator
     type(TPlumedCalc), allocatable :: plumedCalc
@@ -4376,9 +4387,65 @@ contains
       call printReksInitInfo(env%stdOut, this%reks, this%orb, this%speciesName, this%nType)
     end if
 
+  #:if WITH_SCALAPACK and WITH_CUSOLVER
+    call initSolveOverlap_(this, env%stdOut, allocated(input%ctrl%chimesRepInput))
+  #:endif
+
     call env%globalTimer%stopTimer(globalTimers%globalInit)
 
   end subroutine initProgramVariables
+
+
+#:if WITH_SCALAPACK and WITH_CUSOLVER
+  !> Decides whether the coordinate updates of dispersion (charge independent) and ChIMES run while
+  !! the GPU solves the eigenproblem (CuSolver, DFTB Hamiltonian, no REKS, one determinant); the
+  !! thread waiting for the GPU must then sleep (blocking synchronisation), otherwise nothing is
+  !! overlapped. CuSolver { OverlapCoordinateUpdate = No } switches it off (same results).
+  subroutine initSolveOverlap_(this, output, hasChimes)
+
+    !> Instance
+    type(TDftbPlusMain), intent(inout) :: this
+
+    !> Output unit
+    integer, intent(in) :: output
+
+    !> Whether the repulsive contains ChIMES
+    logical, intent(in) :: hasChimes
+
+    this%isDispersionOverlapped = .false.
+    this%isRepulsiveOverlapped = .false.
+    if (this%electronicSolver%iSolver /= electronicSolverTypes%cuSolver&
+        & .or. this%hamiltonianType /= hamiltonianTypes%dftb .or. allocated(this%reks)&
+        & .or. this%deltaDftb%nDeterminant() /= 1) then
+      return
+    end if
+    if (allocated(this%dispersion)) then
+      this%isDispersionOverlapped = this%dispersion%isChargeIndependent()
+    end if
+    this%isRepulsiveOverlapped = hasChimes .and. allocated(this%repulsive)
+    if (.not. (this%isDispersionOverlapped .or. this%isRepulsiveOverlapped)) return
+    if (.not. this%electronicSolver%cuSolver%overlapCoordinateUpdate) then
+      write(output, "(A,A,A,A)") "GPU eigensolve not overlapped with the coordinate update of:",&
+          & trim(merge(" dispersion", "           ", this%isDispersionOverlapped)),&
+          & trim(merge(" ChIMES", "       ", this%isRepulsiveOverlapped)),&
+          & " (OverlapCoordinateUpdate = No)"
+      this%isDispersionOverlapped = .false.
+      this%isRepulsiveOverlapped = .false.
+      return
+    end if
+    if (.not. cudenseSetBlockingSync()) then
+      this%isDispersionOverlapped = .false.
+      this%isRepulsiveOverlapped = .false.
+      write(output, "(A)") "GPU eigensolve: blocking synchronisation not available, dispersion/&
+          &ChIMES not overlapped"
+      return
+    end if
+    write(output, "(A,A,A)") "GPU eigensolve overlapped with the coordinate update of:",&
+        & trim(merge(" dispersion", "           ", this%isDispersionOverlapped)),&
+        & trim(merge(" ChIMES", "       ", this%isRepulsiveOverlapped))
+
+  end subroutine initSolveOverlap_
+#:endif
 
 
   !> Check coherence across processes for various key variables (relevant if running in MPI,

@@ -142,9 +142,10 @@ module dftbp_dftbplus_main
 #:endif
 #:if WITH_CUSOLVER
   use dftbp_elecsolvers_cusolver, only : patternCells
-  use dftbp_extlibs_cudense, only : cudenseDmSparse, cudenseFactorSparse, cudenseHasPattern,&
-      & cudenseHasSparseResult, cudenseMixedMaxResidual, cudenseMixedRedone, cudenseSetEdmAhead,&
-      & cudenseSetMixed, cudenseSetPattern, cudenseSolveSparse
+  use dftbp_extlibs_cudense, only : cudenseClearHostWork, cudenseDmSparse, cudenseFactorSparse,&
+      & cudenseHasPattern, cudenseHasSparseResult, cudenseMixedMaxResidual, cudenseMixedRedone,&
+      & cudenseSetEdmAhead, cudenseSetHostWork, cudenseSetMixed, cudenseSetPattern,&
+      & cudenseSolveSparse, TCudenseHostWork
 #:endif
 #:if WITH_SOCKETS
   use dftbp_dftbplus_mainio, only : receiveGeometryFromSocket
@@ -158,8 +159,55 @@ module dftbp_dftbplus_main
   !> Should further output be appended to detailed.out?
   logical, parameter :: tAppendDetailedOut = .false.
 
+#:if WITH_SCALAPACK and WITH_CUSOLVER
+  !> Coordinate update of charge-independent dispersion (D4 with EEQ charges) and of the repulsive
+  !! (ChIMES), deferred from handleCoordinateChange to run while the GPU solves the first
+  !! eigenproblem of the geometry: the same calls, in the same order, on the same OpenMP threads
+  type, extends(TCudenseHostWork) :: TCoordWork
+
+    !> Global variables of the calculation
+    type(TDftbPlusMain), pointer :: main => null()
+
+    !> Environment settings
+    type(TEnvironment), pointer :: env => null()
+
+    !> Whether the repulsive (incl. ChIMES) and the dispersion are updated
+    logical :: isRepulsive = .false.
+    logical :: isDispersion = .false.
+
+    !> Status of the dispersion update
+    type(TStatus) :: status
+
+  contains
+
+    procedure :: run => TCoordWork_run
+
+  end type TCoordWork
+#:endif
+
 
 contains
+
+#:if WITH_SCALAPACK and WITH_CUSOLVER
+  !> Runs the deferred coordinate update (as handleCoordinateChange would have)
+  subroutine TCoordWork_run(this)
+
+    !> Instance
+    class(TCoordWork), intent(inout) :: this
+
+    if (this%isRepulsive) then
+      call this%main%repulsive%updateCoords(this%env, this%main%coord, this%main%species,&
+          & this%main%img2CentCell, this%main%neighbourList)
+    end if
+    if (this%isDispersion) then
+      call this%main%dispersion%updateCoords(this%env, this%main%neighbourList,&
+          & this%main%img2CentCell, this%main%coord, this%main%species0, this%status)
+    end if
+    this%isDone = .true.
+
+  end subroutine TCoordWork_run
+#:endif
+
 
   !> The main DFTB program itself
   subroutine runDftbPlus(this, env)
@@ -1098,11 +1146,11 @@ contains
   subroutine processGeometry(this, env, iGeoStep, iLatGeoStep, tWriteRestart, tStopScc,&
       & tExitGeoOpt, errStatus)
 
-    !> Global variables
-    type(TDftbPlusMain), intent(inout) :: this
+    !> Global variables (target: the deferred coordinate work points to it during the call)
+    type(TDftbPlusMain), intent(inout), target :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TEnvironment), intent(inout), target :: env
 
     !> Current geometry step
     integer, intent(in) :: iGeoStep
@@ -1160,6 +1208,15 @@ contains
     !! Weights of the deferred energy-weighted density matrix (fillings times eigenvalues)
     real(dp), allocatable :: edmWeights(:)
 
+    !! Whether the coordinate update of dispersion and/or repulsive runs during the first eigensolve
+    !! of this geometry instead of in handleCoordinateChange, and which of the two
+    logical :: isCoordWorkDeferred, isDispDeferred, isRepDeferred
+
+  #:if WITH_SCALAPACK and WITH_CUSOLVER
+    !! The deferred coordinate update
+    type(TCoordWork), target :: coordWork
+  #:endif
+
     if (this%tDipole) allocate(dipoleTmp(3))
     isFirstDet = this%deltaDftb%iDeterminant == 1
 
@@ -1206,6 +1263,19 @@ contains
         & allocated(this%apiCallBack), this%nSpin)
   #:endif
 
+    isDispDeferred = this%isDispersionOverlapped .and. this%tCoordsChanged .and. isFirstDet
+    isRepDeferred = this%isRepulsiveOverlapped .and. this%tCoordsChanged .and. isFirstDet
+    isCoordWorkDeferred = isDispDeferred .or. isRepDeferred
+  #:if WITH_SCALAPACK and WITH_CUSOLVER
+    if (isCoordWorkDeferred) then
+      coordWork%main => this
+      coordWork%env => env
+      coordWork%isDispersion = isDispDeferred
+      coordWork%isRepulsive = isRepDeferred
+      coordWork%isDone = .false.
+    end if
+  #:endif
+
     if (this%tCoordsChanged) then
       call handleCoordinateChange(env, this%boundaryCond, this%coord0, this%latVec, this%invLatVec,&
           & this%species0, this%cutOff, this%orb, this%tPeriodic, this%tRealHS, this%tHelical,&
@@ -1216,7 +1286,8 @@ contains
           & this%denseDesc, this%nNeighbourSk, this%nNeighbourCam, this%nNeighbourCamSym,&
           & this%ints, this%H0, this%rhoPrim, this%iRhoPrim, this%ERhoPrim, this%iSparseStart,&
           & this%cm5Cont, this%skOverCont, this%areNeighSetExternal, errStatus,&
-          & isSccUpdateDeferred=isGpuFactorAhead)
+          & isSccUpdateDeferred=isGpuFactorAhead, isDispersionDeferred=isDispDeferred,&
+          & isRepulsiveDeferred=isRepDeferred)
       @:PROPAGATE_ERROR(errStatus)
       this%tCoordsChanged = .false.
     end if
@@ -1305,7 +1376,8 @@ contains
       call this%electronicSolver%updateElectronicTemp(this%tempElec)
     end if
 
-    if (allocated(this%repulsive)) then
+    ! (deferred with its coordinate update: after the first eigensolve, see finishCoordWork)
+    if (allocated(this%repulsive) .and. .not. isRepDeferred) then
       call this%repulsive%getEnergy(this%coord, this%species, this%img2CentCell,&
           & this%neighbourList,this%dftbEnergy(this%deltaDftb%iDeterminant)%atomRep,&
           & this%dftbEnergy(this%deltaDftb%iDeterminant)%ERep,&
@@ -1536,6 +1608,11 @@ contains
           isEdmAhead = this%tForces .and. this%forceType == forceTypes%orig&
               & .and. iSccIter == this%maxSccIter .and. nConstrIter == 1
           call cudenseSetEdmAhead(isEdmAhead)
+
+          ! The deferred coordinate update of dispersion/repulsive runs during the eigensolve
+          if (isCoordWorkDeferred .and. iSccIter == 1 .and. iConstrIter == 1) then
+            call cudenseSetHostWork(coordWork)
+          end if
         #:endif
 
           call getDensity(env, this%negfInt, iSccIter, this%denseDesc, this%ints,&
@@ -1552,6 +1629,14 @@ contains
               & this%nNeighbourCam, this%nNeighbourCamSym, this%deltaDftb, this%apiCallBack,&
               & this%dangerousChanges, errStatus)
           if (errStatus%hasError()) call error(errStatus%message)
+
+        #:if WITH_SCALAPACK and WITH_CUSOLVER
+          if (isCoordWorkDeferred) then
+            call finishCoordWork(this, coordWork, errStatus)
+            @:PROPAGATE_ERROR(errStatus)
+            isCoordWorkDeferred = .false.
+          end if
+        #:endif
 
           if (this%tWriteBandDat .and. (this%tWriteCharges .or. tWriteRestart)) then
             if (this%deltaDftb%nDeterminant() == 1) then
@@ -1646,6 +1731,13 @@ contains
       end do lpSCC
     #:if WITH_SCALAPACK and WITH_CUSOLVER
       call cudenseSetEdmAhead(.false.)
+      ! The deferred coordinate update, if no eigensolve of the SCC cycle took it (no SCC iteration,
+      ! e.g. a restarted electron dynamics)
+      if (isCoordWorkDeferred) then
+        call finishCoordWork(this, coordWork, errStatus)
+        @:PROPAGATE_ERROR(errStatus)
+        isCoordWorkDeferred = .false.
+      end if
     #:endif
 
     end if REKS_SCC
@@ -2522,7 +2614,7 @@ contains
       & neighbourList, symNeighbourList, nAllAtom, coord0Fold, coord, species, cellVec, rCellVec,&
       & denseDescr, nNeighbourSK, nNeighbourCam, nNeighbourCamSym, ints, H0, rhoPrim, iRhoPrim,&
       & ERhoPrim, iSparseStart, cm5Cont, skOverCont, areNeighSetExternal, errStatus,&
-      & isSccUpdateDeferred)
+      & isSccUpdateDeferred, isDispersionDeferred, isRepulsiveDeferred)
 
     !> Environment settings
     type(TEnvironment), intent(in) :: env
@@ -2662,14 +2754,21 @@ contains
     !> Whether the caller updates the Coulomb interaction (sccCalc) itself, later
     logical, intent(in), optional :: isSccUpdateDeferred
 
+    !> Whether the caller updates the dispersion and the repulsive itself, later
+    logical, intent(in), optional :: isDispersionDeferred, isRepulsiveDeferred
+
     !> Total size of orbitals in the sparse data structures, where the decay of the overlap sets the
     !! sparsity pattern
     integer :: sparseSize
 
-    logical :: isSccDeferred
+    logical :: isSccDeferred, isDispDeferred, isRepDeferred
 
     isSccDeferred = .false.
     if (present(isSccUpdateDeferred)) isSccDeferred = isSccUpdateDeferred
+    isDispDeferred = .false.
+    if (present(isDispersionDeferred)) isDispDeferred = isDispersionDeferred
+    isRepDeferred = .false.
+    if (present(isRepulsiveDeferred)) isRepDeferred = isRepulsiveDeferred
 
     coord0Fold(:,:) = coord0
 
@@ -2726,11 +2825,11 @@ contains
       call mdftb%updateCoords(coord0)
     end if
 
-    if (allocated(repulsive)) then
+    if (allocated(repulsive) .and. .not. isRepDeferred) then
       call repulsive%updateCoords(env, coord, species, img2CentCell, neighbourList)
     end if
 
-    if (allocated(dispersion)) then
+    if (allocated(dispersion) .and. .not. isDispDeferred) then
       call dispersion%updateCoords(env, neighbourList, img2CentCell, coord, species0, errStatus)
       @:PROPAGATE_ERROR(errStatus)
     end if
@@ -2764,6 +2863,36 @@ contains
 
 
 #:if WITH_SCALAPACK and WITH_CUSOLVER
+  !> Completes the coordinate update deferred to the first eigensolve of a geometry: runs it if no
+  !! solve took it (e.g. a solver route without the helper thread), returns its error, and gets the
+  !! repulsive energy (skipped before the SCC loop)
+  subroutine finishCoordWork(this, coordWork, errStatus)
+
+    !> Global variables
+    type(TDftbPlusMain), intent(inout) :: this
+
+    !> The deferred work
+    type(TCoordWork), intent(inout) :: coordWork
+
+    !> Status of operation
+    type(TStatus), intent(inout) :: errStatus
+
+    call cudenseClearHostWork()
+    if (.not. coordWork%isDone) call coordWork%run()
+    if (coordWork%status%hasError()) then
+      errStatus = coordWork%status
+      return
+    end if
+    if (coordWork%isRepulsive) then
+      call this%repulsive%getEnergy(this%coord, this%species, this%img2CentCell,&
+          & this%neighbourList, this%dftbEnergy(this%deltaDftb%iDeterminant)%atomRep,&
+          & this%dftbEnergy(this%deltaDftb%iDeterminant)%ERep,&
+          & iAtInCentralRegion=this%iAtInCentralRegion)
+    end if
+
+  end subroutine finishCoordWork
+
+
   !> Whether the GPU-resident cuSOLVER path (cudenseSolveSparse) solves the system: CuSolver solver
   !! with GpuResident set, one real spin channel, no hybrid functional, H/S callback or helical
   !! geometry

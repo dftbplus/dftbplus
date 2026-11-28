@@ -39,6 +39,11 @@
  * into pinned host memory, and the energy-weighted call that follows only waits for it if its
  * weights are the same.
  *
+ * Host work during the solve (dftbp_extlibs_cudense_solve_start / _solve_sparse_start,
+ * dftbp_extlibs_cudense_join): the solve runs unchanged on a helper thread while the caller does
+ * host work that does not touch the GPU; with dftbp_extlibs_cudense_set_blocking_sync the waiting
+ * threads sleep instead of spinning.
+ *
  * The state here (handles, buffers, factor, pattern, settings) is process global: one solver
  * instance at a time uses it, and dftbp_extlibs_cudense_final returns it to its initial state.
  * Messages go to stderr only on errors; the caller reports the status of a call.
@@ -1302,6 +1307,117 @@ int dftbp_extlibs_cudense_dm_sparse(int n, const double *weights, double *prim, 
   return 0;
 }
 
+/*
+ * Solve on a helper thread (host work during the eigensolve). dftbp_extlibs_cudense_solve_start and
+ * dftbp_extlibs_cudense_solve_sparse_start run dftbp_extlibs_cudense_solve /
+ * dftbp_extlibs_cudense_solve_sparse unchanged on one helper pthread and return at once, so the
+ * calling thread can do host work that does not touch the GPU or the arrays of the solve;
+ * dftbp_extlibs_cudense_join waits for the helper (sleeping) and returns the status of the solve.
+ * Between start and join the caller must not call any dftbp_extlibs_cudense function: the handles,
+ * buffers and the state here are used by one thread at a time, ordered by pthread_create and
+ * pthread_join. Set cudaDeviceScheduleBlockingSync (dftbp_extlibs_cudense_set_blocking_sync) so the
+ * helper sleeps instead of spinning while the device works.
+ */
+
+typedef struct {
+  int sparse;
+  int n, ldh, lds, reuseFactor, ldv;
+  const double *ham, *over;
+  double *eigval, *eigvec;
+  int device;
+  int status;
+} TAsyncSolve;
+
+static TAsyncSolve async;
+static pthread_t asyncThread;
+static int asyncRunning = 0;
+
+static void *asyncSolve(void *arg)
+{
+  TAsyncSolve *job = (TAsyncSolve *)arg;
+
+  job->status = (int)cudaSetDevice(job->device);
+  if (job->status == 0) {
+    if (job->sparse) {
+      job->status = dftbp_extlibs_cudense_solve_sparse(job->n, job->ham, job->over,
+          job->reuseFactor, job->eigval);
+    } else {
+      job->status = dftbp_extlibs_cudense_solve(job->n, job->ham, job->ldh, job->over, job->lds,
+          job->reuseFactor, job->eigval, job->eigvec, job->ldv);
+    }
+  } else {
+    report("cudaSetDevice on the solver thread", job->status);
+  }
+  return NULL;
+}
+
+static int asyncLaunch(void)
+{
+  pthread_attr_t attr;
+  int rc;
+
+  if (asyncRunning) return report("solve start while a solve is running", -2);
+  if (cudaGetDevice(&async.device) != cudaSuccess) return -2;
+  if (pthread_attr_init(&attr) != 0) return -2;
+  rc = pthread_attr_setstacksize(&attr, (size_t)16 << 20);
+  if (rc == 0) rc = pthread_create(&asyncThread, &attr, asyncSolve, &async);
+  pthread_attr_destroy(&attr);
+  if (rc != 0) return -2;
+  asyncRunning = 1;
+  return 0;
+}
+
+/**
+ * dftbp_extlibs_cudense_solve on the helper thread; 0 if started (status from
+ * dftbp_extlibs_cudense_join), -2 if not
+ */
+int dftbp_extlibs_cudense_solve_start(int n, const double *ham, int ldh, const double *over,
+    int lds, int reuseFactor, double *eigval, double *eigvec, int ldv)
+{
+  async.sparse = 0;
+  async.n = n; async.ldh = ldh; async.lds = lds; async.reuseFactor = reuseFactor; async.ldv = ldv;
+  async.ham = ham; async.over = over; async.eigval = eigval; async.eigvec = eigvec;
+  return asyncLaunch();
+}
+
+/**
+ * dftbp_extlibs_cudense_solve_sparse on the helper thread; 0 if started (status from
+ * dftbp_extlibs_cudense_join),
+ * -1 without starting it if no pattern of size n is set (as dftbp_extlibs_cudense_solve_sparse
+ * would return), -2 if the thread could not be started
+ */
+int dftbp_extlibs_cudense_solve_sparse_start(int n, const double *ham, const double *over,
+    int reuseFactor, double *eigval)
+{
+  if (!ctx.patternValid || ctx.n != n) return -1;
+  async.sparse = 1;
+  async.n = n; async.reuseFactor = reuseFactor;
+  async.ham = ham; async.over = over; async.eigval = eigval; async.eigvec = NULL;
+  return asyncLaunch();
+}
+
+/** Waits for the solve started by a _start call and returns its status */
+int dftbp_extlibs_cudense_join(void)
+{
+  if (!asyncRunning) return report("join without a running solve", -1);
+  if (pthread_join(asyncThread, NULL) != 0) return report("pthread_join of the solver thread", -1);
+  asyncRunning = 0;
+  return async.status;
+}
+
+/**
+ * Host threads waiting for the device sleep instead of spinning (cudaDeviceScheduleBlockingSync).
+ * Returns 1 if the flag is set, 0 otherwise.
+ */
+int dftbp_extlibs_cudense_set_blocking_sync(void)
+{
+  unsigned int flags = 0;
+
+  cudaSetDeviceFlags(cudaDeviceScheduleBlockingSync);
+  if (cudaGetDeviceFlags(&flags) != cudaSuccess) return 0;
+  return (flags & cudaDeviceScheduleBlockingSync) ? 1 : 0;
+}
+
 /**
  * Releases the device buffers and handles and returns every setting to its initial state (mixed
  * precision and the queueing of the energy-weighted density matrix off, no pattern, no factor), so
@@ -1309,6 +1425,10 @@ int dftbp_extlibs_cudense_dm_sparse(int n, const double *weights, double *prim, 
  */
 void dftbp_extlibs_cudense_final(void)
 {
+  if (asyncRunning) {
+    pthread_join(asyncThread, NULL);
+    asyncRunning = 0;
+  }
   dropPending();
   if (ctx.edmDone != NULL) {
     cudaEventDestroy(ctx.edmDone);
@@ -1333,4 +1453,5 @@ void dftbp_extlibs_cudense_final(void)
     ctx.solver = NULL;
   }
   memset(&ctx, 0, sizeof(ctx));
+  memset(&async, 0, sizeof(async));
 }

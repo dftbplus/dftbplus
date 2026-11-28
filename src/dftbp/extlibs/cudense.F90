@@ -20,6 +20,39 @@ module dftbp_extlibs_cudense
   public :: cudenseMixedRedone, cudenseMixedMaxResidual
   public :: cudenseFactorSparse, cudenseSetEdmAhead, cudenseHasSparseResult, cudenseDropPattern
   public :: cudenseHasPattern
+  public :: TCudenseHostWork, cudenseSetHostWork, cudenseClearHostWork, cudenseSetBlockingSync
+
+
+  !> Host work that may run while the GPU solves the eigenproblem: armed by cudenseSetHostWork, it
+  !! is run once, on the calling thread, by the next cudenseSolve or cudenseSolveSparse that starts
+  !! the solve on a helper thread. It must not call any cudense routine nor touch the arrays of the
+  !! solve; the caller checks isDone afterwards and runs it itself if no solve took it.
+  type, abstract :: TCudenseHostWork
+
+    !> Whether run has been called
+    logical :: isDone = .false.
+
+  contains
+
+    !> The work (must set isDone)
+    procedure(hostWorkRunIface), deferred :: run
+
+  end type TCudenseHostWork
+
+
+  abstract interface
+
+    !> Runs the host work
+    subroutine hostWorkRunIface(this)
+      import :: TCudenseHostWork
+      implicit none
+
+      !> Instance
+      class(TCudenseHostWork), intent(inout) :: this
+
+    end subroutine hostWorkRunIface
+
+  end interface
 
 
   interface
@@ -117,6 +150,35 @@ module dftbp_extlibs_cudense
         & bind(C, name="dftbp_extlibs_cudense_drop_pattern")
     end subroutine dftbp_extlibs_cudense_drop_pattern
 
+    function dftbp_extlibs_cudense_solve_start(n, ham, ldh, over, lds, reuseFactor, eigval, eigvec,&
+        & ldv) result(status) bind(C, name="dftbp_extlibs_cudense_solve_start")
+      import :: c_double, c_int
+      integer(c_int), value :: n, ldh, lds, reuseFactor, ldv
+      real(c_double), intent(in) :: ham(ldh, *), over(lds, *)
+      real(c_double), intent(out) :: eigval(*), eigvec(ldv, *)
+      integer(c_int) :: status
+    end function dftbp_extlibs_cudense_solve_start
+
+    function dftbp_extlibs_cudense_solve_sparse_start(n, ham, over, reuseFactor, eigval)&
+        & result(status) bind(C, name="dftbp_extlibs_cudense_solve_sparse_start")
+      import :: c_double, c_int
+      integer(c_int), value :: n, reuseFactor
+      real(c_double), intent(in) :: ham(*), over(*)
+      real(c_double), intent(out) :: eigval(*)
+      integer(c_int) :: status
+    end function dftbp_extlibs_cudense_solve_sparse_start
+
+    function dftbp_extlibs_cudense_join() result(status) bind(C, name="dftbp_extlibs_cudense_join")
+      import :: c_int
+      integer(c_int) :: status
+    end function dftbp_extlibs_cudense_join
+
+    function dftbp_extlibs_cudense_set_blocking_sync() result(isSet)&
+        & bind(C, name="dftbp_extlibs_cudense_set_blocking_sync")
+      import :: c_int
+      integer(c_int) :: isSet
+    end function dftbp_extlibs_cudense_set_blocking_sync
+
   end interface
 
   !> Index arrays of the last pattern (cudenseSetPattern), kept between calls and only grown, so the
@@ -133,6 +195,9 @@ module dftbp_extlibs_cudense
   !! at least 1e-6 (water and electrode systems, 2 848 to 12 000 orbitals); at 1e-7 the charges are
   !! off by about 3e-7 e or less.
   real(dp), parameter :: cudenseMixedMaxResidual = 1.0e-7_dp
+
+  !> Host work armed for the next solve (cudenseSetHostWork)
+  class(TCudenseHostWork), pointer, save :: armedWork => null()
 
   !> Whether a solver instance holds the GPU state of this module (cudenseClaim, cudenseFinal)
   logical, save :: isClaimed = .false.
@@ -162,17 +227,17 @@ contains
   !! not read. Returns the status (0 on success).
   function cudenseSolve(ham, over, reuseFactor, eigVals, eigVecs) result(status)
 
-    !> Hamiltonian
-    real(dp), intent(in) :: ham(:,:)
+    !> Hamiltonian (contiguous: a solve on the helper thread reads it until the join below)
+    real(dp), intent(in), contiguous :: ham(:,:)
 
     !> Overlap
-    real(dp), intent(in) :: over(:,:)
+    real(dp), intent(in), contiguous :: over(:,:)
 
     !> Whether S is unchanged since the last call
     logical, intent(in) :: reuseFactor
 
     !> Eigenvalues
-    real(dp), intent(out) :: eigVals(:)
+    real(dp), intent(out), contiguous :: eigVals(:)
 
     !> Eigenvectors (must be contiguous, its address identifies them for cudenseDm)
     real(dp), intent(out), contiguous :: eigVecs(:,:)
@@ -182,6 +247,15 @@ contains
     integer(c_int) :: reuse
 
     reuse = merge(1_c_int, 0_c_int, reuseFactor)
+    if (associated(armedWork)) then
+      if (dftbp_extlibs_cudense_solve_start(int(size(ham, dim=2), c_int), ham,&
+          & int(size(ham, dim=1), c_int), over, int(size(over, dim=1), c_int), reuse, eigVals,&
+          & eigVecs, int(size(eigVecs, dim=1), c_int)) == 0) then
+        call runArmedWork()
+        status = dftbp_extlibs_cudense_join()
+        return
+      end if
+    end if
     status = dftbp_extlibs_cudense_solve(int(size(ham, dim=2), c_int), ham,&
         & int(size(ham, dim=1), c_int), over, int(size(over, dim=1), c_int), reuse, eigVals,&
         & eigVecs, int(size(eigVecs, dim=1), c_int))
@@ -360,20 +434,33 @@ contains
   !! success, -1 if no valid pattern of this size is set).
   function cudenseSolveSparse(ham, over, reuseFactor, eigVals) result(status)
 
-    !> Hamiltonian, sparse storage
-    real(dp), intent(in) :: ham(:)
+    !> Hamiltonian, sparse storage (contiguous: a solve on the helper thread reads it until the
+    !! join)
+    real(dp), intent(in), contiguous :: ham(:)
 
     !> Overlap, sparse storage
-    real(dp), intent(in) :: over(:)
+    real(dp), intent(in), contiguous :: over(:)
 
     !> Whether S is unchanged since the last call
     logical, intent(in) :: reuseFactor
 
     !> Eigenvalues
-    real(dp), intent(out) :: eigVals(:)
+    real(dp), intent(out), contiguous :: eigVals(:)
 
     integer :: status
 
+    if (associated(armedWork)) then
+      ! -1 without a thread if no pattern is set (the work stays armed for the dense solve)
+      status = dftbp_extlibs_cudense_solve_sparse_start(int(size(eigVals), c_int), ham, over,&
+          & merge(1_c_int, 0_c_int, reuseFactor), eigVals)
+      if (status == 0) then
+        call runArmedWork()
+        status = dftbp_extlibs_cudense_join()
+        return
+      else if (status == -1) then
+        return
+      end if
+    end if
     status = dftbp_extlibs_cudense_solve_sparse(int(size(eigVals), c_int), ham, over,&
         & merge(1_c_int, 0_c_int, reuseFactor), eigVals)
 
@@ -501,6 +588,48 @@ contains
   end function cudenseMixedRedone
 
 
+  !> Arms host work for the next solve (see TCudenseHostWork)
+  subroutine cudenseSetHostWork(work)
+
+    !> Work to run while the GPU solves
+    class(TCudenseHostWork), target, intent(inout) :: work
+
+    armedWork => work
+
+  end subroutine cudenseSetHostWork
+
+
+  !> Disarms host work not taken by a solve
+  subroutine cudenseClearHostWork()
+
+    armedWork => null()
+
+  end subroutine cudenseClearHostWork
+
+
+  !> Host threads waiting for the GPU sleep instead of spinning (cudaDeviceScheduleBlockingSync);
+  !! call before the first GPU use. Returns whether the setting is in effect.
+  function cudenseSetBlockingSync() result(isSet)
+
+    logical :: isSet
+
+    isSet = dftbp_extlibs_cudense_set_blocking_sync() /= 0
+
+  end function cudenseSetBlockingSync
+
+
+  !> Disarms the armed host work and runs it (the solve is running on the helper thread)
+  subroutine runArmedWork()
+
+    class(TCudenseHostWork), pointer :: work
+
+    work => armedWork
+    armedWork => null()
+    call work%run()
+
+  end subroutine runArmedWork
+
+
   !> Releases the GPU buffers, returns the GPU solver state to its initial settings and releases
   !! the claim of cudenseClaim
   subroutine cudenseFinal()
@@ -509,6 +638,7 @@ contains
     if (allocated(posBuf)) deallocate(posBuf)
     if (allocated(kMirrorBuf)) deallocate(kMirrorBuf)
     if (allocated(posMirrorBuf)) deallocate(posMirrorBuf)
+    armedWork => null()
     isPatternRefusalReported = .false.
     isClaimed = .false.
 

@@ -1,0 +1,51 @@
+# CNOH (9 atoms) in a cubic cell of 8 A with the ChIMES repulsive correction: two velocity Verlet
+# steps, i.e. the coordinate update of ChIMES for three geometries.
+# Default solver on the CPU; its results are the reference of the GPU solver test
+# CNOH_ChIMES_MD_CuSolver (same _autotest.tag).
+InputVersion = 26.1
+
+Geometry = GenFormat {
+  <<< "geo.gen"
+}
+
+Driver = VelocityVerlet {
+  Steps = 2
+  TimeStep [Femtosecond] = 1.0
+  Thermostat = None {
+    InitialTemperature [Kelvin] = 300.0
+  }
+}
+
+Hamiltonian = DFTB {
+  SCC = Yes
+  SCCTolerance = 1.0e-9
+  MaxSCCIterations = 1000
+  MaxAngularMomentum = {
+    H = "s"
+    C = "p"
+    N = "p"
+    O = "p"
+  }
+  SlaterKosterFiles = Type2FileNames {
+    Prefix = "slakos/origin/mio-1-1/"
+    Separator = "-"
+    Suffix = ".skf"
+  }
+  Chimes {
+    ParameterFile = "slakos/origin/chimes/test_params.CHON.txt"
+  }
+  KPointsAndWeights = {
+    0.0 0.0 0.0 1.0
+  }
+}
+
+Options = {
+  WriteAutotestTag = Yes
+  RandomSeed = 3871
+}
+
+Parallel {
+  # Allow OMP threads explicitely to test for hybrid parallelisation with
+  # MPI-binary. (Check the manual before using this in production runs!)
+  UseOmpThreads = Yes
+}

@@ -60,6 +60,16 @@ add_test(NAME cudense/factor COMMAND ${device} ${run_decks} factor_checked_cell)
 set_tests_properties(cudense/factor PROPERTIES LABELS "gpu" SKIP_RETURN_CODE 77
     ENVIRONMENT "RUNNER=${TEST_RUNNER};LD_PRELOAD=$<TARGET_FILE:test_cudense_callcount>")
 
+# the coordinate updates of D4 (EEQ) and ChIMES during the solve: start-up line and the calls of
+# cudaSetDevice (one per solve on the helper thread)
+set(option_decks option_overlap_on option_overlap_off option_overlap_d4sc)
+if(WITH_CHIMES)
+  list(APPEND option_decks option_overlap_chimes)
+endif()
+add_test(NAME cudense/options COMMAND ${device} ${run_decks} ${option_decks})
+set_tests_properties(cudense/options PROPERTIES LABELS "gpu" SKIP_RETURN_CODE 77
+    ENVIRONMENT "RUNNER=${TEST_RUNNER};LD_PRELOAD=$<TARGET_FILE:test_cudense_callcount>")
+
 add_test(NAME cudense/mixeddense
     COMMAND ${device} ${run_decks} mixed_dense_cell mixed_dense_pattern)
 set_tests_properties(cudense/mixeddense PROPERTIES LABELS "gpu" SKIP_RETURN_CODE 77

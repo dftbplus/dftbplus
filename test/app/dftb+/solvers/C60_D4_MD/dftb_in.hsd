@@ -1,0 +1,53 @@
+# C60 with its atoms moved by up to 0.1 A (no cell), electronic temperature 0 (gap 1.3 eV), with
+# DFT-D4 (EEQ charges): two velocity Verlet steps, i.e. the coordinate update of D4 for three
+# geometries.
+# Default solver on the CPU; its results are the reference of the GPU solver test
+# C60_D4_MD_CuSolver (same _autotest.tag).
+InputVersion = 26.1
+
+Geometry = GenFormat {
+  <<< "geo.gen"
+}
+
+Driver = VelocityVerlet {
+  Steps = 2
+  TimeStep [Femtosecond] = 1.0
+  Thermostat = None {
+    InitialTemperature [Kelvin] = 300.0
+  }
+}
+
+Hamiltonian = DFTB {
+  SCC = Yes
+  SCCTolerance = 1.0e-9
+  MaxSCCIterations = 1000
+  MaxAngularMomentum = {
+    C = "p"
+  }
+  Filling = Fermi {
+    Temperature [Kelvin] = 0.0
+  }
+  SlaterKosterFiles = Type2FileNames {
+    Prefix = "slakos/origin/mio-1-1/"
+    Separator = "-"
+    Suffix = ".skf"
+  }
+  Dispersion = DftD4 {
+    s6 = 1.0
+    s8 = 0.95948085
+    s9 = 1.0
+    a1 = 0.38574991
+    a2 = 4.80688534
+  }
+}
+
+Options = {
+  WriteAutotestTag = Yes
+  RandomSeed = 3871
+}
+
+Parallel {
+  # Allow OMP threads explicitely to test for hybrid parallelisation with
+  # MPI-binary. (Check the manual before using this in production runs!)
+  UseOmpThreads = Yes
+}

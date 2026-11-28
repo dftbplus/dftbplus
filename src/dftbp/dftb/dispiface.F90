@@ -51,6 +51,9 @@ module dftbp_dftb_dispiface
     !> Is the dispersion energy available for use
     procedure :: energyAvailable
 
+    !> Whether the model does not depend on the SCC charges (adds no potential)
+    procedure :: isChargeIndependent
+
   end type TDispersionIface
 
 
@@ -200,6 +203,21 @@ contains
     real(dp), intent(inout) :: vDisp(:)
 
   end subroutine addPotential
+
+
+  !> Whether the model does not depend on the SCC charges, i.e. its coordinate update may run at any
+  !! time before its energy is used (conservative default: no)
+  function isChargeIndependent(this)
+
+    !> Data structure
+    class(TDispersionIface), intent(in) :: this
+
+    !> Result
+    logical :: isChargeIndependent
+
+    isChargeIndependent = .false.
+
+  end function isChargeIndependent
 
 
   !> Is the dispersion energy available for use in the main code after calling getEnergies

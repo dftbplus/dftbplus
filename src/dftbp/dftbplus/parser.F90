@@ -2918,6 +2918,8 @@ contains
       if (ctrl%solver%cuSolver%mixedPrecision .and. .not. ctrl%solver%cuSolver%gpuResident) then
         call detailedError(child, "MixedPrecision = Yes requires GpuResident = Yes")
       end if
+      call getChildValue(value1, "OverlapCoordinateUpdate",&
+          & ctrl%solver%cuSolver%overlapCoordinateUpdate, .true.)
 
     case default
       call detailedError(value1, "Unknown electronic solver")

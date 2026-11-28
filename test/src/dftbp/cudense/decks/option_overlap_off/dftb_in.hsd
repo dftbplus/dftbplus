@@ -1,0 +1,33 @@
+# As option_overlap_on with OverlapCoordinateUpdate = No: the update runs before the solve, which
+# runs on the calling thread (no helper thread, no call of cudaSetDevice)
+InputVersion = 26.1
+Geometry = GenFormat {
+6 C
+O H
+1 1 0.00 0.00 0.30
+2 2 0.76 0.10 0.89
+3 2 -0.76 -0.10 0.89
+4 1 -3.00 2.00 1.40
+5 2 -2.50 2.60 2.00
+6 2 -3.70 2.30 0.90
+}
+Hamiltonian = DFTB {
+  SCC = Yes
+  SCCTolerance = 1.0e-10
+  MaxAngularMomentum = { O = "p"; H = "s" }
+  SlaterKosterFiles = Type2FileNames {
+    Prefix = "@SLAKOS@/mio-1-1/"
+    Separator = "-"
+    Suffix = ".skf"
+  }
+  Dispersion = DftD4 {
+    s6 = 1.0
+    s8 = 0.95948085
+    s9 = 1.0
+    a1 = 0.38574991
+    a2 = 4.80688534
+  }
+  Solver = CuSolver { OverlapCoordinateUpdate = No }
+}
+Analysis = { PrintForces = Yes }
+Parallel { UseOmpThreads = Yes }

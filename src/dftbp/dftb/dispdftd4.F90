@@ -134,6 +134,9 @@ module dftbp_dftb_dispdftd4
     !> Returns the potential shift
     procedure :: addPotential
 
+    !> Whether the model does not depend on the SCC charges
+    procedure :: isChargeIndependent
+
   end type TDispDftD4
 
 
@@ -341,9 +344,9 @@ contains
     !> Orbital information
     type(TOrbitals), intent(in) :: orb
 
-    @:ASSERT(this%tCoordsUpdated)
-
     if (allocated(this%sc)) then
+      @:ASSERT(this%tCoordsUpdated)
+
       ! Obtain the atomic charges from the input populations
       call getSummedCharges(species, orb, qq, q0, dQAtom=this%sc%charges)
       ! We get populations, but we want partial charges
@@ -369,6 +372,21 @@ contains
     end if
 
   end subroutine updateCharges
+
+
+  !> Whether the model does not depend on the SCC charges: true with the EEQ charge model, false
+  !! with self-consistent charges (potential shift)
+  function isChargeIndependent(this)
+
+    !> Instance of DFTD4 data
+    class(TDispDftD4), intent(in) :: this
+
+    !> Result
+    logical :: isChargeIndependent
+
+    isChargeIndependent = .not. allocated(this%sc)
+
+  end function isChargeIndependent
 
 
   !> Returns the potential shift
