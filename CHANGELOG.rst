@@ -26,6 +26,11 @@ Changed
 Fixed
 -----
 
+- API: setting only the coordinates (``dftbp_set_coords`` / ``setGeometry``
+  without lattice vectors) of a periodic input before its first evaluation
+  discarded the pending lattice set-up, so the Ewald summation ran with an
+  unset cell volume (crash or NaN energy; assertion in debug builds).
+
 
 26.1 (2026-11-20)
 =================
