@@ -1,0 +1,42 @@
+Geometry = GenFormat {
+2  S
+ Ga As
+     1    1    0.00000000000E+00   0.00000000000E+00   0.00000000000E+00
+     2    2    0.13567730000E+01   0.13567730000E+01   0.13567730000E+01
+   0.00000000000E+00   0.00000000000E+00   0.00000000000E+00
+   0.27135460000E+01   0.27135460000E+01   0.00000000000E+00
+   0.00000000000E+00   0.27135460000E+01   0.27135460000E+01
+   0.27135460000E+01   0.00000000000E+00   0.27135460000E+01
+}
+
+Hamiltonian = DFTB {
+  Scc = Yes
+  SccTolerance = 1.0e-10
+  MaxSccIterations = 200
+  Solver = RelativelyRobust {}
+  MaxAngularMomentum = {
+    Ga = "d"
+    As = "p"
+  }
+  Filling = Fermi {
+    Temperature [Kelvin] = 1.0e-6
+  }
+  SlaterKosterFiles = {
+    Prefix = "slakos/origin/hyb-0-2/"
+    Ga-Ga = "Ga-Ga.skf"
+    Ga-As = "Ga-As.skf"
+    As-Ga = "As-Ga.skf"
+    As-As = "As-As.skf"
+  }
+  KPointsAndWeights = {
+     0.25  0.25  0.25  1.0
+    -0.25  0.25  0.25  1.0
+     0.25 -0.25  0.25  1.0
+    -0.25 -0.25  0.25  1.0
+  }
+}
+
+Analysis {
+  PrintForces = Yes
+  MullikenAnalysis = Yes
+}

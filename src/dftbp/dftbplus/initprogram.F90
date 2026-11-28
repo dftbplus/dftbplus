@@ -925,7 +925,7 @@ module dftbp_dftbplus_initprogram
     type(TNonSccDiff) :: nonSccDeriv
 
     !> Whether lattice has changed since last geometry iteration
-    logical :: tLatticeChanged
+    logical :: tLatticeChanged = .false.
 
     !> Whether atomic coordindates have changed since last geometry iteration
     logical :: tCoordsChanged
