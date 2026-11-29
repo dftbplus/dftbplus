@@ -26,6 +26,11 @@ Changed
 Fixed
 -----
 
+- API setRefCharges with DFTB+U or onsite corrections: the diagonal of the
+  input block charges was not shifted with the input populations, so the
+  first SCC iteration after the call used a potential from the old
+  populations (a different result if the iterations are limited).
+
 
 26.1 (2026-11-20)
 =================

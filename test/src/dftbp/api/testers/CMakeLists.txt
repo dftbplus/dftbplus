@@ -80,6 +80,9 @@ target_link_libraries(test_extefield dftbplus)
 add_executable(test_intcharges test_intcharges.f90 $<TARGET_OBJECTS:test_api_utils>)
 target_link_libraries(test_intcharges dftbplus)
 
+add_executable(test_refcharges_block test_refcharges_block.f90 $<TARGET_OBJECTS:test_api_utils>)
+target_link_libraries(test_refcharges_block dftbplus)
+
 add_executable(test_qdepextpot test_qdepextpot.f90 $<TARGET_OBJECTS:test_api_utils>)
 target_link_libraries(test_qdepextpot dftbplus)
 

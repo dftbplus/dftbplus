@@ -406,6 +406,8 @@ contains
     !> Reference charges (atomic orbitals, atoms, spin channels)
     real(dp), intent(in) :: q0(:,:,:)
 
+    integer :: iAt, iOrb
+
     ! Check data is consistent across MPI processes
   #:block DEBUG_CODE
 
@@ -419,6 +421,15 @@ contains
       main%qInput(:,:,:) = main%qInput + q0 - main%q0
       call OrbitalEquiv_reduce(main%qInput, main%iEqOrbitals, main%orb,&
           & main%qInpRed(1:main%nIneqOrb))
+    end if
+    if (allocated(main%qBlockIn)) then
+      ! The diagonal of the input block charges holds the input populations: shift it as qInput
+      do iAt = 1, main%nAtom
+        do iOrb = 1, main%orb%nOrbAtom(iAt)
+          main%qBlockIn(iOrb, iOrb, iAt, :) = main%qBlockIn(iOrb, iOrb, iAt, :)&
+              & + q0(iOrb, iAt, :) - main%q0(iOrb, iAt, :)
+        end do
+      end do
     end if
     main%q0(:,:,:) = q0
 
