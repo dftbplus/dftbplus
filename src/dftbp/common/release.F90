@@ -17,7 +17,7 @@ module dftbp_common_release
   character(len=*), parameter :: releaseName = '${RELEASE}$'
 
   !> Year of release
-  integer, parameter :: releaseYear = 2025
+  integer, parameter :: releaseYear = 2026
 
   !> Mapping between input version and parser version
   type :: TVersionMap
