@@ -16,7 +16,6 @@ module dftbp_transport_negfint
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_common_globalenv, only : tIOproc
   use dftbp_common_status, only : TStatus
-  use dftbp_geometry_boundarycond, only : TBoundaryConds
   use dftbp_dftb_periodic, only : TNeighbourList, TNeighbourlist_init, updateNeighbourListAndSpecies
   use dftbp_dftb_sparse2dense, only : unpackHS
   use dftbp_extlibs_negf, only : associate_current, associate_ldos, associate_lead_currents,&
@@ -26,6 +25,7 @@ module dftbp_transport_negfint
       & lnParams, pass_DM, pass_hs, printcsr, READ_SGF, set_bp_dephasing, set_drop,&
       & set_elph_block_dephasing, set_elph_dephasing, set_elph_s_dephasing, set_ldos_indexes,&
       & set_params, set_readoldDMsgf, set_scratch, Tnegf, units, writememinfo, writepeakinfo, z_CSR
+  use dftbp_geometry_boundarycond, only : TBoundaryConds
   use dftbp_io_formatout, only : writeXYZFormat
   use dftbp_io_message, only : error, warning
   use dftbp_math_eigensolver, only : heev
@@ -533,7 +533,7 @@ contains
     select case(elph%model)
     case(1)
       write(output,*) 'Setting local fully diagonal (FD) BP dephasing model'
-      !write(stdOut,*) 'coupling=',elph%coupling
+      !write(env%stdOut,*) 'coupling=',elph%coupling
       call set_bp_dephasing(negf, elph%coupling)
     case(2)
       write(output,*) 'Setting local block diagonal (BD) BP dephasing model'
@@ -549,7 +549,7 @@ contains
 
 
   !> Initialise compressed sparse row matrices
-  subroutine setup_csr(this, iAtomStart, iNeighbor, nNeighbor, img2CentCell, orb)
+  subroutine setup_csr(this, iAtomStart, iNeighbor, nNeighbor, img2CentCell, orb, tDualSO)
 
     !> Instance.
     class(TNegfInt), intent(inout) :: this
@@ -569,10 +569,17 @@ contains
     !> atomic orbital information
     type(TOrbitals), intent(in) :: orb
 
+    !> Is this a Pauli matrix
+    logical, intent(in), optional :: tDualSO
+
     if (allocated(this%csrHam%nzval)) then
       call destroy(this%csrHam)
     end if
-    call init(this%csrHam, iAtomStart, iNeighbor, nNeighbor, img2CentCell, orb)
+    if (present(tDualSO)) then
+      call init(this%csrHam, iAtomStart, iNeighbor, nNeighbor, img2CentCell, orb, tDualSO)
+    else
+      call init(this%csrHam, iAtomStart, iNeighbor, nNeighbor, img2CentCell, orb)
+    end if
     if (allocated(this%csrOver%nzval)) then
       call destroy(this%csrOver)
     end if
@@ -602,7 +609,8 @@ contains
 
 
   !> Initialise the structures for the libNEGF library
-  subroutine setup_str(this, output, denseDescr, transpar, greendens, iNeigh, nNeigh, img2CentCell)
+  subroutine setup_str(this, output, denseDescr, transpar, greendens, iNeigh, nNeigh, img2CentCell,&
+      & tSOC)
 
     !> Instance.
     class(TNegfInt), intent(inout) :: this
@@ -627,6 +635,9 @@ contains
 
     !> neighbours of each atom
     Integer, intent(in) :: iNeigh(0:,:)
+
+    !> Is this a Pauli matrix
+    logical, intent(in) :: tSOC
 
     integer, allocatable :: PL_end(:), cont_end(:), surf_start(:), surf_end(:), cblk(:)
     integer, allocatable :: ind(:), atomStart(:), plcont(:)
@@ -670,8 +681,11 @@ contains
     allocate(ind(nAtom+1))
     allocate(minv(nDevicePLs, ncont), source = 0)
 
-    ind(:) = DenseDescr%iAtomStart(:) - 1
-    cblk = 0
+    if (tSOC) then
+      ind(:) = 2*DenseDescr%iatomstart(:) - 2
+    else
+      ind(:) = DenseDescr%iatomstart(:) - 1
+    end if
 
     do ii = 1, ncont
        cont_end(ii) = ind(transpar%contacts(ii)%idxrange(2)+1)
@@ -1109,7 +1123,7 @@ contains
   !> Calculates density matrix with Green's functions
   subroutine calcdensity_green(this, iSCCIter, env, groupKS, ham, over, iNeighbor, nNeighbor,&
       & iAtomStart, iPair, img2CentCell, iCellVec, cellVec, orb, kPoints, kWeights, mu, rho, Eband,&
-      & Ef, E0, TS)
+      & Ef, E0, TS, tSpinOrbit, iHam, iRho)
 
     !> Instance
     class(TNegfInt), target, intent(inout) :: this
@@ -1177,7 +1191,16 @@ contains
     !> Electron entropy
     real(dp), intent(out) :: TS(:)
 
-    integer :: nSpin, nKS, iK, iS, iKS
+    !> Imaginary part of the hamiltonian
+    real(dp), intent(in), allocatable :: iHam(:,:)
+
+    !> Is spin orbit present
+    logical, intent(in) :: tSpinOrbit
+
+    !> Imaginary part of the density matrix
+    real(dp), intent(inout), allocatable :: iRho(:,:)
+
+    integer :: nSpin, nKS, iK, iS, iKS, nComp
     type(z_CSR), target :: csrDens
     type(z_CSR), pointer :: pCsrHam, pCsrOver
 
@@ -1203,7 +1226,15 @@ contains
     ! built-int potentials (the unpolarized does) in the poisson
     nKS = size(groupKS, dim=2)
     nSpin = size(ham, dim=2)
-    rho = 0.0_dp
+    if (nSpin==4) then
+      nComp = 2
+    else
+      nComp = 1
+    end if
+    rho(:,:) = 0.0_dp
+    if (allocated(iRho)) then
+      iRho(:,:) = 0.0_dp
+    end if
 
     write(env%stdOut, *)
     write(env%stdOut, '(80("="))')
@@ -1214,26 +1245,39 @@ contains
       iK = groupKS(1, iKS)
       iS = groupKS(2, iKS)
 
-    #:if WITH_MPI
-      if (env%mpi%nGroup == 1) then
+      if (this%negf%verbose > 10) then
+      #:if WITH_MPI
+        if (env%mpi%nGroup == 1) then
+          write(env%stdOut,*) 'k-point',iK,'Spin',iS
+        end if
+      #:else
         write(env%stdOut,*) 'k-point',iK,'Spin',iS
+      #:endif
       end if
-    #:else
-      write(env%stdOut,*) 'k-point',iK,'Spin',iS
-    #:endif
 
-      call foldToCSR(this%csrHam, ham(:,iS), kPoints(:,iK), iAtomStart, iPair, iNeighbor,&
-          & nNeighbor, img2CentCell, iCellVec, cellVec, orb)
+      select case (nComp)
+      case(1)
+        call foldToCSR(this%csrHam, ham(:,iS), kPoints(:,iK), iAtomStart, iPair, iNeighbor,&
+            & nNeighbor, img2CentCell, iCellVec, cellVec, orb, nComp)
+      case(2)
+        call foldToCSR(this%csrHam, ham, kPoints(:,iK), iAtomStart, iPair, iNeighbor, nNeighbor,&
+            & img2CentCell, iCellVec, cellVec, orb, tSpinOrbit, iHam)
+      end select
       call foldToCSR(this%csrOver, over, kPoints(:,ik), iAtomStart, iPair, iNeighbor, nNeighbor,&
-          & img2CentCell, iCellVec, cellVec, orb)
+          & img2CentCell, iCellVec, cellVec, orb, nComp)
 
-      call negf_density(this%negf, iSCCIter, iS, iK, pCsrHam, pCsrOver, mu(:,iS),&
-          & DensMat=csrDens)
+      call negf_density(this%negf, iSCCIter, iS, iK, pCsrHam, pCsrOver, mu(:,iS), DensMat=csrDens)
 
       ! NOTE:
       ! unfold adds up to rho the csrDens(k) contribution
-      call unfoldFromCSR(rho(:,iS), csrDens, kPoints(:,iK), kWeights(iK), iAtomStart, iPair,&
-          & iNeighbor, nNeighbor, img2CentCell, iCellVec, cellVec, orb)
+      select case (nComp)
+      case(1)
+        call unfoldFromCSR(rho(:,iS), csrDens, kPoints(:,iK), kWeights(iK), iAtomStart, iPair,&
+            & iNeighbor, nNeighbor, img2CentCell, iCellVec, cellVec, orb, nComp)
+      case(2)
+        call unfoldFromCSR(rho, csrDens, kPoints(:,iK), kWeights(iK), iAtomStart, iPair,&
+            & iNeighbor, nNeighbor, img2CentCell, iCellVec, cellVec, orb, iRho)
+      end select
 
       call destruct(csrDens)
 
@@ -1266,7 +1310,8 @@ contains
 
   !> Calculates energy-weighted density matrix with Green's functions
   subroutine calcEdensity_green(this, iSCCIter, env, groupKS, ham, over, iNeighbor, nNeighbor,&
-      & iAtomStart, iPair, img2CentCell, iCellVec, cellVec, orb, kPoints, kWeights, mu, rhoE)
+      & iAtomStart, iPair, img2CentCell, iCellVec, cellVec, orb, kPoints, kWeights, mu, rhoE,&
+      & tSpinOrbit, iHam)
 
     !> Instance.
     class(TNegfInt), target, intent(inout) :: this
@@ -1322,7 +1367,13 @@ contains
     !> Energy weighted density matrix
     real(dp), intent(out) :: rhoE(:)
 
-    integer :: nSpin, nKS, iK, iS, iKS
+    !> Imaginary part of the hamiltonian
+    real(dp), intent(in), allocatable :: iHam(:,:)
+
+    !> Is this with spin orbit present (Pauli matrices)
+    logical, intent(in) :: tSpinOrbit
+
+    integer :: nSpin, nComp, nKS, iK, iS, iKS
     type(z_CSR), target :: csrEDens
     type(z_CSR), pointer :: pCsrEDens, pCsrHam, pCsrOver
 
@@ -1354,7 +1405,12 @@ contains
 
     nKS = size(groupKS, dim=2)
     nSpin = size(ham, dim=2)
-    rhoE = 0.0_dp
+    if (nSpin==4) then
+      nComp = 2
+    else
+      nComp = 1
+    end if
+    rhoE(:) = 0.0_dp
 
     write(env%stdOut, *)
     write(env%stdOut, '(80("="))')
@@ -1365,12 +1421,20 @@ contains
       iK = groupKS(1, iKS)
       iS = groupKS(2, iKS)
 
-      write(env%stdOut,*) 'k-point',iK,'Spin',iS
+      if (this%negf%verbose > 10) then
+        write(env%stdOut,*) 'k-point',iK,'Spin',iS
+      end if
 
-      call foldToCSR(this%csrHam, ham(:,iS), kPoints(:,iK), iAtomStart, iPair, iNeighbor,&
-          & nNeighbor, img2CentCell, iCellVec, cellVec, orb)
+      select case (nComp)
+      case(1)
+        call foldToCSR(this%csrHam, ham(:,iS), kPoints(:,iK), iAtomStart, iPair, iNeighbor,&
+            & nNeighbor, img2CentCell, iCellVec, cellVec, orb, nComp)
+      case(2)
+        call foldToCSR(this%csrHam, ham, kPoints(:,iK), iAtomStart, iPair, iNeighbor, nNeighbor,&
+            & img2CentCell, iCellVec, cellVec, orb, tSpinOrbit, iHam)
+      end select
       call foldToCSR(this%csrOver, over, kPoints(:,ik), iAtomStart, iPair, iNeighbor, nNeighbor,&
-          & img2CentCell, iCellVec, cellVec, orb)
+          & img2CentCell, iCellVec, cellVec, orb, nComp)
 
       call negf_density(this%negf, iSCCIter, iS, iK, pCsrHam, pCsrOver, mu(:,iS), EnMat=pCsrEDens)
 
@@ -1378,7 +1442,7 @@ contains
       ! unfold adds up to rhoEPrim the csrEDens(k) contribution
       !
       call unfoldFromCSR(rhoE, csrEDens, kPoints(:,iK), kWeights(iK), iAtomStart, iPair, iNeighbor,&
-          & nNeighbor, img2CentCell, iCellVec, cellVec, orb)
+          & nNeighbor, img2CentCell, iCellVec, cellVec, orb, nComp)
 
       call destruct(csrEDens)
 
@@ -1404,7 +1468,7 @@ contains
   !> Calculate the current and optionally density of states
   subroutine calc_current(this, env, groupKS, ham, over, iNeighbor, nNeighbor, iAtomStart, iPair,&
       & img2CentCell, iCellVec, cellVec, orb, kPoints, kWeights, tunnMat, currMat, ldosMat,&
-      & currLead, tWriteTunn, tWriteLDOS, regionLabelLDOS, mu)
+      & currLead, tWriteTunn, tWriteLDOS, regionLabelLDOS, mu, tSpinOrbit, iHam)
 
     !> Instance.
     class(TNegfInt), target, intent(inout) :: this
@@ -1479,17 +1543,23 @@ contains
     !> not really needed
     real(dp), intent(in) :: mu(:,:)
 
+    !> Is spin-orbit enabled
+    logical, intent(in) :: tSpinOrbit
+
+    !> Imaginary part of hamiltonian, if required
+    real(dp), intent(in), allocatable :: iHam(:,:)
+
+
     real(dp), allocatable :: tunnSKRes(:,:,:), currSKRes(:,:,:), ldosSKRes(:,:,:)
     real(dp), pointer    :: tunnPMat(:,:)=>null()
     real(dp), pointer    :: currPMat(:,:)=>null()
     real(dp), pointer    :: ldosPMat(:,:)=>null()
     real(dp), pointer    :: currPVec(:)=>null()
-    integer :: iKS, iK, iS, nKS, nS,  nTotKS, ii, err, ncont, readSGFbkup
+    integer :: iKS, iK, iS, nKS, nS,  nTotKS, ii, err, ncont, readSGFbkup, nComp
     type(units) :: unitsOfEnergy        ! Set the units of H
     type(units) :: unitsOfCurrent       ! Set desired units for Jel
     type(lnParams) :: params
 
-    integer :: NumStates
     real(dp), dimension(:,:), allocatable :: H_all, S_all
     character(:), allocatable :: filename
     type(z_CSR), pointer :: pCsrHam, pCsrOver
@@ -1515,6 +1585,11 @@ contains
     end if
     nTotKS = nS * size(kpoints, dim=2)
     ncont = size(mu,1)
+    if (size(ham,2)==4) then
+      nComp = 2
+    else
+      nComp = 1
+    end if
 
     if (params%verbose > 30) then
       write(env%stdOut, *)
@@ -1528,7 +1603,9 @@ contains
       iK = groupKS(1, iKS)
       iS = groupKS(2, iKS)
 
-      write(env%stdOut,*) 'Spin',iS,'k-point',iK,'k-weight',kWeights(iK)
+      if (params%verbose > 10) then
+        write(env%stdOut,*) 'Spin',iS,'k-point',iK,'k-weight',kWeights(iK)
+      end if
 
       params%mu(:ncont) = mu(:ncont,iS)
 
@@ -1543,13 +1620,11 @@ contains
       if (all(kPoints(:,iK) == 0.0_dp)&
           & .and. (this%negf%tOrthonormal .or. this%negf%tOrthonormalDevice)) then
 
-        NumStates = this%negf%NumStates
-
         if (.not.allocated(H_all)) then
-          allocate(H_all(NumStates,NumStates))
+          allocate(H_all(this%negf%NumStates,this%negf%NumStates))
         end if
         if (.not.allocated(S_all)) then
-          allocate(S_all(NumStates,NumStates))
+          allocate(S_all(this%negf%NumStates,this%negf%NumStates))
         end if
 
         call unpackHS(H_all, ham(:,iS), iNeighbor, nNeighbor, iAtomStart, iPair, img2CentCell)
@@ -1562,11 +1637,17 @@ contains
 
       else
 
-        call foldToCSR(this%csrHam, ham(:,iS), kPoints(:,iK), iAtomStart, iPair, iNeighbor,&
-            & nNeighbor, img2CentCell, iCellVec, cellVec, orb)
+        select case (nComp)
+        case(1)
+          call foldToCSR(this%csrHam, ham(:,iS), kPoints(:,iK), iAtomStart, iPair, iNeighbor,&
+              & nNeighbor, img2CentCell, iCellVec, cellVec, orb, nComp)
+        case(2)
+          call foldToCSR(this%csrHam, ham, kPoints(:,iK), iAtomStart, iPair, iNeighbor, nNeighbor,&
+              & img2CentCell, iCellVec, cellVec, orb, tSpinOrbit, iHam)
+        end select
 
         call foldToCSR(this%csrOver, over, kPoints(:,ik), iAtomStart, iPair, iNeighbor, nNeighbor,&
-            & img2CentCell, iCellVec, cellVec, orb)
+            & img2CentCell, iCellVec, cellVec, orb, nComp)
 
       end if
 
@@ -1933,7 +2014,7 @@ contains
   ! NOTE: Limited to non-periodic systems
   subroutine local_currents(this, env, groupKS, ham, over, neighbourList, nNeighbour, skCutoff,&
       & iAtomStart, iPair, img2CentCell, iCellVec, cellVec, rCellVec, orb, kPoints, kWeights,&
-      & coord0, species0, speciesName, chempot, testArray, errStatus)
+      & coord0, species0, speciesName, chempot, testArray, errStatus, tSpinOrbit, iHam)
 
     !> Instance.
     class(TNegfInt), target, intent(inout) :: this
@@ -1996,9 +2077,15 @@ contains
     !> Operation status, if an error needs to be returned
     type(TStatus), intent(out) :: errStatus
 
+    !> Is spin orbit included
+    logical, intent(in) :: tSpinOrbit
+
+    !> Imaginary part of the hamiltonian, if needed
+    real(dp), intent(in), allocatable :: iHam(:,:)
+
     ! Local stuff ---------------------------------------------------------
     integer :: n0, nn, mm,  mu, nu, nAtom, irow
-    integer :: nKS, nK, nSpin, iKS, iK, iS, iKgl, inn, startn, endn, morb
+    integer :: nKS, nK, nSpin, iKS, iK, iS, iKgl, inn, startn, endn, morb, nComp
     real(dp), dimension(:,:,:), allocatable :: lcurr
     real(dp) :: Im
     type(TNeighbourList) :: lc_neigh
@@ -2048,6 +2135,11 @@ contains
     nKS = size(groupKS, dim=2)
     nK = size(kPoints, dim=2)
     nSpin = size(ham, dim=2)
+    if (nSpin==4) then
+      nComp = 2
+    else
+      nComp = 1
+    end if
     nAtom = size(orb%nOrbAtom)
     call get_fmtstring(nK, skp, fmtstring)
 
@@ -2074,13 +2166,24 @@ contains
       iK = groupKS(1, iKS)
       iS = groupKS(2, iKS)
 
-      write(env%stdOut,*) 'k-point',iK,'Spin',iS
+      if (this%negf%verbose > 10) then
+        write(env%stdOut,*) 'k-point',iK,'Spin',iS
+      end if
 
       ! We need to recompute Rho and RhoE .....
-      call foldToCSR(this%csrHam, ham(:,iS), kPoints(:,iK), iAtomStart, iPair,&
-          & neighbourList%iNeighbour, nNeighbour, img2CentCell, iCellVec, CellVec, orb)
+      select case (nComp)
+      case(1)
+        call foldToCSR(this%csrHam, ham(:,iS), kPoints(:,iK), iAtomStart, iPair,&
+            & neighbourList%iNeighbour, neighbourList%nNeighbour, img2CentCell, iCellVec, cellVec,&
+            & orb, nComp)
+      case(2)
+        call foldToCSR(this%csrHam, ham, kPoints(:,iK), iAtomStart, iPair,&
+            & neighbourList%iNeighbour, neighbourList%nNeighbour, img2CentCell, iCellVec, cellVec,&
+            & orb, tSpinOrbit, iHam)
+      end select
       call foldToCSR(this%csrOver, over, kPoints(:,iK), iAtomStart, iPair,&
-          & neighbourList%iNeighbour, nNeighbour, img2CentCell, iCellVec, CellVec, orb)
+          & neighbourList%iNeighbour, neighbourList%nNeighbour, img2CentCell, iCellVec, CellVec,&
+          & orb, nComp)
 
       call negf_density(this%negf, iSCCIter, iS, iK, pCsrHam, pCsrOver, chempot(:,iS),&
           & DensMat=pCsrDens)
@@ -2321,13 +2424,13 @@ contains
 
     !print  *,'U matrix, Eigenvectors for S diagonalization'
     !do i=1,N
-    !   write(stdOut,*)A(i,1:N)
+    !   write(env%stdOut,*)A(i,1:N)
     !end do
 
     !print *,'U matrix unitarity check'
     !B=matmul(transpose(A),A)
     !do i=1,N
-    !   write(stdOut,*)B(i,1:N)
+    !   write(env%stdOut,*)B(i,1:N)
     !end do
 
     B(:,:) = matmul(transpose(A), matmul(S, A))
@@ -2341,25 +2444,25 @@ contains
 
     !print *,'sqrt(S) inverted'
     !do i=1,N
-    !  write(stdOut,*) C(i,1:N)
+    !  write(env%stdOut,*) C(i,1:N)
     !end do
 
     !print *,'S unity check'
     !B=matmul(transpose(C),matmul(S,C))
     !do i=1,N
-    !   write(stdOut,*) B(i,1:N)
+    !   write(env%stdOut,*) B(i,1:N)
     !end do
 
     !print *,'H_dftb before orthogonalization'
     !do i=1,N
-    !   write(stdOut,*) H(i,1:N)
+    !   write(env%stdOut,*) H(i,1:N)
     !end do
 
     H(:,:) = matmul(transpose(C), matmul(H, C))
 
     !print *,'H_dftb_orth before replacement'
     !do i=1,N
-    !   write(stdOut,*) H(i,1:N)
+    !   write(env%stdOut,*) H(i,1:N)
     !end do
 
     ! COPY THE FIRST CONTACT PL ONTO THE SECOND
@@ -2374,7 +2477,7 @@ contains
 
     !print *,'H_dftb_orth after replacement'
     !do i=1,N
-    !   write(stdOut,*) H(i,1:N)
+    !   write(env%stdOut,*) H(i,1:N)
     !end do
 
     S(:,:) = 0.0_dp
@@ -2429,7 +2532,7 @@ contains
 
     !print  *,'U matrix, Eigenvectors for S diagonalization'
     !do i=1,N2
-    !   write(stdOut,*) U(i,1:N2)
+    !   write(env%stdOut,*) U(i,1:N2)
     !end do
 
     !U matrix unitarity check
@@ -2452,7 +2555,7 @@ contains
     A(:,:) = matmul(U,matmul(B,transpose(U)))
     !print *,'sqrt(S) inverted'
     !do i=1,N2
-    !  write(stdOut,*) A(i,1:N2)
+    !  write(env%stdOut,*) A(i,1:N2)
     !end do
 
     deallocate(U, B)
