@@ -77,6 +77,10 @@ Fixed
 
 - Fixed orbital angular momentum evaluation for dual spin-orbit coupling
 
+- Fixed sign check for adaptive gradient mixing factor ``alpha`` and
+  reset of ``alpha``/``deltaR`` in the DIIS mixer (affecting gDIIS
+  geometry optimization)
+
 
 26.1 (2026-11-20)
 =================
