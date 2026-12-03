@@ -21,4 +21,10 @@ if (NOT WITH_MPI)
   target_link_libraries(${testapp} dftbplus Fortuno::fortuno_serial)
   add_test(NAME ${unit-test-prefix}/${test-collection} COMMAND ${testapp})
 
+  if(WITH_MBD)
+    add_executable(testapp_mbd dispmbd.f90)
+    target_link_libraries(testapp_mbd dftbplus Fortuno::fortuno_serial)
+    add_test(NAME ${unit-test-prefix}/${test-collection}/mbd COMMAND testapp_mbd)
+  endif()
+
 endif ()
