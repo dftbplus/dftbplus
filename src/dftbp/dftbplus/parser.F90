@@ -5239,6 +5239,8 @@ contains
           end if
           call getChildValue(child2, "WriteStatusArnoldi", ctrl%lrespini%tArnoldi, default=.false.)
           call getChildValue(child2, "TestArnoldi", ctrl%lrespini%tDiagnoseArnoldi, default=.false.)
+          call getChildValue(child2, "SymmetricMetric", ctrl%lrespini%useSymmetricMetric,&
+              & default=.false.)
           ctrl%lrespini%iLinRespSolver = linRespSolverTypes%Arpack
           call getChild(child2, "StatesAround", child3, requested=.false., modifier=modifier)
           if (associated(child3)) then

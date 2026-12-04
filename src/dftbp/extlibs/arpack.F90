@@ -26,6 +26,7 @@ module dftbp_extlibs_arpack
   private
   public :: withArpack, saupd, seupd
   public :: withParpack, psaupd, pseupd
+  public :: dnaupd, dneupd, pdnaupd, pdneupd
 
 
   !> Whether code was built with ARPACK support
@@ -82,7 +83,7 @@ module dftbp_extlibs_arpack
       real(${KIND}$), intent(inout) :: resid(n)
       integer, intent(in) :: ncv
       integer, intent(in) :: ldv
-      real(${KIND}$), intent(out) :: v(ldv, ncv)
+      real(${KIND}$), intent(inout) :: v(ldv, ncv)
       integer, intent(inout) :: iparam(11)
       integer, intent(out) :: ipntr(11)
       real(${KIND}$), intent(inout) :: workd(3 * n)
@@ -99,7 +100,7 @@ module dftbp_extlibs_arpack
       logical, intent(in) :: rvec
       character, intent(in) :: howmny
       integer, intent(in) :: ncv
-      logical, intent(in) :: sel(ncv)
+      logical, intent(inout) :: sel(ncv)
       integer, intent(in) :: nev
       real(${KIND}$), intent(out) :: d(nev)
       integer, intent(in) :: ldz
@@ -112,9 +113,9 @@ module dftbp_extlibs_arpack
       real(${KIND}$), intent(in) :: resid(n)
       integer, intent(in) :: ldv
       real(${KIND}$), intent(inout) :: v(ldv, ncv)
-      integer, intent(in) :: iparam(7)
+      integer, intent(in) :: iparam(11)
       integer, intent(inout) :: ipntr(11)
-      real(${KIND}$), intent(inout) :: workd(2 * n)
+      real(${KIND}$), intent(inout) :: workd(3 * n)
       integer, intent(in) :: lworkl
       real(${KIND}$), intent(inout) :: workl(lworkl)
       integer, intent(inout) :: info
@@ -135,7 +136,7 @@ module dftbp_extlibs_arpack
       real(${KIND}$), intent(inout) :: resid(n)
       integer, intent(in) :: ncv
       integer, intent(in) :: ldv
-      real(${KIND}$), intent(out) :: v(ldv, ncv)
+      real(${KIND}$), intent(inout) :: v(ldv, ncv)
       integer, intent(inout) :: iparam(11)
       integer, intent(out) :: ipntr(11)
       real(${KIND}$), intent(inout) :: workd(3 * n)
@@ -166,14 +167,79 @@ module dftbp_extlibs_arpack
       real(${KIND}$), intent(in) :: resid(n)
       integer, intent(in) :: ldv
       real(${KIND}$), intent(inout) :: v(ldv, ncv)
-      integer, intent(in) :: iparam(7)
+      integer, intent(in) :: iparam(11)
       integer, intent(inout) :: ipntr(11)
-      real(${KIND}$), intent(inout) :: workd(2 * n)
+      real(${KIND}$), intent(inout) :: workd(3 * n)
       integer, intent(in) :: lworkl
       real(${KIND}$), intent(inout) :: workl(lworkl)
       integer, intent(inout) :: info
     end subroutine p${PREFIX}$seupd
 
+  #:endfor
+
+  #:for PREFIX in ["", "p"]
+  #:set HAS_LIB = WITH_PARPACK if PREFIX else WITH_ARPACK
+  #:set PROC_PREFIX = PARPACK_PROC_PREFIX if PREFIX else ARPACK_PROC_PREFIX
+  #:set COMM_ARG = "comm, " if PREFIX else ""
+    ${PROC_PREFIX}$ subroutine ${PREFIX}$dnaupd(${COMM_ARG}$ido, bmat, n, which, nev, tol, resid, ncv,&
+        & v, ldv, iparam, ipntr, workd, workl, lworkl, info)
+    #:if HAS_LIB
+      import :: rdp
+    #:endif
+    #:if PREFIX
+      integer, intent(in) :: comm
+    #:endif
+      integer, intent(inout) :: ido
+      character, intent(in) :: bmat
+      integer, intent(in) :: n
+      character(2), intent(in) :: which
+      integer, intent(in) :: nev
+      real(rdp), intent(in) :: tol
+      real(rdp), intent(inout) :: resid(n)
+      integer, intent(in) :: ncv
+      integer, intent(in) :: ldv
+      real(rdp), intent(inout) :: v(ldv, ncv)
+      integer, intent(inout) :: iparam(11)
+      integer, intent(out) :: ipntr(14)
+      real(rdp), intent(inout) :: workd(3 * n)
+      integer, intent(in) :: lworkl
+      real(rdp), intent(inout) :: workl(lworkl)
+      integer, intent(inout) :: info
+    end subroutine ${PREFIX}$dnaupd
+
+    ${PROC_PREFIX}$ subroutine ${PREFIX}$dneupd(${COMM_ARG}$rvec, howmny, sel, dr, di, z, ldz, sigmar,&
+        & sigmai, workev, bmat, n, which, nev, tol, resid, ncv, v, ldv, iparam, ipntr, workd,&
+        & workl, lworkl, info)
+    #:if HAS_LIB
+      import :: rdp
+    #:endif
+    #:if PREFIX
+      integer, intent(in) :: comm
+    #:endif
+      logical, intent(in) :: rvec
+      character, intent(in) :: howmny
+      integer, intent(in) :: ncv
+      logical, intent(inout) :: sel(ncv)
+      integer, intent(in) :: nev
+      real(rdp), intent(out) :: dr(nev + 1), di(nev + 1)
+      integer, intent(in) :: ldz
+      real(rdp), intent(out) :: z(ldz, nev + 1)
+      real(rdp), intent(in) :: sigmar, sigmai
+      real(rdp), intent(out) :: workev(3 * ncv)
+      character, intent(in) :: bmat
+      integer, intent(in) :: n
+      character(2), intent(in) :: which
+      real(rdp), intent(in) :: tol
+      real(rdp), intent(in) :: resid(n)
+      integer, intent(in) :: ldv
+      real(rdp), intent(inout) :: v(ldv, ncv)
+      integer, intent(in) :: iparam(11)
+      integer, intent(inout) :: ipntr(14)
+      real(rdp), intent(inout) :: workd(3 * n)
+      integer, intent(in) :: lworkl
+      real(rdp), intent(inout) :: workl(lworkl)
+      integer, intent(inout) :: info
+    end subroutine ${PREFIX}$dneupd
   #:endfor
   end interface
 
@@ -213,6 +279,26 @@ contains
 
 #:endfor
 
+
+#:if not WITH_ARPACK
+  module procedure dnaupd
+    call stubError_("dnaupd", "ARPACK")
+  end procedure
+
+  module procedure dneupd
+    call stubError_("dneupd", "ARPACK")
+  end procedure
+#:endif
+
+#:if not WITH_PARPACK
+  module procedure pdnaupd
+    call stubError_("pdnaupd", "PARPACK")
+  end procedure
+
+  module procedure pdneupd
+    call stubError_("pdneupd", "PARPACK")
+  end procedure
+#:endif
 
   !! Generates error message, if a stub was called
   subroutine stubError_(routineName, libraryName)

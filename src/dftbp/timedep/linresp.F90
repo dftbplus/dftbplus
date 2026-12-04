@@ -138,6 +138,9 @@ module dftbp_timedep_linresp
     !> Shift eigenspectrum and fold if requiring interior states for higher energy transitions
     real(dp), allocatable :: shiftSpace
 
+    !> Use A+B as the positive definite metric for full hybrid response
+    logical :: useSymmetricMetric = .false.
+
   end type TLinrespini
 
 
@@ -297,7 +300,8 @@ contains
 
     select case(this%iLinRespSolver)
     case(linrespSolverTypes%Arpack)
-      this%testArnoldi = ini%tDiagnoseArnoldi .and. isIoProc
+      this%useSymmetricMetric = ini%useSymmetricMetric
+      this%testArnoldi = ini%tDiagnoseArnoldi
       this%tArnoldi = ini%tArnoldi
     case(linrespSolverTypes%Stratmann)
       this%subSpaceFactorStratmann = ini%subSpaceFactorStratmann
