@@ -65,6 +65,8 @@ Fixed
   periodic systems, as the positions passed include the periodic images:
   undefined results, or an abort in builds with bounds checking.
 
+- Fixed orbital angular momentum evaluation for dual spin-orbit coupling
+
 
 26.1 (2026-11-20)
 =================
