@@ -1104,6 +1104,10 @@ contains
 
     call error("Internal error: TELsiSolver_getDensity() called despite missing ELSI support")
 
+    rhoPrim(:,:) = 0.0_dp
+    Eband(:) = 0.0_dp
+    TS(:) = 0.0_dp
+
   #:endif
 
   end subroutine TElsiSolver_getDensity
@@ -1197,6 +1201,7 @@ contains
   #:else
 
     call error("Internal error: TELsiSolver_getDensity() called despite missing ELSI support")
+    ERhoPrim(:) = 0.0_dp
 
   #:endif
 
