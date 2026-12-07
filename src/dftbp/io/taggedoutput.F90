@@ -164,6 +164,9 @@ module dftbp_io_taggedoutput
     !> Mulliken charges
     character(lenLabel) :: qOutput = 'orbital_charges'
 
+    !> Shell angular momentum
+    character(lenLabel) :: lShell = 'orbital_l'
+
     !> Pipek-Mezey localisation score of single particle levels
     character(lenLabel) :: pmlocalise = 'pm_localisation'
 

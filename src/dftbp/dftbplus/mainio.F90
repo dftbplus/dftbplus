@@ -1874,7 +1874,7 @@ contains
   subroutine writeAutotestTag(fileName, electronicSolver, tPeriodic, cellVol, tMulliken, qOutput,&
       & derivs, chrgForces, excitedDerivs, tStress, totalStress, pDynMatrix, energy, pressure,&
       & endCoords, tLocalise, localisation, esp, taggedWriter, tunneling, ldos, lCurrArray,&
-      & polarisability, dEidE, dipoleMoment, eFieldScaling)
+      & polarisability, dEidE, dipoleMoment, eFieldScaling, orbitalL)
 
     !> Name of output file
     character(*), intent(in) :: fileName
@@ -1955,6 +1955,9 @@ contains
     !> Any dielectric environment scaling
     class(TScaleExtEField), intent(in) :: eFieldScaling
 
+    !> Orbital angular momentum (if available)
+    real(dp), intent(in), allocatable :: orbitalL(:,:,:)
+
     type(TFileDescr) :: fd
     real(dp), allocatable :: qOutputUpDown(:,:,:)
 
@@ -1966,6 +1969,7 @@ contains
       qOutputUpDown = qOutput
       call qm2ud(qOutputUpDown)
       call taggedWriter%write(fd%unit, tagLabels%qOutput, qOutputUpDown(:,:,1))
+      if (allocated(orbitalL)) call taggedWriter%write(fd%unit, tagLabels%lShell, orbitalL)
     end if
     if (allocated(derivs)) then
       call taggedWriter%write(fd%unit, tagLabels%forceTot, -derivs)
@@ -2147,7 +2151,7 @@ contains
   subroutine writeResultsTag(fileName, energy, derivs, chrgForces, nEl, Ef, eigen, filling,&
       & electronicSolver, tStress, totalStress, pDynMatrix, pBornMatrix, tPeriodic, cellVol,&
       & tMulliken, qOutput, q0, taggedWriter, cm5Cont, polarisability, dEidE, dqOut, neFermi,&
-      & dEfdE, dipoleMoment, multipole, eFieldScaling, reks)
+      & dEfdE, dipoleMoment, multipole, eFieldScaling, reks, orbitalL)
 
     !> Name of output file
     character(len=*), intent(in) :: fileName
@@ -2236,6 +2240,9 @@ contains
     !> Data type for REKS
     type(TReksCalc), allocatable, intent(inout) :: reks
 
+    !> Orbital angular momentum (if available)
+    real(dp), intent(in), allocatable :: orbitalL(:,:,:)
+
     real(dp), allocatable :: qOutputUpDown(:,:,:), qDiff(:,:,:)
     type(TFileDescr) :: fd
 
@@ -2305,6 +2312,7 @@ contains
       if (allocated(cm5Cont)) then
         call taggedWriter%write(fd%unit, tagLabels%qOutAtCM5, cm5Cont%cm5 - sum(qDiff(:,:,1),dim=1))
       end if
+      if (allocated(orbitalL)) call taggedWriter%write(fd%unit, tagLabels%lShell, orbitalL)
     end if
 
     if (allocated(dipoleMoment)) then
