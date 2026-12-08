@@ -107,6 +107,10 @@ Changed
 Fixed
 -----
 
+- Fixed sign check for adaptive gradient mixing factor ``alpha`` and
+  reset of ``alpha``/``deltaR`` in the DIIS mixer (affecting gDIIS
+  geometry optimization)
+
 - Corrected variable order printed out during electronic constraint
   enforcement
 

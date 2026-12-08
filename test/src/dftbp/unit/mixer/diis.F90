@@ -10,7 +10,8 @@
 module test_mixer_diis
   use fortuno_serial, only : all_close, suite => serial_suite_item, test_list
   use dftbp_common_accuracy, only : dp
-  use dftbp_mixer_diismixer, only : TDiisMixerInp, TDiisMixerReal, TDiisMixerReal_init
+  use dftbp_mixer_diismixer, only : TDiisMixerCmplx, TDiisMixerCmplx_init, TDiisMixerInp,&
+      & TDiisMixerReal, TDiisMixerReal_init
   $:FORTUNO_SERIAL_IMPORTS()
   implicit none (type, external)
 
@@ -57,6 +58,84 @@ contains
         call mixer%mix(qInpResult, difference(:,ii))
         @:ASSERT(all_close(qInpResult, expectedCharges(:,ii+1), atol=atol))
     end do
+  $:END_TEST()
+
+
+  ! Tests sign-sensitive alpha update and reset of alpha/deltaR for real DIIS mixer (gDIIS mode).
+  $:TEST("diis_mixer_alpha_and_reset_real")
+    type(TDiisMixerInp) :: inp
+    type(TDiisMixerReal) :: mixer
+
+    real(dp), parameter :: atol = 100.0_dp * epsilon(0.0_dp)
+    real(dp) :: qInpResult(2)
+
+    inp%iGenerations = 2
+    inp%initMixParam = 0.0_dp
+    inp%tFromStart = .true.
+    inp%alpha = 0.4_dp
+    call TDiisMixerReal_init(mixer, inp)
+    call mixer%reset(2)
+
+    ! Iteration 1: deltaR == 0 -> dot_product == 0 -> alpha halved to 0.2
+    qInpResult = [0.0_dp, 0.0_dp]
+    call mixer%mix(qInpResult, [1.0_dp, 0.0_dp])
+    @:ASSERT(all_close(qInpResult, [0.8_dp, 0.0_dp], atol=atol))
+
+    ! Iteration 2: dot_product(deltaR, qDiff) = -1.0 < 0 -> alpha halved to 0.1
+    call mixer%mix(qInpResult, [-1.0_dp, 1.0_dp])
+    @:ASSERT(all_close(qInpResult, [0.5_dp, 0.36_dp], atol=atol))
+
+    ! Iteration 3: dot_product(deltaR, qDiff) = +0.3 > 0 -> alpha grown to 0.15
+    call mixer%mix(qInpResult, [0.5_dp, 0.5_dp])
+    @:ASSERT(all_close(qInpResult, [0.73_dp, 0.798_dp], atol=atol))
+
+    ! Reset with same nElem must restore alpha and zero deltaR
+    call mixer%reset(2)
+    qInpResult = [0.0_dp, 0.0_dp]
+    call mixer%mix(qInpResult, [1.0_dp, 0.0_dp])
+    @:ASSERT(all_close(qInpResult, [0.8_dp, 0.0_dp], atol=atol))
+  $:END_TEST()
+
+
+  ! Tests sign-sensitive alpha update and reset of alpha/deltaR for complex DIIS mixer.
+  $:TEST("diis_mixer_alpha_and_reset_cmplx")
+    type(TDiisMixerInp) :: inp
+    type(TDiisMixerCmplx) :: mixer
+
+    real(dp), parameter :: atol = 100.0_dp * epsilon(0.0_dp)
+    complex(dp), parameter :: imag = (0.0_dp, 1.0_dp)
+    complex(dp) :: qInpResult(4), expected(4)
+
+    inp%iGenerations = 2
+    inp%initMixParam = 0.0_dp
+    inp%tFromStart = .true.
+    inp%alpha = 0.4_dp
+    call TDiisMixerCmplx_init(mixer, inp)
+    call mixer%reset(4)
+
+    ! Iteration 1: deltaR == 0 -> alpha halved to 0.2
+    qInpResult = (0.0_dp, 0.0_dp)
+    call mixer%mix(qInpResult, [(1.0_dp, 0.0_dp), (0.0_dp, 0.0_dp), (0.0_dp, 0.0_dp),&
+        & (0.0_dp, 0.0_dp)])
+    expected = [(0.8_dp, 0.0_dp), (0.0_dp, 0.0_dp), (0.0_dp, 0.0_dp), (0.0_dp, 0.0_dp)]
+    @:ASSERT(all_close(real(qInpResult, dp), real(expected, dp), atol=atol))
+    @:ASSERT(all_close(aimag(qInpResult), aimag(expected), atol=atol))
+
+    ! Iteration 2: Hermitian qDiff with negative real dot_product (-1.0) -> alpha halved to 0.1
+    call mixer%mix(qInpResult, [(-1.0_dp, 0.0_dp), imag, -imag, (0.0_dp, 0.0_dp)])
+    expected = [cmplx(1.7_dp / 3.0_dp, 0.0_dp, dp), (0.0_dp, 0.3_dp), (0.0_dp, -0.3_dp),&
+        & (0.0_dp, 0.0_dp)]
+    @:ASSERT(all_close(real(qInpResult, dp), real(expected, dp), atol=atol))
+    @:ASSERT(all_close(aimag(qInpResult), aimag(expected), atol=atol))
+
+    ! Reset with same nElem must restore alpha and zero deltaR
+    call mixer%reset(4)
+    qInpResult = (0.0_dp, 0.0_dp)
+    call mixer%mix(qInpResult, [(1.0_dp, 0.0_dp), (0.0_dp, 0.0_dp), (0.0_dp, 0.0_dp),&
+        & (0.0_dp, 0.0_dp)])
+    expected = [(0.8_dp, 0.0_dp), (0.0_dp, 0.0_dp), (0.0_dp, 0.0_dp), (0.0_dp, 0.0_dp)]
+    @:ASSERT(all_close(real(qInpResult, dp), real(expected, dp), atol=atol))
+    @:ASSERT(all_close(aimag(qInpResult), aimag(expected), atol=atol))
   $:END_TEST()
 
 
