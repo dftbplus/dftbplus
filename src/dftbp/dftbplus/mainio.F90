@@ -3344,7 +3344,7 @@ contains
   subroutine writeDetailedOut3(fd, qInput, qOutput, energy, species, tDFTBU, tPrintMulliken, Ef,&
       & pressure, cellVol, tAtomicEnergy, dispersion, isExtField, tPeriodic, nSpin, tSpin,&
       & tSpinOrbit, tScc, tOnSite, iAtInCentralRegion, electronicSolver, tHalogenX,&
-      & tHybridXc, t3rd, tSolv, isMdftb)
+      & isHybridXc, t3rd, tSolv, isMdftb)
 
     !> File ID
     integer, intent(in) :: fd
@@ -3413,7 +3413,7 @@ contains
     logical, intent(in) :: tHalogenX
 
     !> Is this a range separation calculation?
-    logical, intent(in) :: tHybridXc
+    logical, intent(in) :: isHybridXc
 
     !> Is this a 3rd order scc calculation?
     logical, intent(in) :: t3rd
@@ -3486,7 +3486,7 @@ contains
       if (t3rd) then
         write(fd, format2U) 'Energy 3rd', energy%e3rd, 'H', energy%e3rd * Hartree__eV, 'eV'
       end if
-      if (tHybridXc) then
+      if (isHybridXc) then
         write(fd, format2U) 'Energy Fock', energy%Efock, 'H', energy%Efock * Hartree__eV, 'eV'
       end if
 

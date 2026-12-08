@@ -23,7 +23,8 @@ module dftbp_timedep_linrespgrad
   use dftbp_dftb_shortgammafuncs, only : expGammaPrime
   use dftbp_dftb_sk, only : rotateH0
   use dftbp_dftb_slakocont, only : getMIntegrals, getSKIntegrals, TSlakoCont
-  use dftbp_extlibs_arpack, only : psaupd, pseupd, saupd, seupd, withArpack
+  use dftbp_extlibs_arpack, only : dnaupd, dneupd, pdnaupd, pdneupd, psaupd, pseupd, saupd, seupd,&
+      & withArpack
   use dftbp_io_commonformats, only : format2U
   use dftbp_io_message, only : error
   use dftbp_io_taggedoutput, only : tagLabels, TTaggedWriter
@@ -219,7 +220,7 @@ contains
 
     !> Control variables
     logical :: tZVector, doAllZVectors, tFracOcc, doVanillaZvector
-    logical :: tHybridXc = .false.
+    logical :: isHybridXc
 
     !> Should gradients be calculated
     logical :: tForces
@@ -246,7 +247,7 @@ contains
 
     call env%globalTimer%startTimer(globalTimers%lrSetup)
 
-    if (withArpack) then
+    if (this%iLinRespSolver == linrespSolverTypes%arpack) then
 
       ! ARPACK library variables
       ndigit = -3
@@ -257,13 +258,15 @@ contains
       msapps = 0
       mseigt = 0
       mseupd = 0
-      if (this%tArnoldi) then
-        msaupd = 1
-        msaup2 = 1
-      else
-        msaupd = 0
-        msaup2 = 0
-      endif
+      mngets = 0
+      mnaitr = 0
+      mnapps = 0
+      mneigh = 0
+      mneupd = 0
+      msaupd = merge(1, 0, this%tArnoldi .and. this%writeExcitations)
+      msaup2 = msaupd
+      mnaupd = msaupd
+      mnaup2 = msaupd
       ! End of ARPACK communication variables
 
     end if
@@ -290,9 +293,8 @@ contains
   #:endblock DEBUG_CODE
     @:ASSERT(present(occNatural) .eqv. present(naturalOrbs))
 
-    ! Should possibly not use allocation status but have a dedicated derived type variable?
-    if(allocated(hybridXc)) then
-       tHybridXc = .true.
+    isHybridXc = allocated(hybridXc)
+    if (isHybridXc) then
        call env%globalTimer%startTimer(globalTimers%lrCoulomb)
        allocate(lrGamma(this%nAtom, this%nAtom))
        call hybridXc%getCamGammaCluster(lrGamma)
@@ -309,7 +311,7 @@ contains
         end if
       end do
     end do
-    if (tFracOcc .and. tHybridXc) then
+    if (tFracOcc .and. isHybridXc) then
       call error('Fractional occupations not implemented for TD-LC-DFTB.')
     end if
 
@@ -383,7 +385,7 @@ contains
 
     ! Occ-occ/vir-vir charges only required for Z-vector/forces or TD-LC-DFTB
     if (this%tCacheChargesOccVir) then
-      if (tZVector .or. tHybridXc) this%tCacheChargesSame = .true.
+      if (tZVector .or. isHybridXc) this%tCacheChargesSame = .true.
     end if
 
     ! Check consistency with functionality
@@ -561,7 +563,7 @@ contains
     ! All relevant run time parameters of Casida are stored in a derived type
     ! Input arrays are deallocated on return
     call TCasidaParameter_init(rpa, nocc_ud, nvir_ud, nxoo_ud, nxvv_ud, nxov_ud, nxov_rd,&
-        & iaTrans, getIA, getIJ, getAB, win, wij, sqrOccIA, tHybridXc, tZVector)
+        & iaTrans, getIA, getIJ, getAB, win, wij, sqrOccIA, isHybridXc, tZVector)
 
     if (this%writeXplusY) then
       if (this%writeXplusYAscii) then
@@ -606,12 +608,8 @@ contains
     call writeSPExcitations(this, rpa, sposz)
 
     allocate(xpy(rpa%nxov_rd, this%nExc))
-    if (tZVector .or. tHybridXc) then
+    if (tZVector .or. isHybridXc) then
       allocate(xmy(rpa%nxov_rd, this%nExc))
-    end if
-
-    if (this%iLinRespSolver /= linrespSolverTypes%stratmann .and. tHybridXc) then
-      call error("Range separation requires the Stratmann solver for excitations")
     end if
 
     call env%globalTimer%stopTimer(globalTimers%lrSetup)
@@ -623,7 +621,7 @@ contains
       select case (this%iLinRespSolver)
       case (linrespSolverTypes%arpack)
         call buildAndDiagExcMatrixArpack(iGlobal, fGlobal, env, orb, this, rpa, transChrg,&
-            & denseDesc, ovrXev, grndEigVecs, gammaMat, species0, eval, sym, xpy, xmy,&
+            & denseDesc, ovrXev, grndEigVecs, gammaMat, lrGamma, species0, eval, sym, xpy, xmy,&
             & this%isSpectrumFolded, this%shiftSpace)
       case (linrespSolverTypes%stratmann)
         call buildAndDiagExcMatrixStratmann(iGlobal, fGlobal, env, orb, this, rpa, transChrg,&
@@ -949,7 +947,7 @@ contains
   end subroutine LinRespGrad_old
 
 
-  !> Solves the RPA equations in their hermitian form (valid for local functionals) at finite T
+  !> Solves the RPA equations at finite T using the matrix-free ARPACK or PARPACK diagonaliser.
   !!
   !!  [A  B] X   =    [C  0] X
   !!                W
@@ -958,20 +956,19 @@ contains
   !! (see definitions in Marc Casida, in Recent Advances in Density Functional Methods,
   !!  World Scientific, 1995, Part I, p. 155.)
   !!
-  !! The hermitian EV problem is given by \Omega F = w^2 F, with
-  !!  S = -C (A-B)^{-1} C, \Omega = - S^{-1/2} (A+B) S^{-1/2} and F = (X+Y) * sqrt(w/wia)
+  !! For local functionals, the Hermitian eigenvalue problem is given by Omega F = w^2 F, with
+  !! S = -C (A-B)^{-1} C, Omega = -S^{-1/2} (A+B) S^{-1/2}, and
+  !! F = (X+Y) * sqrt(w/wia). The code diagonalises dedicated singlet/triplet submatrices.
+  !! See Dominguez JCTC 9 4901 (2013).
   !!
-  !! In this routine \Omega is diagonalised by the iterative ARPACK diagonaliser.
-  !! The code deals with closed shell systems by diagonalising dedicated singlet/triplet
-  !! submatrices.
-  !! See Dominguez JCTC 9 4901 (2013)
+  !! For full hybrid response, the nonsymmetric formulation diagonalises
+  !! (A-B)(A+B) (X+Y) = w^2 (X+Y). The optional symmetric-metric formulation instead uses
+  !! (A+B)(A-B)(A+B) (X+Y) = w^2 (A+B) (X+Y).
   !!
-  !! Under TDA we diagonalise A, We don't need to make the
-  !! hermitian transformation. Its eigenvector already is X = X+Y = X-Y;
-  !! no F -> (X+Y) conversion is needed. Store omega^2 to match the
-  !! Casida convention.
+  !! Under TDA, the code diagonalises A without a Hermitian transformation. Its eigenvector is
+  !! already X = X+Y = X-Y, so no F -> (X+Y) conversion is needed. All modes return w^2.
   subroutine buildAndDiagExcMatrixArpack(iGlobal, fGlobal, env, orb, lr, rpa, transChrg,&
-      & denseDesc, ovrXev, grndEigVecs, gammaMat, species0, eval, sym, xpy, xmy, isSpectrumFolded,&
+      & denseDesc, ovrXev, grndEigVecs, gammaMat, lrGamma, species0, eval, sym, xpy, xmy, isSpectrumFolded,&
       & shiftSpace)
 
     !> Starting index of current rank in global RPA vectors
@@ -1007,6 +1004,9 @@ contains
     !> Electrostatic matrix
     real(dp), intent(in) :: gammaMat(:,:)
 
+    !> Long-range exchange kernel for hybrid response
+    real(dp), allocatable, intent(in) :: lrGamma(:,:)
+
     !> Central cell chemical species
     integer, intent(in) :: species0(:)
 
@@ -1028,214 +1028,332 @@ contains
     !> If the spectrum is folded, what is the value around which the eigenvalues are obtained
     real(dp), intent(in) :: shiftSpace
 
-    real(dp), allocatable :: Hv(:), orthnorm(:,:), qij(:), resid(:), vv(:,:)
-    real(dp), allocatable :: workd(:), workl(:), workTmp(:)
-    real(dp) :: sigma, omega
-    integer :: iparam(11), ipntr(11), ido, ncv, lworkl, info, nexc, natom, nLoc, iState
-
+    real(dp), allocatable :: ritz(:,:), plus(:), scratch(:)
+    real(dp), allocatable :: left(:,:), overlap(:,:)
+    real(dp) :: omega, norm, residual, pairedResidual, eigError
+    integer :: nexc, nLoc, iState
+    integer :: nPlus, nMinus
     integer, allocatable :: indxEigVals(:)
-    logical, allocatable :: selection(:)
-    logical :: rvec
+    logical :: fullHybrid, nonsymmetric
     character(lc) :: tmpStr
     type(TFileDescr) :: fdArnoldiTest
-
-  #:if WITH_PARPACK
-    integer :: comm
-
-    comm = env%mpi%globalComm%id
-  #:endif
 
     if (lr%isTDA) then
       write(env%stdOut,'(A)') ' '
       write(env%stdOut,'(A)') '>> Using Tamm-Dancoff Approximation in Linear Response'
     end if
 
-    ! Local chunk of RPA vectors have this size under MPI
+    ! The local chunk of each RPA vector has this size under MPI.
     nLoc = fGlobal - iGlobal + 1
-
     nexc = size(eval)
-    natom = size(gammaMat, dim=1)
+    fullHybrid = rpa%isHybridXc .and. .not. lr%isTDA
+    nonsymmetric = fullHybrid .and. .not. lr%useSymmetricMetric
+    nPlus = 0
+    nMinus = 0
 
     @:ASSERT(all(shape(xpy) == [ rpa%nxov_rd, nexc ]))
-    @:ASSERT(rpa%tHybridXc .eqv. .false.)
 
-    ! Three times more Lanczos vectors than desired eigenstates
-    ncv = min(3 * nexc, rpa%nxov_rd)
+    allocate(plus(nLoc), scratch(nLoc))
+    call solveArpack()
 
-    lworkl = ncv * (ncv + 8)
-
-    allocate(workl(lworkl))
-    allocate(qij(natom))
-    allocate(selection(ncv))
-    allocate(workd(3 * nLoc))
-    allocate(resid(nLoc))
-    allocate(vv(nLoc, ncv))
-
-    resid(:) = 0.0_dp
-    workd(:) = 0.0_dp
-
-    ! random initial vector used for dsaupd ARPACK call
-    info = 0
-    ! IDO must be zero on the first  call
-    ido = 0
-    ! restarting the iteration with a starting vector that is a linear combination of Ritz vectors
-    ! associated with the "wanted" Ritz values.
-    iparam(1) = 1
-    ! maximum iterations of solver
-    iparam(3) = maxArIter
-    ! solve A*x = lambda*x, with A symmetric
-    iparam(7) = 1
-
-    do
-
-      ! call the reverse communication interface from arpack
-    #:if WITH_PARPACK
-      call psaupd(comm, ido, "I", nLoc, "SM", nexc, arTol, resid, ncv, vv, nLoc, iparam,&
-          & ipntr, workd, workl, lworkl, info)
-    #:else
-      call saupd(ido, "I", rpa%nxov_rd, "SM", nexc, arTol, resid, ncv, vv, rpa%nxov_rd, iparam,&
-          & ipntr, workd, workl, lworkl, info)
-    #:endif
-
-      if (ido == 99) then
-        ! has terminated normally, exit loop
-        exit
-      end if
-
-      ! still running, test for an error return
-      if (abs(ido) /= 1) then
-        write(tmpStr,"(' Unexpected return from arpack routine saupd, IDO ',I0, ' INFO ',I0)")&
-            & ido, info
-        call error(tmpStr)
-      end if
-
-      if (isSpectrumFolded) then
-        allocate(workTmp(nLoc))
-        ! Action of excitation supermatrix on supervector
-        call actionAplusB(iGlobal, fGlobal, env, orb, lr, rpa, transChrg, sym, denseDesc, species0,&
-            & ovrXev, grndEigVecs, gammaMat, lr%isTDA, workd(ipntr(1):ipntr(1)+nLoc-1), workTmp,&
-            & lr%isTDA)
-        workTmp(:) = workTmp -shiftSpace * workd(ipntr(1):ipntr(1)+nLoc-1)
-        ! Action of excitation supermatrix on supervector
-        call actionAplusB(iGlobal, fGlobal, env, orb, lr, rpa, transChrg, sym, denseDesc, species0,&
-            & ovrXev, grndEigVecs, gammaMat, lr%isTDA, workTmp, workd(ipntr(2):ipntr(2)+nLoc-1),&
-            & lr%isTDA)
-        workd(ipntr(2):ipntr(2)+nLoc-1) = workd(ipntr(2):ipntr(2)+nLoc-1) - shiftSpace * workTmp
-        deallocate(workTmp)
-      else
-        ! Action of excitation supermatrix on supervector
-        call actionAplusB(iGlobal, fGlobal, env, orb, lr, rpa, transChrg, sym, denseDesc, species0,&
-            & ovrXev, grndEigVecs, gammaMat, lr%isTDA, workd(ipntr(1):ipntr(1)+nLoc-1),&
-            & workd(ipntr(2):ipntr(2)+nLoc-1), lr%isTDA)
-      end if
-
-    end do
-
-    ! check returned info flag for errors
-    if (info < 0) then
-      write(tmpStr,"(' Error with ARPACK routine saupd, info = ',I0)")info
-      call error(tmpStr)
-    else if (info  ==  1) then
-      call error("Maximum number of iterations reached. Increase the number of excited states to&
-          & solve for (NrOfExcitations).")
-    else
-
-      ! now want Ritz vectors
-      rvec = .true.
-
-      ! everything after the first 6 variables are passed directly to DSEUPD following the last call
-      ! to DSAUPD.  These arguments MUST NOT BE MODIFIED between the the last call to DSAUPD and the
-      ! call to DSEUPD.s
-      ! Note: At this point xpy holds the hermitian eigenvectors F
-    #:if WITH_PARPACK
-
-      call pseupd (comm, rvec, "All", selection, eval, vv, nLoc, sigma, "I", nLoc,&
-          & "SM", nexc, arTol, resid, ncv, vv, nLoc, iparam, ipntr, workd, workl, lworkl, info)
-
-      xpy(:,:) = 0.0_dp
-      xpy(iGlobal:fGlobal,:nexc) = vv(:,:nexc)
-      call assembleChunks(env, xpy)
-
-     #:else
-
-      call seupd(rvec, "All", selection, eval, xpy, rpa%nxov_rd, sigma, "I", rpa%nxov_rd, "SM",&
-          & nexc, arTol, resid, ncv, vv, rpa%nxov_rd, iparam, ipntr, workd, workl, lworkl, info)
-
-    #:endif
-
-      if (isSpectrumFolded) then
-        ! eval(:) = sqrt(eval) + shiftSpace is not very accurate and does not preserve order in the
-        ! original spectrum, as eigenvalues < shift become > shift, so instead get eigenvalues from
-        ! eigenvectors via <c | H | c> and sort them
-        allocate(workTmp(fGlobal - iGlobal + 1))
-        do iState = 1, nExc
-
-          call actionAplusB(iGlobal, fGlobal, env, orb, lr, rpa, transChrg, sym, denseDesc,&
-              & species0, ovrXev, grndEigVecs, gammaMat, lr%isTDA, xpy(iGlobal:fGlobal,iState),&
-              & workTmp, lr%isTDA)
-
-          eval(iState) = dot_product(xpy(iGlobal:fGlobal,iState), workTmp)
-          call assembleChunks(env, eval(iState))
-        end do
-        deallocate(workTmp)
-        allocate(indxEigVals(size(eval)))
-        call index_heap_sort(indxEigVals, eval)
-        eval(:) = eval(indxEigVals)
-        xpy(:,:) = xpy(:,indxEigVals)
-      end if
-
-      ! check for error on return
-      if (info  /=  0) then
-        write(tmpStr,"(' Error with ARPACK routine seupd, info = ',I0)")info
-        call error(tmpStr)
-      end if
-
-    end if
-
-    if (lr%testArnoldi) then
-      ! tests for quality of returned eigenpairs
-      call openFile(fdArnoldiTest, testArpackOut, mode="w")
-      allocate(Hv(rpa%nxov_rd))
-      allocate(orthnorm(rpa%nxov_rd,rpa%nxov_rd))
-      orthnorm = matmul(transpose(xpy(:,:nExc)),xpy(:,:nExc))
-
-      write(fdArnoldiTest%unit,"(A)")'State Ei deviation    Evec deviation  Norm deviation  Max&
-          & non-orthog'
-      do iState = 1, nExc
-
-        call actionAplusB(iGlobal, fGlobal, env, orb, lr, rpa, transChrg, sym, denseDesc, species0,&
-          & ovrXev, grndEigVecs, gammaMat, lr%isTDA, xpy(iGlobal:fGlobal,iState),&
-          & Hv(iGlobal:fGlobal), lr%isTDA)
-
-        call assembleChunks(env, Hv)
-
-        write(fdArnoldiTest%unit,"(I4,4E16.8)")iState,&
-            & dot_product(Hv,xpy(:,iState))-eval(iState),&
-            & sqrt(sum( (Hv-xpy(:,iState)*eval(iState) )**2 )), orthnorm(iState,iState) - 1.0_dp,&
-            & max(maxval(orthnorm(:iState-1,iState)), maxval(orthnorm(iState+1:,iState)))
-      end do
-      call closeFile(fdArnoldiTest)
-    end if
-
-    if (rpa%tZVector) then
-      xmy(:,:) = 0.0_dp
-    end if
-
-    if (lr%isTDA) then
-      if (rpa%tZVector) then
-        xmy(:rpa%nxov_rd,:nExc) = xpy(:rpa%nxov_rd,:nExc)
-      end if
-      eval(:nExc) = eval(:nExc)**2
-    else
-      ! Conversion from eigenvectors of the hermitian problem (F) to (X+Y)
-      do iState = 1, nExc
-        omega = sqrt(eval(iState))
-        xpy(:rpa%nxov_rd,iState) = xpy(:rpa%nxov_rd,iState) * sqrt(rpa%wij(:rpa%nxov_rd) / omega)
-        if (rpa%tZVector) then
-          xmy(:rpa%nxov_rd,iState) = xpy(:rpa%nxov_rd,iState) * omega / rpa%wij(:rpa%nxov_rd)
+    if (isSpectrumFolded) then
+      do iState = 1, nexc
+        call applyOperator(ritz(:,iState), scratch)
+        if (fullHybrid) then
+          call applyPlus(ritz(:,iState), plus)
+          norm = globalDot(plus, ritz(:,iState))
+          if (.not. (norm > epsilon(1.0_dp))) then
+            call error("ARPACK excitation norm is numerically zero.")
+          end if
+          eval(iState) = globalDot(plus, scratch) / norm
+        else
+          eval(iState) = globalDot(ritz(:,iState), scratch)
         end if
       end do
     end if
+    if (isSpectrumFolded .or. nonsymmetric) then
+      allocate(indxEigVals(nexc))
+      call index_heap_sort(indxEigVals, eval)
+      eval(:) = eval(indxEigVals)
+      ritz(:,:nexc) = ritz(:,indxEigVals)
+    end if
+
+    if (fullHybrid) then
+      allocate(left(nLoc,nexc))
+      do iState = 1, nexc
+        if (.not. (eval(iState) > 0.0_dp)) call error("Nonpositive ARPACK excitation eigenvalue.")
+        omega = sqrt(eval(iState))
+        call applyPlus(ritz(:,iState), left(:,iState))
+        left(:,iState) = left(:,iState) / omega
+        norm = globalDot(ritz(:,iState), left(:,iState))
+        if (.not. (norm > epsilon(1.0_dp))) then
+          call error("ARPACK excitation norm is numerically zero.")
+        end if
+        ritz(:,iState) = ritz(:,iState) / sqrt(norm)
+        left(:,iState) = left(:,iState) / sqrt(norm)
+        call applyMinus(left(:,iState), scratch)
+        scratch(:) = scratch - omega * ritz(:,iState)
+        residual = sqrt(globalDot(scratch, scratch) / globalDot(ritz(:,iState), ritz(:,iState)))
+        if (.not. (residual <= sqrt(arTol) * omega)) then
+          call error("Casida excitation failed the full response residual check.")
+        end if
+      end do
+    end if
+
+    if (lr%testArnoldi) then
+      if (lr%writeExcitations) then
+        call openFile(fdArnoldiTest, testArpackOut, mode="w")
+        if (fullHybrid) then
+          write(fdArnoldiTest%unit,"(A)") 'State (A-B)L-wR  (A+B)R-wL  Norm deviation  Max non-orthog'
+        else
+          write(fdArnoldiTest%unit,"(A)") 'State Ei deviation    Evec deviation  Norm deviation  Max non-orthog'
+        end if
+      end if
+      allocate(overlap(nexc,nexc))
+      if (fullHybrid) then
+        overlap(:,:) = matmul(transpose(ritz(:,:nexc)), left)
+      else
+        overlap(:,:) = matmul(transpose(ritz(:,:nexc)), ritz(:,:nexc))
+      end if
+      call assembleChunks(env, overlap)
+      do iState = 1, nexc
+        if (fullHybrid) then
+          omega = sqrt(eval(iState))
+          call applyMinus(left(:,iState), scratch)
+          scratch(:) = scratch - omega * ritz(:,iState)
+          residual = sqrt(globalDot(scratch, scratch))
+          call applyPlus(ritz(:,iState), scratch)
+          scratch(:) = scratch - omega * left(:,iState)
+          eigError = residual
+          residual = sqrt(globalDot(scratch, scratch))
+        else
+          call applyOperator(ritz(:,iState), scratch)
+          eigError = globalDot(ritz(:,iState), scratch) - eval(iState)
+          scratch(:) = scratch - eval(iState) * ritz(:,iState)
+          residual = sqrt(globalDot(scratch, scratch))
+        end if
+        norm = overlap(iState,iState) - 1.0_dp
+        overlap(iState,iState) = 0.0_dp
+        pairedResidual = maxval(abs(overlap(:,iState)))
+        if (lr%writeExcitations) then
+          write(fdArnoldiTest%unit,"(I4,4E16.8)") iState, eigError, residual, norm, pairedResidual
+        end if
+      end do
+      if (lr%writeExcitations) call closeFile(fdArnoldiTest)
+    end if
+
+    xpy(:,:) = 0.0_dp
+    xpy(iGlobal:fGlobal,:) = ritz(:,:nexc)
+    call assembleChunks(env, xpy)
+    if (rpa%tZVector) xmy(:,:) = 0.0_dp
+
+    if (lr%isTDA) then
+      if (rpa%tZVector) xmy(:,:) = xpy
+      eval(:) = eval**2
+    else if (fullHybrid) then
+      if (rpa%tZVector) then
+        xmy(iGlobal:fGlobal,:) = left
+        call assembleChunks(env, xmy)
+      end if
+    else
+      ! Convert the symmetric local Casida eigenvectors to X+Y and X-Y.
+      do iState = 1, nexc
+        omega = sqrt(eval(iState))
+        xpy(:,iState) = xpy(:,iState) * sqrt(rpa%wij(:rpa%nxov_rd) / omega)
+        if (rpa%tZVector) xmy(:,iState) = xpy(:,iState) * omega / rpa%wij(:rpa%nxov_rd)
+      end do
+    end if
+
+  contains
+
+    subroutine solveArpack()
+      real(dp), allocatable :: resid(:), vv(:,:), workd(:), workl(:)
+      real(dp), allocatable :: dr(:), di(:), workev(:), folded(:)
+      integer :: iparam(11), ipntr(14), ido, ncv, lworkl, info, ix, iy
+      logical, allocatable :: selection(:)
+      character :: bmat
+      character(2) :: which
+    #:if WITH_PARPACK
+      integer :: comm
+
+      comm = env%mpi%globalComm%id
+    #:endif
+
+      ! The nonsymmetric interface requires two extra Arnoldi vectors.
+      ncv = min(3 * nexc, rpa%nxov_rd)
+      ! Folding an omega**2 spectrum can make the interior Ritz values converge slowly.
+      if (fullHybrid .and. isSpectrumFolded) ncv = min(10 * nexc, rpa%nxov_rd)
+      if (nonsymmetric) ncv = min(max(ncv, nexc + 2), rpa%nxov_rd)
+      if (ncv - nexc < merge(2, 1, nonsymmetric)) then
+        call error("Too many excitations requested for the ARPACK subspace.")
+      end if
+
+      if (nonsymmetric) then
+        lworkl = ncv * (3 * ncv + 6)
+        allocate(dr(nexc + 1), di(nexc + 1), workev(3 * ncv))
+      else
+        lworkl = ncv * (ncv + 8)
+      end if
+      allocate(workl(lworkl), selection(ncv), workd(3 * nLoc), resid(nLoc), vv(nLoc, ncv))
+      allocate(ritz(nLoc, nexc + 1))
+      if (isSpectrumFolded) allocate(folded(nLoc))
+
+      info = 0
+      ido = 0
+      iparam(:) = 0
+      ipntr(:) = 0
+      iparam(1) = 1
+      iparam(3) = maxArIter
+      iparam(7) = 1
+      bmat = "I"
+      which = "SM"
+      if (lr%useSymmetricMetric) then
+        iparam(7) = 2
+        bmat = "G"
+      end if
+
+      do
+    #:if WITH_PARPACK
+        if (nonsymmetric) then
+          call pdnaupd(comm, ido, bmat, nLoc, which, nexc, arTol, resid, ncv, vv, nLoc, iparam,&
+              & ipntr, workd, workl, lworkl, info)
+        else
+          call psaupd(comm, ido, bmat, nLoc, which, nexc, arTol, resid, ncv, vv, nLoc, iparam,&
+              & ipntr, workd, workl, lworkl, info)
+        end if
+    #:else
+        if (nonsymmetric) then
+          call dnaupd(ido, bmat, nLoc, which, nexc, arTol, resid, ncv, vv, nLoc, iparam,&
+              & ipntr, workd, workl, lworkl, info)
+        else
+          call saupd(ido, bmat, nLoc, which, nexc, arTol, resid, ncv, vv, nLoc, iparam,&
+              & ipntr, workd, workl, lworkl, info)
+        end if
+    #:endif
+
+        if (ido == 99) exit
+        ix = ipntr(1)
+        iy = ipntr(2)
+        select case (ido)
+        case (-1, 1)
+          if (isSpectrumFolded) then
+            call applyOperator(workd(ix:ix+nLoc-1), folded)
+            folded(:) = folded - shiftSpace * workd(ix:ix+nLoc-1)
+            call applyOperator(folded, workd(iy:iy+nLoc-1))
+            workd(iy:iy+nLoc-1) = workd(iy:iy+nLoc-1) - shiftSpace * folded
+          else
+            call applyOperator(workd(ix:ix+nLoc-1), workd(iy:iy+nLoc-1))
+          end if
+          ! In symmetric mode 2 ARPACK also expects P*OP*x in the input slot.
+          if (lr%useSymmetricMetric .and. ido == 1) then
+            call applyPlus(workd(iy:iy+nLoc-1), workd(ix:ix+nLoc-1))
+          end if
+        case (2)
+          if (lr%useSymmetricMetric) then
+            call applyPlus(workd(ix:ix+nLoc-1), workd(iy:iy+nLoc-1))
+          else
+            workd(iy:iy+nLoc-1) = workd(ix:ix+nLoc-1)
+          end if
+        case default
+          write(tmpStr,"('Unexpected ARPACK return, IDO ',I0,' INFO ',I0)") ido, info
+          call error(tmpStr)
+        end select
+      end do
+
+      if (rpa%isHybridXc) then
+        write(env%stdOut,'(A,I0,A,I0)') 'ARPACK response-operator calls in iteration: A+B ',&
+            & nPlus, ', A-B ', nMinus
+      end if
+
+      if (info /= 0 .or. iparam(5) < nexc) then
+        write(tmpStr,"('ARPACK did not converge, INFO ',I0,', converged roots ',I0,' of ',I0)")&
+            & info, iparam(5), nexc
+        call error(tmpStr)
+      end if
+
+    #:if WITH_PARPACK
+      if (nonsymmetric) then
+        call pdneupd(comm, .true., "A", selection, dr, di, ritz, nLoc, 0.0_dp, 0.0_dp, workev,&
+            & bmat, nLoc, which, nexc, arTol, resid, ncv, vv, nLoc, iparam, ipntr, workd, workl,&
+            & lworkl, info)
+      else
+        call pseupd(comm, .true., "A", selection, eval, ritz, nLoc, 0.0_dp, bmat, nLoc, which,&
+            & nexc, arTol, resid, ncv, vv, nLoc, iparam, ipntr, workd, workl, lworkl, info)
+      end if
+    #:else
+      if (nonsymmetric) then
+        call dneupd(.true., "A", selection, dr, di, ritz, nLoc, 0.0_dp, 0.0_dp, workev,&
+            & bmat, nLoc, which, nexc, arTol, resid, ncv, vv, nLoc, iparam, ipntr, workd, workl,&
+            & lworkl, info)
+      else
+        call seupd(.true., "A", selection, eval, ritz, nLoc, 0.0_dp, bmat, nLoc, which,&
+            & nexc, arTol, resid, ncv, vv, nLoc, iparam, ipntr, workd, workl, lworkl, info)
+      end if
+    #:endif
+      if (info /= 0) then
+        write(tmpStr,"('ARPACK eigenvector extraction failed, INFO ',I0)") info
+        call error(tmpStr)
+      end if
+
+      if (nonsymmetric) then
+        if (any(di(:nexc) /= 0.0_dp)) call error("Complex ARPACK excitation eigenvalue.")
+        eval(:) = dr(:nexc)
+      end if
+    end subroutine solveArpack
+
+    !> Apply A+B, or A in TDA.
+    subroutine applyPlus(vin, vout)
+      real(dp), intent(in) :: vin(:)
+      real(dp), intent(out) :: vout(:)
+
+      nPlus = nPlus + 1
+      call actionAplusB(iGlobal, fGlobal, env, orb, lr, rpa, transChrg, sym, denseDesc, species0,&
+          & ovrXev, grndEigVecs, gammaMat, .true., vin, vout, lr%isTDA, lrGamma)
+    end subroutine applyPlus
+
+    !> Apply A-B.
+    subroutine applyMinus(vin, vout)
+      real(dp), intent(in) :: vin(:)
+      real(dp), intent(out) :: vout(:)
+
+      nMinus = nMinus + 1
+      call actionAminusB(iGlobal, fGlobal, env, orb, lr, rpa, transChrg, denseDesc, ovrXev,&
+          & grndEigVecs, vin, vout, lrGamma)
+    end subroutine applyMinus
+
+    !> Apply the original, unfolded eigensolver operator.
+    subroutine applyOperator(vin, vout)
+      real(dp), intent(in) :: vin(:)
+      real(dp), intent(out) :: vout(:)
+
+      if (fullHybrid) then
+        call applyPlus(vin, plus)
+        call applyMinus(plus, vout)
+      else if (lr%isTDA) then
+        call applyPlus(vin, vout)
+      else
+        call actionAplusB(iGlobal, fGlobal, env, orb, lr, rpa, transChrg, sym, denseDesc, species0,&
+            & ovrXev, grndEigVecs, gammaMat, .false., vin, vout, .false.)
+      end if
+    end subroutine applyOperator
+
+    !> Dot product over the distributed transition space.
+    function globalDot(v1, v2) result(value)
+
+      !> First vector (potentially distributed)
+      real(dp), intent(in) :: v1(:)
+
+      !> Second vector (same distribution pattern as v1)
+      real(dp), intent(in) :: v2(:)
+
+      real(dp) :: value
+
+      !> Resulting dot product
+      value = dot_product(v1, v2)
+
+      call assembleChunks(env, value)
+
+    end function globalDot
 
   end subroutine buildAndDiagExcMatrixArpack
 
@@ -2096,7 +2214,7 @@ contains
     end do
 
     ! Contributions due to range-separation
-    if (rpa%tHybridXc) then
+    if (rpa%isHybridXc) then
 
       allocate(vecHvvXpY(sum(rpa%nxvv_ud)))
       allocate(vecHvvXmY(sum(rpa%nxvv_ud)))
@@ -2250,7 +2368,7 @@ contains
       end if
 
       ! Possibly reorder spin case
-      if (rpa%tHybridXc) then
+      if (rpa%isHybridXc) then
         call hemv(qTmp, lrGamma, qTr)
         rs = rs - cExchange * dot_product(qTr, qTmp)
         call indXov(rpa%win, ia, rpa%getIA, i, a, s)
@@ -2451,7 +2569,7 @@ contains
       end do
     end do
 
-    if (rpa%tHybridXc) then
+    if (rpa%isHybridXc) then
 
       allocate(vecHooZ(sum(rpa%nxoo_ud)))
       call getHooXY(env, orb, lr, rpa, transChrg, denseDesc, ovrXev, grndEigVecs, lrGamma, 1, zz,&
@@ -2754,7 +2872,7 @@ contains
     grndEigVecsGlobal = grndEigVecs
   #:endif
 
-    if (rpa%tHybridXc) then
+    if (rpa%isHybridXc) then
       allocate(xmycc(nOrb, nOrb, nSpin))
       allocate(xpyas(nOrb, nOrb, nSpin))
       allocate(xmyas(nOrb, nOrb, nSpin))
@@ -2865,7 +2983,7 @@ contains
     call assembleChunks(env, xpycc)
 
 
-    if (rpa%tHybridXc) then
+    if (rpa%isHybridXc) then
 
       ! Asymmetric contribution: xmycc_as = sum_ias (X-Y)_ias c_mas c_nis
       xmycc(:,:,:) = 0.0_dp
@@ -3022,7 +3140,7 @@ contains
           tmp11(:) = lr%spinW(iSp1) * dqex(iAt1,:) + lr%spinW(iSp2) * dqex(iAt2,:)
         end if
 
-        if (rpa%tHybridXc) then
+        if (rpa%isHybridXc) then
           tmprs = 0.0_dp
           tmps(:) = 0.0_dp
           do iSpin = 1, nSpin
@@ -3105,7 +3223,7 @@ contains
                   tmp10 = tmp10 + tmp11(iSpin) * dSo(n,m,xyz) * dsigma(iSpin) * SpinDens(mu,nu)
                 end if
 
-                if (rpa%tHybridXc) then
+                if (rpa%isHybridXc) then
                   tmprs = 0.0_dp
                   do ka = 1, nOrb
                     tmprs = tmprs +&
@@ -4280,7 +4398,7 @@ contains
       end do
     end do
 
-    if (rpa%tHybridXc) then
+    if (rpa%isHybridXc) then
       call getHooXY(env, orb, lr, rpa, transChrg, denseDesc, ovrXev, grndEigVecs, lrGamma, 1, p,&
           & vecHoo)
 
@@ -4577,7 +4695,7 @@ contains
     end do
 
     ! Contributions due to range-separation
-    if (rpa%tHybridXc) then
+    if (rpa%isHybridXc) then
       allocate(vecHvvXpY(sum(rpa%nxvv_ud)))
       allocate(vecHvvXmY(sum(rpa%nxvv_ud)))
       allocate(vecHooXpY(sum(rpa%nxoo_ud)))
@@ -4927,7 +5045,7 @@ contains
     grndEigVecsGlobal = grndEigVecs
   #:endif
 
-    if (rpa%tHybridXc) then
+    if (rpa%isHybridXc) then
       allocate(xmycc(nOrb, nOrb, nSpin, 2))
       allocate(xpyas(nOrb, nOrb, nSpin, 2))
       allocate(xmyas(nOrb, nOrb, nSpin, 2))
@@ -5039,7 +5157,7 @@ contains
     end do
     call assembleChunks(env, xpycc)
 
-    if (rpa%tHybridXc) then
+    if (rpa%isHybridXc) then
 
       xmycc(:,:,:,:) = 0.0_dp
       xpyas(:,:,:,:) = 0.0_dp
@@ -5205,7 +5323,7 @@ contains
           tmp11(:) = lr%spinW(iSp1) * dqex(iAt1,:) + lr%spinW(iSp2) * dqex(iAt2,:)
         end if
 
-        if (rpa%tHybridXc) then
+        if (rpa%isHybridXc) then
           tmprs = 0.0_dp
           tmps(:) = 0.0_dp
           do iSpin = 1, nSpin
@@ -5322,7 +5440,7 @@ contains
                   tmp10 = tmp10 + tmp11(iSpin) * dSo(n,m,xyz) * dsigma(iSpin) * SpinDens(mu,nu)
                 end if
 
-                if (rpa%tHybridXc) then
+                if (rpa%isHybridXc) then
                   tmprs = 0.0_dp
                   do ka = 1, nOrb
                     tmprs = tmprs + (lrGammaOrb(mu,ka) + lrGammaOrb(nu,ka)) *&

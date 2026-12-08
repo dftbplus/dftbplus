@@ -601,7 +601,7 @@ contains
     ! The largest matrices in this part are of dim nAtoms*nVir*nVir, seems logical to distribute
     ! them. The local dimensions are different from the case of nOcc*nVir, we require new offsets.
     ! A new index array is required because the standard abs index is symmetrical in a and b
-    if (rpa%tHybridXc) then
+    if (rpa%isHybridXc) then
 
       ! Number of vir-vir transitions a->b _and_ b->a, summed over spin channels
       nxvv_a = sum(rpa%nvir_ud**2)
@@ -783,7 +783,7 @@ contains
     nLoc = fGlobal - iGlobal + 1
     @:ASSERT(nMat == nLoc)
 
-    if (rpa%tHybridXc) then
+    if (rpa%isHybridXc) then
 
       allocate(qij(lr%nAtom))
       allocate(otmp(lr%nAtom))
@@ -1050,7 +1050,7 @@ contains
 
     end if
 
-    if (rpa%tHybridXc) then
+    if (rpa%isHybridXc) then
 
       do jbs = 1, initDim
         jj = rpa%getIA(rpa%win(jbs), 1)
