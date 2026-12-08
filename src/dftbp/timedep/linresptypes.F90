@@ -140,6 +140,9 @@ module dftbp_timedep_linresptypes
     !> Whether Arnoldi solver tests should be made (with results written to file)
     logical :: testArnoldi = .false.
 
+    !> Use A+B as the positive definite metric for full hybrid response
+    logical :: useSymmetricMetric = .false.
+
     ! Stratmann related
 
     !> Subspace dimension factor Stratmann diagonaliser
@@ -204,7 +207,7 @@ module dftbp_timedep_linresptypes
     real(dp), allocatable :: sqrOccIA(:)
 
     !> Is calculation range-separated?
-    logical :: tHybridXc
+    logical :: isHybridXc
 
     !> Is a Z-vector calculation required?
     logical :: tZVector
@@ -215,7 +218,7 @@ module dftbp_timedep_linresptypes
 
     !> Initialize the internal data type for the Casida calculations.
     subroutine TCasidaParameter_init(this, nocc_ud, nvir_ud, nxoo_ud, nxvv_ud, nxov_ud, nxov_rd,&
-        & iaTrans, getIA, getIJ, getAB, win, wij, sqrOccIA, tHybridXc, tZVector)
+        & iaTrans, getIA, getIJ, getAB, win, wij, sqrOccIA, isHybridXc, tZVector)
 
       !> Run time parameters of the Casida routine
       type(TCasidaParameter), intent(out) :: this
@@ -260,7 +263,7 @@ module dftbp_timedep_linresptypes
       real(dp), allocatable, intent(inout) :: sqrOccIA(:)
 
       !> Is calculation range-separated?
-      logical, intent(in) :: tHybridXc
+      logical, intent(in) :: isHybridXc
 
       !> Is a Z-vector calculation required?
       logical, intent(in) :: tZVector
@@ -286,7 +289,7 @@ module dftbp_timedep_linresptypes
       this%sqrOccIA = sqrOccIA(:nxov_rd)
       deallocate(sqrOccIA)
 
-      this%tHybridXc = tHybridXc
+      this%isHybridXc = isHybridXc
       this%tZVector = tZVector
 
     end subroutine TCasidaParameter_init
