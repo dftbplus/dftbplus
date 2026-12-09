@@ -838,12 +838,8 @@ contains
       end if
     end if
 
-    ! For non-dual spin-orbit orbitalL is determined during getDensity() call above
-    if (this%tDualSpinOrbit) then
-      call getLDual(this%orbitalL, this%qiBlockOut, this%orb, this%species)
-    end if
-
     if (this%tMulliken .or. this%isHybridXc) then
+
       call getMullikenPopulation(env, this%rhoPrim, this%ints, this%orb, this%neighbourList,&
           & this%nNeighbourSk, this%img2CentCell, this%iSparseStart, this%qOutput,&
           & iRhoPrim=this%iRhoPrim, qBlock=this%qBlockOut, qiBlock=this%qiBlockOut,&
@@ -856,6 +852,11 @@ contains
         call qm2ud(this%nEl)
       end if
 
+    end if
+
+    ! For non-dual spin-orbit the orbitalL is determined during the getDensity() call instead
+    if (this%tDualSpinOrbit) then
+      call getLDual(this%orbitalL, this%qiBlockOut, this%orb, this%species)
     end if
 
   #:if WITH_TRANSPORT
