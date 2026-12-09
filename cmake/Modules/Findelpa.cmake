@@ -33,7 +33,14 @@ This module will define the following variable:
 
 if(NOT TARGET elpa::elpa)
   find_package(PkgConfig QUIET)
-  pkg_check_modules(ELPA QUIET elpa)
+  if(WITH_OMP)
+    pkg_check_modules(ELPA QUIET elpa_openmp)
+    if(NOT ELPA_FOUND)
+      pkg_check_modules(ELPA QUIET elpa)
+    endif()
+  else()
+    pkg_check_modules(ELPA QUIET elpa)
+  endif()
   if(ELPA_FOUND)
     message(STATUS "Found 'elpa' via pkg-config")
 
