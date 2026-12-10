@@ -106,7 +106,7 @@ contains
         main%origin = [0.0_dp,0.0_dp,0.0_dp]
       end if
     else
-      main%tLatticeChanged = .false.
+      ! Lattice not changed here, but an earlier change (or the initial set-up) may still be pending
       @:ASSERT(.not.present(coordOrigin))
     end if
 
