@@ -12,17 +12,17 @@
 !> into eigenvectors
 module dftbp_dftbplus_eigenvects
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_status, only : TStatus
   use dftbp_elecsolvers_elecsolvers, only : electronicSolverTypes, TElectronicSolver
   use dftbp_extlibs_elsiiface, only : elsi_ev_complex, elsi_ev_real, elsi_finalize_rw,&
       & elsi_write_mat_complex, elsi_write_mat_real
-  use dftbp_io_message, only : cleanShutdown
   use dftbp_math_eigensolver, only : hegv, hegvd, hegvr
 #:if WITH_MAGMA
   use dftbp_math_eigensolver, only : magmaHegvd
 #:endif
 #:if WITH_SCALAPACK
+  use dftbp_common_environment, only : TGroupEnv
   use dftbp_extlibs_scalapackfx, only : CSRC_, DLEN_, MB_, NB_, RSRC_, scalafx_indxl2g,&
       & scalafx_phegv, scalafx_phegvd, scalafx_phegvr, scalafx_psygv, scalafx_psygvd,&
       & scalafx_psygvr
@@ -57,7 +57,7 @@ contains
   subroutine diagDenseRealMtx(env, electronicSolver, jobz, HSqrReal, SSqrReal, eigen, errStatus)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Electronic solver information
     type(TElectronicSolver), intent(inout) :: electronicSolver
@@ -108,7 +108,7 @@ contains
   subroutine diagDenseComplexMtx(env, electronicSolver, jobz, HSqrCplx, SSqrCplx, eigen, errStatus)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Electronic solver information
     type(TElectronicSolver), intent(inout) :: electronicSolver
@@ -197,8 +197,8 @@ contains
   subroutine diagDenseRealMtxBlacs(env, electronicSolver, iCholesky, jobz, desc, HSqr, SSqr,&
       & eigenVals, eigenVecs, errStatus)
 
-    !> Environment
-    type(TEnvironment), intent(in) :: env
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: env
 
     !> Electronic solver information
     type(TElectronicSolver), intent(inout) :: electronicSolver
@@ -246,14 +246,14 @@ contains
           & skipchol=electronicSolver%hasCholesky(iCholesky))
     case(electronicSolverTypes%elpa)
       if (electronicSolver%isElpaStandalone) then
-        call electronicSolver%elpa%solve(HSqr, SSqr, eigenVals, eigenVecs,&
+        call electronicSolver%elpa%solve(env, HSqr, SSqr, eigenVals, eigenVecs,&
             & electronicSolver%hasCholesky(iCholesky))
       else
         if (electronicSolver%elsi%tWriteHS) then
           call elsi_write_mat_real(electronicSolver%elsi%rwHandle, "ELSI_Hreal.bin", HSqr)
           call elsi_write_mat_real(electronicSolver%elsi%rwHandle, "ELSI_Sreal.bin", SSqr)
           call elsi_finalize_rw(electronicSolver%elsi%rwHandle)
-          call cleanShutdown(env%stdOut, "Finished dense matrix write")
+          call env%cleanShutdown("Finished dense matrix write")
         end if
         ! ELPA solver, returns eigenstates
         ! note, this only factorises overlap on first call - no skipchol equivalent
@@ -277,8 +277,8 @@ contains
   subroutine diagDenseCplxMtxBlacs(env, electronicSolver, iCholesky, jobz, desc, HSqr, SSqr,&
       & eigenVals, eigenVecs, errStatus)
 
-    !> Environment
-    type(TEnvironment), intent(in) :: env
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: env
 
     !> Electronic solver information
     type(TElectronicSolver), intent(inout) :: electronicSolver
@@ -337,14 +337,14 @@ contains
 
     case(electronicSolverTypes%elpa)
       if (electronicSolver%isElpaStandalone) then
-        call electronicSolver%elpa%solve(HSqr, SSqr, eigenVals, eigenVecs,&
+        call electronicSolver%elpa%solve(env, HSqr, SSqr, eigenVals, eigenVecs,&
             & electronicSolver%hasCholesky(iCholesky))
       else
         if (electronicSolver%elsi%tWriteHS) then
           call elsi_write_mat_complex(electronicSolver%elsi%rwHandle, "ELSI_Hcmplx.bin", HSqr)
           call elsi_write_mat_complex(electronicSolver%elsi%rwHandle, "ELSI_Scmplx.bin", SSqr)
           call elsi_finalize_rw(electronicSolver%elsi%rwHandle)
-          call cleanShutdown(env%stdOut, "Finished dense matrix write")
+          call env%cleanShutdown("Finished dense matrix write")
         end if
         ! ELPA solver, returns eigenstates
         ! note, this only factorises overlap on first call - no skipchol equivalent
@@ -366,8 +366,8 @@ contains
   !> Check for imaginary part on diagonals of (global) BLACS matrix
   subroutine checkDiagonalBlacs(env, matrix, label, desc, errStatus)
 
-    !> Environment
-    type(TEnvironment), intent(in) :: env
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: env
 
     !> Matrix to test the (global) diagonal elements
     complex(dp), intent(in) :: matrix(:,:)

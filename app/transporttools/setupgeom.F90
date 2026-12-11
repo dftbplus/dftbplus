@@ -8,26 +8,36 @@
 #:include 'common.fypp'
 
 program setupgeom
-  use dftbp_common_environment, only : TEnvironment, TEnvironment_init
+  use dftbp_common_environment, only : destructProgramEnv, ensureSerialRun, initProgramEnv,&
+      & TGroupEnv, TLocalEnv
   use transporttools_inputdata, only : TInputData
   use transporttools_parser, only : parseHsdInput
-  use dftbp_common_globalenv, only : destructGlobalEnv, ensureSerialRun, initGlobalEnv
   use dftbp_common_release, only : releaseYear
   use dftbp_io_formatout, only : printDftbHeader
   implicit none (type, external)
 
-  type(TEnvironment) :: env
-  type(TInputData), allocatable :: input
+  type(TGroupEnv) :: env
 
-  call initGlobalEnv()
-  call ensureSerialRun()
-  call TEnvironment_init(env)
+  call initProgramEnv(env)
+  call ensureSerialRun(env)
+  call main_(env%TLocalEnv)
+  call destructProgramEnv(env)
 
-  call printDftbHeader(env%stdOut, '(setupgeom)', releaseYear)
-  allocate(input)
-  call parseHsdInput(env, input)
-  deallocate(input)
-  call env%destruct()
-  call destructGlobalEnv()
+contains
+
+  !> Main driving routine
+  subroutine main_(env)
+
+    !> Environment
+    type(TLocalEnv), intent(in) :: env
+
+    type(TInputData), allocatable :: input
+
+    call printDftbHeader(env%stdOut, '(setupgeom)', releaseYear)
+    allocate(input)
+    call parseHsdInput(env, input)
+    deallocate(input)
+
+  end subroutine main_
 
 end program setupgeom

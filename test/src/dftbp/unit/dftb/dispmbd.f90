@@ -7,8 +7,7 @@
 
 program test_dispmbd
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment, TEnvironment_init
-  use dftbp_common_globalenv, only : stdOut0
+  use dftbp_common_environment, only : destructLibraryEnv, initLibraryEnv, TGroupEnv
   use dftbp_dftb_dispmbd, only : TDispMbd, TDispMbdInp, TDispMbd_init
   use dftbp_type_commontypes, only : TOrbitals
   use dftbp_type_typegeometry, only : TGeometry
@@ -28,7 +27,7 @@ contains
     real(dp), parameter :: referenceN0(2,1) = reshape([2.0_dp, 6.0_dp], [2,1])
     type(TDispMbd) :: dispersion
     type(TDispMbdInp) :: input
-    type(TEnvironment) :: env
+    type(TGroupEnv) :: env
     type(TGeometry) :: geom
     type(TOrbitals) :: orb
     integer :: ii
@@ -49,19 +48,19 @@ contains
     input%mbd_beta = 0.86_dp
     orb%nShell = [2]
     charges = [8.0_dp]
-    call TEnvironment_init(env, stdOut=stdOut0)
-    call TDispMbd_init(dispersion, input, geom)
+    call initLibraryEnv(env)
+    call TDispMbd_init(dispersion, env, input, geom)
 
     ! Populate the stress cache before expanding the cell.
     call dispersion%updateOnsiteCharges(charges, orb, referenceN0, [1], .true.)
     call dispersion%getEnergies(energies(1:1))
-    call dispersion%checkError(env)
+    call dispersion%checkError(env%TLocalEnv)
     call dispersion%getStress(stress)
 
     call dispersion%updateLatVecs(cellLength * unitCell)
     call dispersion%updateOnsiteCharges(charges, orb, referenceN0, [1], .true.)
     call dispersion%getEnergies(energies(1:1))
-    call dispersion%checkError(env)
+    call dispersion%checkError(env%TLocalEnv)
     call dispersion%getStress(stress)
     pressure = (stress(1,1) + stress(2,2) + stress(3,3)) / 3
 
@@ -70,13 +69,14 @@ contains
       call dispersion%updateLatVecs(lengths(ii) * unitCell)
       call dispersion%updateOnsiteCharges(charges, orb, referenceN0, [1], .true.)
       call dispersion%getEnergies(energies(ii:ii))
-      call dispersion%checkError(env)
+      call dispersion%checkError(env%TLocalEnv)
     end do
     referencePressure = -(energies(2) - energies(1)) / (lengths(2)**3 - lengths(1)**3)
     call check(abs(referencePressure) > 1.0e-12_dp,&
         & msg="Expected nonzero finite-difference pressure")
     call check(is_close(pressure, referencePressure, rtol=1.0e-6_dp, atol=0.0_dp),&
         & msg="MBD pressure after changing the cell volume")
+    call destructLibraryEnv(env)
 
   end subroutine testPressureAfterCellUpdate
 

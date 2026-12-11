@@ -8,7 +8,7 @@
 module transporttools_helpsetupgeom
   use dftbp_common_accuracy, only : dp, lc
   use dftbp_common_constants, only : Bohr__AA
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_io_message, only : error, warning
   use dftbp_math_simplealgebra, only : cross3
@@ -28,7 +28,7 @@ contains
   subroutine setupGeometry(env, geom, iAtInRegion, contacts, plCutoff, nPLs, printDebug)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Container of the system geometry
     type(TGeometry), intent(inout) :: geom
@@ -210,7 +210,7 @@ contains
   subroutine arrangeContactPLs(env, geom, iAtInRegion, contacts, contVec, contDir, nPLs, plcutoff)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     type(TGeometry), intent(inout) :: geom
     type(TWrappedInt1), intent(inout) :: iAtInRegion(:)
@@ -353,7 +353,7 @@ contains
   subroutine defineDevicePLs(env, geom, iAtInRegion, plcutoff, contVec, PLlist)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     type(TGeometry), intent(in) :: geom
     type(TWrappedInt1), intent(inout) :: iAtInRegion(:)

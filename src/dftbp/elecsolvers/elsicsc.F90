@@ -11,7 +11,7 @@
 module dftbp_elecsolvers_elsicsc
   use dftbp_common_accuracy, only : dp
   use dftbp_common_constants, only : imag, pi
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TGroupEnv
   use dftbp_dftb_periodic, only : TNeighbourList
   use dftbp_io_message, only : error
   use dftbp_math_angmomentum, only : rotateZ
@@ -111,8 +111,8 @@ contains
     !> Sparse conversion instance
     type(TElsiCsc), intent(out) :: this
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: env
 
     !> Number of basis functions
     integer, intent(in) :: nBasis
@@ -144,11 +144,11 @@ contains
 
     numCol = nBasis
 
-    this%colStartLocal = env%mpi%groupComm%rank * csrBlockSize + 1
-    if (env%mpi%groupComm%rank /=  env%mpi%groupComm%size - 1) then
+    this%colStartLocal = env%mpi%comm%rank * csrBlockSize + 1
+    if (env%mpi%comm%rank /=  env%mpi%comm%size - 1) then
       this%numColLocal = csrBlockSize
     else
-      this%numColLocal = numCol - (env%mpi%groupComm%size - 1) * csrBlockSize
+      this%numColLocal = numCol - (env%mpi%comm%size - 1) * csrBlockSize
     end if
     this%colEndLocal = this%colStartLocal + this%numColLocal - 1
 
@@ -158,7 +158,7 @@ contains
         & this%colStartLocal, this%colEndLocal, this%nnzLocal, this%colPtrLocal)
 
     this%nnzGlobal = 0
-    call mpifx_allreduce(env%mpi%groupComm, this%nnzLocal, this%nnzGlobal, MPI_SUM)
+    call mpifx_allreduce(env%mpi%comm, this%nnzLocal, this%nnzGlobal, MPI_SUM)
 
     call getBlockRow(neighList%iNeighbour, nNeighbourSK, iAtomStart, iSparseStart, img2CentCell,&
       & this%colStartLocal, this%colEndLocal, this%atomsInColumns, this%nAtomsInColumns,&

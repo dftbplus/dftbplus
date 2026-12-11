@@ -11,7 +11,7 @@ module test_dftb_coulomb
   use fortuno_serial, only : suite => serial_suite_item, test_list
   use dftbp_common_accuracy, only : dp
   use dftbp_common_constants, only : pi
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : destructLibraryEnv, initLibraryEnv, TGroupEnv
   use dftbp_common_status, only : TStatus
   use dftbp_geometry_boundarycond, only : boundaryCondsEnum, TBoundaryConds
   use dftbp_geometry_simplegeometry, only : volume
@@ -32,7 +32,7 @@ contains
   $:TEST("coulombderivcluster")
     type(TCoulombInput) :: input
     type(TCoulomb) :: coulomb
-    type(TEnvironment) :: env
+    type(TGroupEnv) :: env
     type(TNeighbourList) :: neighbourList
     type(TOrbitals) :: orb
     type(TStatus) :: errStatus
@@ -77,6 +77,7 @@ contains
     allocate(iCellVec(nAtom))
     allocate(species(nAtom))
 
+    call initLibraryEnv(env)
     call updateNeighbourListAndSpecies(env, coords, species, img2CentCell, iCellVec, neighbourList,&
         & nAllAtom, coords0, species0, cutOff, rCellVec, errStatus)
     @:ASSERT(.not.errStatus%hasError())
@@ -84,7 +85,7 @@ contains
     call TCoulomb_init(coulomb, input, env, nAtom)
     call coulomb%updateCoords(env, neighbourList, coords, species)
 
-    call coulomb%updateCharges(env, orb, species, qAtom)
+    call coulomb%updateCharges(env%TLocalEnv, orb, species, qAtom)
 
     allocate(invR(nAtom, 3, nAtom), source=0.0_dp)
     do iAt = 1, nAtom
@@ -98,6 +99,7 @@ contains
     end do
     @:ASSERT(all(abs(invR - reshape([-1,+1,0,0,0,0,+1,-1,0,0,0,0],[nAtom, 3,nAtom]))&
         & < epsilon(1.0_dp)))
+    call destructLibraryEnv(env)
 
   $:END_TEST()
 
@@ -106,7 +108,7 @@ contains
     type(TBoundaryConds) :: boundaryConds
     type(TCoulombInput) :: input
     type(TCoulomb) :: coulomb
-    type(TEnvironment) :: env
+    type(TGroupEnv) :: env
     type(TNeighbourList) :: neighbourList
     type(TOrbitals) :: orb
     type(TStatus) :: errStatus
@@ -161,6 +163,7 @@ contains
     vol = volume(latVecs)
     write(*,*)'Volume', vol
 
+    call initLibraryEnv(env)
     call TCoulomb_init(coulomb, input, env, nAtom)
     call coulomb%updateLatVecs(latVecs, recVecs, vol)
 
@@ -171,7 +174,7 @@ contains
     @:ASSERT(.not.errStatus%hasError())
 
     call coulomb%updateCoords(env, neighbourList, coords0, species0)
-    call coulomb%updateCharges(env, orb, species, qAtom)
+    call coulomb%updateCharges(env%TLocalEnv, orb, species, qAtom)
     call coulomb%updateShifts(env, orb, species, neighbourList%iNeighbour, img2CentCell)
     V(:) = 0.0_dp
     call coulomb%addShiftPerAtom(V)
@@ -180,7 +183,7 @@ contains
     allocate(invR(nAtom, 3, nAtom), source=0.0_dp)
     do iAt = 1, nAtom
       do iCart = 1, 3
-        call coulomb%invRPrime(env, iCart, iAt, invR(:, iCart, iAt))
+        call coulomb%invRPrime(env%TLocalEnv, iCart, iAt, invR(:, iCart, iAt))
       end do
     end do
     write(*,*)
@@ -192,6 +195,8 @@ contains
     !    & < epsilon(1.0_dp)))
 
     #!@:ASSERT(.false.)
+
+    call destructLibraryEnv(env)
 
   $:END_TEST()
 

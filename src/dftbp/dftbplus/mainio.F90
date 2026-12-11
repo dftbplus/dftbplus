@@ -17,9 +17,8 @@ module dftbp_dftbplus_mainio
   use dftbp_common_accuracy, only : dp, lc, mc, sc
   use dftbp_common_constants, only : au__Debye, au__pascal, au__V_m, Bohr__AA, Boltzmann,&
       & gfac, Hartree__eV, pi, quaternionName, spinName
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv, TGroupEnv, TEnvPartition
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
-  use dftbp_common_globalenv, only : abortProgram, destructGlobalEnv
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_densitymatrix, only : TDensityMatrix
   use dftbp_dftb_determinants, only : TDftbDeterminants
@@ -133,12 +132,15 @@ module dftbp_dftbplus_mainio
 contains
 
   !> Writes the eigenvectors to disc.
-  subroutine writeEigenvectors(env, runId, neighbourList, nNeighbourSK, cellVec, iCellVec,&
-      & denseDesc, iPair, img2CentCell, species, speciesName, orb, kPoint, over, parallelKS,&
-      & tPrintEigvecsTxt, eigvecsReal, SSqrReal, eigvecsCplx, SSqrCplx)
+  subroutine writeEigenvectors(env, envPart, runId, neighbourList, nNeighbourSK,&
+      & cellVec, iCellVec, denseDesc, iPair, img2CentCell, species, speciesName, orb, kPoint, over,&
+      & parallelKS, tPrintEigvecsTxt, eigvecsReal, SSqrReal, eigvecsCplx, SSqrCplx)
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> Job ID for future identification
     integer, intent(in) :: runId
@@ -197,29 +199,33 @@ contains
     !> Storage for dense complex overlap matrix
     complex(dp), intent(inout), allocatable :: SSqrCplx(:,:)
 
+    @:ASSERT(envPart%isPartitionOf(env))
     @:ASSERT(allocated(eigvecsReal) .neqv. allocated(eigvecsCplx))
     @:ASSERT(allocated(SSqrReal) .neqv. allocated(SSqrCplx))
 
     if (allocated(eigvecsCplx)) then
-      call writeCplxEigvecs(env, runId, neighbourList, nNeighbourSK, cellVec, iCellVec, denseDesc,&
-          & iPair, img2CentCell, species, speciesName, orb, kPoint, over, parallelKS,&
-          & tPrintEigvecsTxt, eigvecsCplx, SSqrCplx)
+      call writeCplxEigvecs(env, envPart, runId, neighbourList, nNeighbourSK,&
+          & cellVec, iCellVec, denseDesc, iPair, img2CentCell, species, speciesName, orb, kPoint,&
+          & over, parallelKS, tPrintEigvecsTxt, eigvecsCplx, SSqrCplx)
     else
-      call writeRealEigvecs(env, runId, neighbourList, nNeighbourSK, denseDesc, iPair,&
-          & img2CentCell, species, speciesName, orb, over, parallelKS, tPrintEigvecsTxt,&
-          & eigvecsReal, SSqrReal)
+      call writeRealEigvecs(env, envPart, runId, neighbourList, nNeighbourSK,&
+          & denseDesc, iPair, img2CentCell, species, speciesName, orb, over, parallelKS,&
+          & tPrintEigvecsTxt, eigvecsReal, SSqrReal)
     end if
 
   end subroutine writeEigenvectors
 
 
   !> Writes real eigenvectors
-  subroutine writeRealEigvecs(env, runId, neighbourList, nNeighbourSK, denseDesc, iPair,&
-      & img2CentCell, species, speciesName, orb, over, parallelKS, tPrintEigvecsTxt, eigvecsReal,&
-      & SSqrReal, fileName)
+  subroutine writeRealEigvecs(env, envPart, runId, neighbourList, nNeighbourSK,&
+      & denseDesc, iPair, img2CentCell, species, speciesName, orb, over, parallelKS,&
+      & tPrintEigvecsTxt, eigvecsReal, SSqrReal, fileName)
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> Job ID for future identification
     integer, intent(in) :: runId
@@ -266,12 +272,15 @@ contains
     !> optional alternative file prefix, to appear as "fileName".bin or "fileName".out
     character(len=*), intent(in), optional :: fileName
 
+    @:ASSERT(envPart%isPartitionOf(env))
+
   #:if WITH_SCALAPACK
-    call writeRealEigvecsBinBlacs(env, denseDesc, eigvecsReal, runId, parallelKS, fileName=fileName)
+    call writeRealEigvecsBinBlacs(env, envPart, denseDesc, eigvecsReal, runId,&
+        & parallelKS, fileName=fileName)
     if (tPrintEigvecsTxt) then
-      call writeRealEigvecsTxtBlacs(env, denseDesc, eigvecsReal, parallelKS, orb, over,&
-          & neighbourList%iNeighbour, nNeighbourSK, iPair, img2CentCell, species, speciesName,&
-          & fileName=fileName)
+      call writeRealEigvecsTxtBlacs(env, envPart, denseDesc, eigvecsReal,&
+          & parallelKS, orb, over, neighbourList%iNeighbour, nNeighbourSK, iPair, img2CentCell,&
+          & species, speciesName, fileName=fileName)
     end if
   #:else
     call writeRealEigvecsBinSerial(eigvecsReal, runId, parallelKS, fileName=fileName)
@@ -285,12 +294,15 @@ contains
 
 
   !> Writes complex eigenvectors.
-  subroutine writeCplxEigvecs(env, runId, neighbourList, nNeighbourSK, cellVec, iCellVec,&
-      & denseDesc, iPair, img2CentCell, species, speciesName, orb, kPoint, over, parallelKS,&
-      & tPrintEigvecsTxt, eigvecsCplx, SSqrCplx, fileName)
+  subroutine writeCplxEigvecs(env, envPart, runId, neighbourList, nNeighbourSK,&
+      & cellVec, iCellVec, denseDesc, iPair, img2CentCell, species, speciesName, orb, kPoint,&
+      & over, parallelKS, tPrintEigvecsTxt, eigvecsCplx, SSqrCplx, fileName)
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> Job ID for future identification
     integer, intent(in) :: runId
@@ -346,17 +358,20 @@ contains
     !> optional alternative file prefix, to appear as "fileName".bin or "fileName".out
     character(len=*), intent(in), optional :: fileName
 
+    @:ASSERT(envPart%isPartitionOf(env))
+
   #:if WITH_SCALAPACK
-    call writeCplxEigvecsBinBlacs(env, denseDesc, eigvecsCplx, runId, parallelKS, fileName=fileName)
+    call writeCplxEigvecsBinBlacs(env, envPart, denseDesc, eigvecsCplx, runId,&
+        & parallelKS, fileName=fileName)
     if (tPrintEigvecsTxt) then
       if (denseDesc%t2Component) then
-        call writePauliEigvecsTxtBlacs(env, denseDesc, eigvecsCplx, parallelKS, orb, over, kPoint,&
-            & neighbourList%iNeighbour, nNeighbourSK, iCellVec, cellVec, iPair, img2CentCell,&
-            & species, speciesName, fileName=fileName)
+        call writePauliEigvecsTxtBlacs(env, envPart, denseDesc, eigvecsCplx,&
+            & parallelKS, orb, over, kPoint, neighbourList%iNeighbour, nNeighbourSK, iCellVec,&
+            & cellVec, iPair, img2CentCell, species, speciesName, fileName=fileName)
       else
-        call writeCplxEigvecsTxtBlacs(env, denseDesc, eigvecsCplx, parallelKS, orb, over, kPoint,&
-            & neighbourList%iNeighbour, nNeighbourSK, iCellVec, cellVec, iPair, img2CentCell,&
-            & species, speciesName, fileName=fileName)
+        call writeCplxEigvecsTxtBlacs(env, envPart, denseDesc, eigvecsCplx,&
+            & parallelKS, orb, over, kPoint, neighbourList%iNeighbour, nNeighbourSK, iCellVec,&
+            & cellVec, iPair, img2CentCell, species, speciesName, fileName=fileName)
       end if
     end if
   #:else
@@ -382,10 +397,14 @@ contains
 #:if WITH_SCALAPACK
 
   !> Write the real eigvectors into binary output file (BLACS version).
-  subroutine write${NAME}$EigvecsBinBlacs(env, denseDesc, eigvecs, runId, parallelKS, fileName)
+  subroutine write${NAME}$EigvecsBinBlacs(env, envPart, denseDesc, eigvecs, runId,&
+      & parallelKS, fileName)
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -408,13 +427,15 @@ contains
     integer :: nOrb
     integer :: iKS, iGroup, iEig
 
+    @:ASSERT(envPart%isPartitionOf(env))
+
     nOrb = denseDesc%fullSize
     allocate(localEigvec(nOrb))
 
-    if (env%mpi%tGlobalLead) then
+    if (env%isGlobalLead) then
       call createEigvecFileBin(fd, runId, fileName)
     end if
-    call collector%init(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, "c")
+    call collector%init(envPart%group%blacs%orbitalGrid, denseDesc%blacsOrbSqr, "c")
 
     ! The lead process collects in the first run (iGroup = 0) the columns of the matrix in its own
     ! process group (as process group lead) via the collector. In the subsequent runs it just
@@ -422,18 +443,18 @@ contains
     ! matrices (possible k and s indices) may differ for various process groups. Also note, that the
     ! (k, s) pairs are round-robin distributed between the process groups.
 
-    leadOrFollow: if (env%mpi%tGlobalLead) then
+    leadOrFollow: if (env%isGlobalLead) then
       do iKS = 1, parallelKS%maxGroupKS
-        group: do iGroup = 0, env%mpi%nGroup - 1
+        group: do iGroup = 0, envPart%group%nGroups - 1
           if (iKS > parallelKS%nGroupKS(iGroup)) then
             cycle group
           end if
           do iEig = 1, nOrb
             if (iGroup == 0) then
-              call collector%getline_lead(env%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS),&
+              call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS),&
                   & localEigvec)
             else
-              call mpifx_recv(env%mpi%interGroupComm, localEigvec, iGroup)
+              call mpifx_recv(envPart%cross%mpi%comm, localEigvec, iGroup)
             end if
             write(fd%unit) localEigvec
           end do
@@ -443,12 +464,12 @@ contains
     else
       do iKS = 1, parallelKS%nLocalKS
         do iEig = 1, nOrb
-          if (env%mpi%tGroupLead) then
-            call collector%getline_lead(env%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS),&
+          if (envPart%group%isGroupLead) then
+            call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS),&
                 & localEigvec)
-            call mpifx_send(env%mpi%interGroupComm, localEigvec, env%mpi%interGroupComm%leadrank)
+            call mpifx_send(envPart%cross%mpi%comm, localEigvec, envPart%cross%mpi%comm%leadrank)
           else
-            call collector%getline_follow(env%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS))
+            call collector%getline_follow(envPart%group%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS))
           end if
         end do
       end do
@@ -496,11 +517,15 @@ contains
 #:if WITH_SCALAPACK
 
   !> Write the real eigvectors into human readible output file (BLACS version).
-  subroutine writeRealEigvecsTxtBlacs(env, denseDesc, eigvecs, parallelKS, orb, over, iNeighbour,&
-      & nNeighbourSK, iSparseStart, img2CentCell, species, speciesName, fileName)
+  subroutine writeRealEigvecsTxtBlacs(env, envPart, denseDesc, eigvecs,&
+      & parallelKS, orb, over, iNeighbour, nNeighbourSK, iSparseStart, img2CentCell, species,&
+      & speciesName, fileName)
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -545,45 +570,48 @@ contains
     integer :: iKS, iS, iGroup, iEig
     type(TFileDescr) :: fd
 
+    @:ASSERT(envPart%isPartitionOf(env))
+
     nOrb = denseDesc%fullSize
     nAtom = size(nNeighbourSK)
     allocate(globalS(size(eigvecs, dim=1), size(eigvecs, dim=2)))
     allocate(globalFrac(size(eigvecs, dim=1), size(eigvecs, dim=2)))
-    if (env%mpi%tGroupLead) then
+    if (envPart%group%isGroupLead) then
       allocate(localEigvec(nOrb))
       allocate(localFrac(nOrb))
     end if
 
-    call collector%init(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, "c")
-    if (env%mpi%tGlobalLead) then
+    call collector%init(envPart%group%blacs%orbitalGrid, denseDesc%blacsOrbSqr, "c")
+    if (env%isGlobalLead) then
       call prepareEigvecFileTxt(fd, .false., fileName)
     end if
 
     ! See comment about algorithm in routine write${NAME}$EigvecsBinBlacs
 
-    leadOrFollow: if (env%mpi%tGlobalLead) then
+    leadOrFollow: if (env%isGlobalLead) then
       ! Global lead process
       do iKS = 1, parallelKS%maxGroupKS
-        group: do iGroup = 0, env%mpi%nGroup - 1
+        group: do iGroup = 0, envPart%group%nGroups - 1
           if (iKS > parallelKS%nGroupKS(iGroup)) then
             cycle group
           end if
           iS = parallelKS%groupKS(2, iKS, iGroup)
           if (iGroup == 0) then
-            call unpackHSRealBlacs(env%blacs, over, iNeighbour, nNeighbourSK, iSparseStart,&
-                & img2CentCell, denseDesc, globalS)
+            call unpackHSRealBlacs(envPart%group%blacs, over, iNeighbour, nNeighbourSK,&
+                & iSparseStart, img2CentCell, denseDesc, globalS)
             call pblasfx_psymm(globalS, denseDesc%blacsOrbSqr, eigvecs(:,:,iKS),&
                 & denseDesc%blacsOrbSqr, globalFrac, denseDesc%blacsOrbSqr)
             globalFrac(:,:) = globalFrac * eigvecs(:,:,iKS)
           end if
           do iEig = 1, nOrb
             if (iGroup == 0) then
-              call collector%getline_lead(env%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS),&
+              call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS),&
                   & localEigvec)
-              call collector%getline_lead(env%blacs%orbitalGrid, iEig, globalFrac, localFrac)
+              call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, globalFrac,&
+                  & localFrac)
             else
-              call mpifx_recv(env%mpi%interGroupComm, localEigvec, iGroup)
-              call mpifx_recv(env%mpi%interGroupComm, localFrac, iGroup)
+              call mpifx_recv(envPart%cross%mpi%comm, localEigvec, iGroup)
+              call mpifx_recv(envPart%cross%mpi%comm, localFrac, iGroup)
             end if
             call writeSingleRealEigvecTxt(fd, localEigvec, localFrac, iS, iEig, orb, species,&
                 & speciesName, nAtom)
@@ -593,21 +621,22 @@ contains
     else
       ! All processes except the global lead process
       do iKS = 1, parallelKS%nLocalKS
-        call unpackHSRealBlacs(env%blacs, over, iNeighbour, nNeighbourSK, iSparseStart,&
+        call unpackHSRealBlacs(envPart%group%blacs, over, iNeighbour, nNeighbourSK, iSparseStart,&
             & img2CentCell, denseDesc, globalS)
         call pblasfx_psymm(globalS, denseDesc%blacsOrbSqr, eigvecs(:,:,iKS), denseDesc%blacsOrbSqr,&
             & globalFrac, denseDesc%blacsOrbSqr)
         globalFrac(:,:) = globalFrac * eigvecs(:,:,iKS)
         do iEig = 1, nOrb
-          if (env%mpi%tGroupLead) then
-            call collector%getline_lead(env%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS),&
+          if (envPart%group%isGroupLead) then
+            call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS),&
                 & localEigvec)
-            call collector%getline_lead(env%blacs%orbitalGrid, iEig, globalFrac, localFrac)
-            call mpifx_send(env%mpi%interGroupComm, localEigvec, env%mpi%interGroupComm%leadrank)
-            call mpifx_send(env%mpi%interGroupComm, localFrac, env%mpi%interGroupComm%leadrank)
+            call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, globalFrac,&
+                & localFrac)
+            call mpifx_send(envPart%cross%mpi%comm, localEigvec, envPart%cross%mpi%comm%leadrank)
+            call mpifx_send(envPart%cross%mpi%comm, localFrac, envPart%cross%mpi%comm%leadrank)
           else
-            call collector%getline_follow(env%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS))
-            call collector%getline_follow(env%blacs%orbitalGrid, iEig, globalFrac)
+            call collector%getline_follow(envPart%group%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS))
+            call collector%getline_follow(envPart%group%blacs%orbitalGrid, iEig, globalFrac)
           end if
         end do
       end do
@@ -691,12 +720,15 @@ contains
 #:if WITH_SCALAPACK
 
   !> Write the complex eigvectors into human readible output file (BLACS version).
-  subroutine writeCplxEigvecsTxtBlacs(env, denseDesc, eigvecs, parallelKS, orb, over, kPoints,&
-      & iNeighbour, nNeighbourSK, iCellVec, cellVec, iSparseStart, img2CentCell, species,&
-      & speciesName, fileName)
+  subroutine writeCplxEigvecsTxtBlacs(env, envPart, denseDesc, eigvecs,&
+      & parallelKS, orb, over, kPoints, iNeighbour, nNeighbourSK, iCellVec, cellVec, iSparseStart,&
+      & img2CentCell, species, speciesName, fileName)
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -751,44 +783,47 @@ contains
     integer :: nEigvec, nAtom
     integer :: iKS, iK, iS, iGroup, iEig
 
+    @:ASSERT(envPart%isPartitionOf(env))
+
     nEigvec = denseDesc%nOrb
     nAtom = size(nNeighbourSK)
     allocate(globalS(size(eigvecs, dim=1), size(eigvecs, dim=2)))
     allocate(globalSDotC(size(eigvecs, dim=1), size(eigvecs, dim=2)))
     allocate(globalFrac(size(eigvecs, dim=1), size(eigvecs, dim=2)))
-    if (env%mpi%tGroupLead) then
+    if (envPart%group%isGroupLead) then
       allocate(localEigvec(denseDesc%nOrb))
       allocate(localFrac(denseDesc%nOrb))
     end if
 
-    call collector%init(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, "c")
-    if (env%mpi%tGlobalLead) then
+    call collector%init(envPart%group%blacs%orbitalGrid, denseDesc%blacsOrbSqr, "c")
+    if (env%isGlobalLead) then
       call prepareEigvecFileTxt(fd, .false., fileName)
     end if
 
-    if (env%mpi%tGlobalLead) then
+    if (env%isGlobalLead) then
       do iKS = 1, parallelKS%maxGroupKS
-        group: do iGroup = 0, env%mpi%nGroup - 1
+        group: do iGroup = 0, envPart%group%nGroups - 1
           if (iKS > parallelKS%nGroupKS(iGroup)) then
             cycle group
           end if
           iK = parallelKS%groupKS(1, iKS, iGroup)
           iS = parallelKS%groupKS(2, iKS, iGroup)
           if (iGroup == 0) then
-            call unpackHSCplxBlacs(env%blacs, over, kPoints(:,iK), iNeighbour, nNeighbourSK,&
-                & iCellVec, cellVec, iSparseStart, img2CentCell, denseDesc, globalS)
+            call unpackHSCplxBlacs(envPart%group%blacs, over, kPoints(:,iK), iNeighbour,&
+                & nNeighbourSK, iCellVec, cellVec, iSparseStart, img2CentCell, denseDesc, globalS)
             call pblasfx_phemm(globalS, denseDesc%blacsOrbSqr, eigvecs(:,:,iKS),&
                 & denseDesc%blacsOrbSqr, globalSDotC, denseDesc%blacsOrbSqr)
             globalFrac(:,:) = real(conjg(eigvecs(:,:,iKS)) * globalSDotC)
           end if
           do iEig = 1, nEigvec
             if (iGroup == 0) then
-              call collector%getline_lead(env%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS),&
+              call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS),&
                   & localEigvec)
-              call collector%getline_lead(env%blacs%orbitalGrid, iEig, globalFrac, localFrac)
+              call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, globalFrac,&
+                  & localFrac)
             else
-              call mpifx_recv(env%mpi%interGroupComm, localEigvec, iGroup)
-              call mpifx_recv(env%mpi%interGroupComm, localFrac, iGroup)
+              call mpifx_recv(envPart%cross%mpi%comm, localEigvec, iGroup)
+              call mpifx_recv(envPart%cross%mpi%comm, localFrac, iGroup)
             end if
             call writeSingleCplxEigvecTxt(fd, localEigvec, localFrac, iS, iK, iEig, orb, species,&
                 & speciesName, nAtom)
@@ -798,21 +833,22 @@ contains
     else
       do iKS = 1, parallelKS%nLocalKS
         iK = parallelKS%localKS(1, iKS)
-        call unpackHSCplxBlacs(env%blacs, over, kPoints(:,iK), iNeighbour, nNeighbourSK, iCellVec,&
-            & cellVec, iSparseStart, img2CentCell, denseDesc, globalS)
+        call unpackHSCplxBlacs(envPart%group%blacs, over, kPoints(:,iK), iNeighbour, nNeighbourSK,&
+            & iCellVec, cellVec, iSparseStart, img2CentCell, denseDesc, globalS)
         call pblasfx_phemm(globalS, denseDesc%blacsOrbSqr, eigvecs(:,:,iKS),&
             & denseDesc%blacsOrbSqr, globalSDotC, denseDesc%blacsOrbSqr)
         globalFrac(:,:) = real(conjg(eigvecs(:,:,iKS)) * globalSDotC)
         do iEig = 1, nEigvec
-          if (env%mpi%tGroupLead) then
-            call collector%getline_lead(env%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS),&
+          if (envPart%group%isGroupLead) then
+            call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS),&
                 & localEigvec)
-            call collector%getline_lead(env%blacs%orbitalGrid, iEig, globalFrac, localFrac)
-            call mpifx_send(env%mpi%interGroupComm, localEigvec, env%mpi%interGroupComm%leadrank)
-            call mpifx_send(env%mpi%interGroupComm, localFrac, env%mpi%interGroupComm%leadrank)
+            call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, globalFrac,&
+                & localFrac)
+            call mpifx_send(envPart%cross%mpi%comm, localEigvec, envPart%cross%mpi%comm%leadrank)
+            call mpifx_send(envPart%cross%mpi%comm, localFrac, envPart%cross%mpi%comm%leadrank)
           else
-            call collector%getline_follow(env%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS))
-            call collector%getline_follow(env%blacs%orbitalGrid, iEig, globalFrac)
+            call collector%getline_follow(envPart%group%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS))
+            call collector%getline_follow(envPart%group%blacs%orbitalGrid, iEig, globalFrac)
           end if
         end do
       end do
@@ -911,12 +947,15 @@ contains
 #:if WITH_SCALAPACK
 
   !> Write the complex eigvectors into human readible output file (BLACS version).
-  subroutine writePauliEigvecsTxtBlacs(env, denseDesc, eigvecs, parallelKS, orb, over, kPoints,&
-      & iNeighbour, nNeighbourSK, iCellVec, cellVec, iSparseStart, img2CentCell, species,&
-      & speciesName, fileName)
+  subroutine writePauliEigvecsTxtBlacs(env, envPart, denseDesc, eigvecs,&
+      & parallelKS, orb, over, kPoints, iNeighbour, nNeighbourSK, iCellVec, cellVec, iSparseStart,&
+      & img2CentCell, species, speciesName, fileName)
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -971,47 +1010,51 @@ contains
     integer :: iKS, iK, iGroup, iEig
     type(TFileDescr) :: fd
 
+    @:ASSERT(envPart%isPartitionOf(env))
+
     nOrb = denseDesc%fullSize
     nAtom = size(nNeighbourSK)
     allocate(globalS(size(eigvecs, dim=1), size(eigvecs, dim=2)))
     allocate(globalSDotC(size(eigvecs, dim=1), size(eigvecs, dim=2)))
-    if (env%mpi%tGroupLead) then
+    if (envPart%group%isGroupLead) then
       allocate(localEigvec(denseDesc%fullSize))
       allocate(localSDotC(denseDesc%fullSize))
-      if (env%mpi%tGlobalLead) then
+      if (env%isGlobalLead) then
         allocate(fracs(4, denseDesc%nOrb))
       end if
     end if
 
-    call collector%init(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, "c")
-    if (env%mpi%tGlobalLead) then
+    call collector%init(envPart%group%blacs%orbitalGrid, denseDesc%blacsOrbSqr, "c")
+    if (env%isGlobalLead) then
       call prepareEigvecFileTxt(fd, .true., fileName)
     end if
 
     ! See comment about algorithm in routine write${NAME}$EigvecsBinBlacs
 
-    leadOrFollow: if (env%mpi%tGlobalLead) then
+    leadOrFollow: if (env%isGlobalLead) then
       ! Global lead process
       do iKS = 1, parallelKS%maxGroupKS
-        group: do iGroup = 0, env%mpi%nGroup - 1
+        group: do iGroup = 0, envPart%group%nGroups - 1
           if (iKS > parallelKS%nGroupKS(iGroup)) then
             cycle group
           end if
           iK = parallelKS%groupKS(1, iKS, iGroup)
           if (iGroup == 0) then
-            call unpackSPauliBlacs(env%blacs, over, kPoints(:,iK), iNeighbour, nNeighbourSK,&
-                & iCellVec, cellVec, iSparseStart, img2CentCell, orb%mOrb, denseDesc, globalS)
+            call unpackSPauliBlacs(envPart%group%blacs, over, kPoints(:,iK), iNeighbour,&
+                & nNeighbourSK, iCellVec, cellVec, iSparseStart, img2CentCell, orb%mOrb, denseDesc,&
+                & globalS)
             call pblasfx_phemm(globalS, denseDesc%blacsOrbSqr, eigvecs(:,:,iKS),&
                 & denseDesc%blacsOrbSqr, globalSDotC, denseDesc%blacsOrbSqr)
           end if
           do iEig = 1, nOrb
             if (iGroup == 0) then
-              call collector%getline_lead(env%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS),&
+              call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS),&
                   & localEigvec)
-              call collector%getline_lead(env%blacs%orbitalGrid, iEig, globalSDotC, localSDotC)
+              call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, globalSDotC,&
+                  & localSDotC)
             else
-              call mpifx_recv(env%mpi%interGroupComm, localEigvec, iGroup)
-              call mpifx_recv(env%mpi%interGroupComm, localSDotC, iGroup)
+              call mpifx_recv(envPart%cross%mpi%comm, localEigvec, iGroup)
+              call mpifx_recv(envPart%cross%mpi%comm, localSDotC, iGroup)
             end if
             call getPauliFractions(localEigvec, localSDotC, fracs)
             call writeSinglePauliEigvecTxt(fd, localEigvec, fracs, iK, iEig, orb, species,&
@@ -1023,20 +1066,21 @@ contains
       ! All processes except the global lead process
       do iKS = 1, parallelKS%nLocalKS
         iK = parallelKS%localKS(1, iKS)
-        call unpackSPauliBlacs(env%blacs, over, kPoints(:,iK), iNeighbour, nNeighbourSK, iCellVec,&
-            & cellVec, iSparseStart, img2CentCell, orb%mOrb, denseDesc, globalS)
+        call unpackSPauliBlacs(envPart%group%blacs, over, kPoints(:,iK), iNeighbour, nNeighbourSK,&
+            & iCellVec, cellVec, iSparseStart, img2CentCell, orb%mOrb, denseDesc, globalS)
         call pblasfx_phemm(globalS, denseDesc%blacsOrbSqr, eigvecs(:,:,iKS),&
             & denseDesc%blacsOrbSqr, globalSDotC, denseDesc%blacsOrbSqr)
         do iEig = 1, nOrb
-          if (env%mpi%tGroupLead) then
-            call collector%getline_lead(env%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS),&
+          if (envPart%group%isGroupLead) then
+            call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS),&
                 & localEigvec)
-            call collector%getline_lead(env%blacs%orbitalGrid, iEig, globalSDotC, localSDotC)
-            call mpifx_send(env%mpi%interGroupComm, localEigvec, env%mpi%interGroupComm%leadrank)
-            call mpifx_send(env%mpi%interGroupComm, localSDotC, env%mpi%interGroupComm%leadrank)
+            call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, globalSDotC,&
+                & localSDotC)
+            call mpifx_send(envPart%cross%mpi%comm, localEigvec, envPart%cross%mpi%comm%leadrank)
+            call mpifx_send(envPart%cross%mpi%comm, localSDotC, envPart%cross%mpi%comm%leadrank)
           else
-            call collector%getline_follow(env%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS))
-            call collector%getline_follow(env%blacs%orbitalGrid, iEig, globalSDotC)
+            call collector%getline_follow(envPart%group%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS))
+            call collector%getline_follow(envPart%group%blacs%orbitalGrid, iEig, globalSDotC)
           end if
         end do
       end do
@@ -1132,12 +1176,15 @@ contains
 
 
   !> Write projected eigenvectors.
-  subroutine writeProjectedEigenvectors(env, regionLabels, eigen, neighbourList, nNeighbourSK,&
-      & cellVec, iCellVec, denseDesc, iPair, img2CentCell, orb, over, kPoint, kWeight, iOrbRegion,&
-      & parallelKS, eigvecsReal, workReal, eigvecsCplx, workCplx)
+  subroutine writeProjectedEigenvectors(env, envPart, regionLabels, eigen,&
+      & neighbourList, nNeighbourSK, cellVec, iCellVec, denseDesc, iPair, img2CentCell, orb, over,&
+      & kPoint, kWeight, iOrbRegion, parallelKS, eigvecsReal, workReal, eigvecsCplx, workCplx)
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> File name prefix for each region
     type(TListCharLc), intent(inout) :: regionLabels
@@ -1196,23 +1243,25 @@ contains
     !> Work space (complex)
     complex(dp), intent(inout), allocatable :: workCplx(:,:)
 
+    @:ASSERT(envPart%isPartitionOf(env))
     @:ASSERT(allocated(eigvecsReal) .neqv. allocated(eigvecsCplx))
     @:ASSERT(allocated(workReal) .neqv. allocated(workCplx))
 
   #:if WITH_SCALAPACK
     if (allocated(eigvecsCplx)) then
       if (denseDesc%t2Component) then
-        call writeProjPauliEigvecsBlacs(env, denseDesc, regionLabels, iOrbRegion, eigen,&
-            & eigvecsCplx, orb, parallelKS, kPoint, kWeight, over, neighbourList, nNeighbourSK,&
-            & iPair, img2CentCell, iCellVec, cellVec)
+        call writeProjPauliEigvecsBlacs(env, envPart, denseDesc, regionLabels,&
+            & iOrbRegion, eigen, eigvecsCplx, orb, parallelKS, kPoint, kWeight, over,&
+            & neighbourList, nNeighbourSK, iPair, img2CentCell, iCellVec, cellVec)
       else
-        call writeProjCplxEigvecsBlacs(env, denseDesc, regionLabels, iOrbRegion, eigen,&
-            & eigvecsCplx, parallelKS, kPoint, kWeight, over, neighbourList, nNeighbourSK, iPair,&
-            & img2CentCell, iCellVec, cellVec)
+        call writeProjCplxEigvecsBlacs(env, envPart, denseDesc, regionLabels,&
+            & iOrbRegion, eigen, eigvecsCplx, parallelKS, kPoint, kWeight, over, neighbourList,&
+            & nNeighbourSK, iPair, img2CentCell, iCellVec, cellVec)
       end if
     else
-      call writeProjRealEigvecsBlacs(env, denseDesc, regionLabels, iOrbRegion, eigen, eigvecsReal,&
-          & parallelKS, over, neighbourList, nNeighbourSK, iPair, img2CentCell)
+      call writeProjRealEigvecsBlacs(env, envPart, denseDesc, regionLabels,&
+          & iOrbRegion, eigen, eigvecsReal, parallelKS, over, neighbourList, nNeighbourSK, iPair,&
+          & img2CentCell)
     end if
   #:else
     if (allocated(eigvecsCplx)) then
@@ -1237,11 +1286,15 @@ contains
 #:if WITH_SCALAPACK
 
   !> Write the real eigvectors into human readible output file (BLACS version).
-  subroutine writeProjRealEigvecsBlacs(env, denseDesc, fileNames, iOrbRegion, eigvals, eigvecs,&
-      & parallelKS, over, neighbourList, nNeighbourSK, iSparseStart, img2CentCell)
+  subroutine writeProjRealEigvecsBlacs(env, envPart, denseDesc, fileNames,&
+      & iOrbRegion, eigvals, eigvecs, parallelKS, over, neighbourList, nNeighbourSK, iSparseStart,&
+      & img2CentCell)
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -1282,33 +1335,35 @@ contains
     integer :: iKS, iS, iGroup, iEig
     type(TFileDescr), allocatable :: fd(:)
 
+    @:ASSERT(envPart%isPartitionOf(env))
+
     nReg = len(iOrbRegion)
     allocate(fd(nReg))
     nOrb = denseDesc%fullSize
     allocate(globalS(size(eigvecs, dim=1), size(eigvecs, dim=2)))
     allocate(globalFrac(size(eigvecs, dim=1), size(eigvecs, dim=2)))
-    if (env%mpi%tGroupLead) then
+    if (envPart%group%isGroupLead) then
       allocate(localFrac(nOrb))
     end if
 
-    if (env%mpi%tGlobalLead) then
+    if (env%isGlobalLead) then
       call prepareProjEigvecFiles(fd, fileNames)
     end if
-    call collector%init(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, "c")
+    call collector%init(envPart%group%blacs%orbitalGrid, denseDesc%blacsOrbSqr, "c")
 
     ! See comment about algorithm in routine write${NAME}$EigvecsBinBlacs
 
-    leadOrFollow: if (env%mpi%tGlobalLead) then
+    leadOrFollow: if (env%isGlobalLead) then
       ! Global lead process
       do iKS = 1, parallelKS%maxGroupKS
-        group: do iGroup = 0, env%mpi%nGroup - 1
+        group: do iGroup = 0, envPart%group%nGroups - 1
           if (iKS > parallelKS%nGroupKS(iGroup)) then
             cycle group
           end if
           iS = parallelKS%groupKS(2, iKS, iGroup)
           if (iGroup == 0) then
-            call unpackHSRealBlacs(env%blacs, over, neighbourList%iNeighbour, nNeighbourSK,&
-                & iSparseStart, img2CentCell, denseDesc, globalS)
+            call unpackHSRealBlacs(envPart%group%blacs, over, neighbourList%iNeighbour,&
+                & nNeighbourSK, iSparseStart, img2CentCell, denseDesc, globalS)
             call pblasfx_psymm(globalS, denseDesc%blacsOrbSqr, eigvecs(:,:,iKS),&
                 & denseDesc%blacsOrbSqr, globalFrac, denseDesc%blacsOrbSqr)
             globalFrac(:,:) = eigvecs(:,:,iKS) * globalFrac
@@ -1316,9 +1371,10 @@ contains
           call writeProjEigvecHeader(fd, iS)
           do iEig = 1, nOrb
             if (iGroup == 0) then
-              call collector%getline_lead(env%blacs%orbitalGrid, iEig, globalFrac, localFrac)
+              call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, globalFrac,&
+                  & localFrac)
             else
-              call mpifx_recv(env%mpi%interGroupComm, localFrac, iGroup)
+              call mpifx_recv(envPart%cross%mpi%comm, localFrac, iGroup)
             end if
             call writeProjEigvecData(fd, iOrbRegion, eigvals(iEig, 1, iS), localFrac)
           end do
@@ -1328,17 +1384,18 @@ contains
     else
       ! All processes except the global lead process
       do iKS = 1, parallelKS%nLocalKS
-        call unpackHSRealBlacs(env%blacs, over, neighbourList%iNeighbour, nNeighbourSK,&
+        call unpackHSRealBlacs(envPart%group%blacs, over, neighbourList%iNeighbour, nNeighbourSK,&
             & iSparseStart, img2CentCell, denseDesc, globalS)
         call pblasfx_psymm(globalS, denseDesc%blacsOrbSqr, eigvecs(:,:,iKS), denseDesc%blacsOrbSqr,&
             & globalFrac, denseDesc%blacsOrbSqr)
         globalFrac(:,:) = eigvecs(:,:,iKS) * globalFrac
         do iEig = 1, nOrb
-          if (env%mpi%tGroupLead) then
-            call collector%getline_lead(env%blacs%orbitalGrid, iEig, globalFrac, localFrac)
-            call mpifx_send(env%mpi%interGroupComm, localFrac, env%mpi%interGroupComm%leadrank)
+          if (envPart%group%isGroupLead) then
+            call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, globalFrac,&
+                & localFrac)
+            call mpifx_send(envPart%cross%mpi%comm, localFrac, envPart%cross%mpi%comm%leadrank)
           else
-            call collector%getline_follow(env%blacs%orbitalGrid, iEig, globalFrac)
+            call collector%getline_follow(envPart%group%blacs%orbitalGrid, iEig, globalFrac)
           end if
         end do
       end do
@@ -1422,12 +1479,15 @@ contains
 #:if WITH_SCALAPACK
 
   !> Write the complex eigvectors into human readible output file (BLACS version).
-  subroutine writeProjCplxEigvecsBlacs(env, denseDesc, fileNames, iOrbRegion, eigvals, eigvecs,&
-      & parallelKS, kPoints, kWeights, over, neighbourList, nNeighbourSK, iSparseStart,&
-      & img2CentCell, iCellVec, cellVec)
+  subroutine writeProjCplxEigvecsBlacs(env, envPart, denseDesc, fileNames,&
+      & iOrbRegion, eigvals, eigvecs, parallelKS, kPoints, kWeights, over, neighbourList,&
+      & nNeighbourSK, iSparseStart, img2CentCell, iCellVec, cellVec)
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -1481,35 +1541,38 @@ contains
     integer :: iKS, iK, iS, iGroup, iEig
     type(TFileDescr), allocatable :: fd(:)
 
+    @:ASSERT(envPart%isPartitionOf(env))
+
     nReg = len(iOrbRegion)
     allocate(fd(nReg))
     nOrb = denseDesc%fullSize
     allocate(globalS(size(eigvecs, dim=1), size(eigvecs, dim=2)))
     allocate(globalSDotC(size(eigvecs, dim=1), size(eigvecs, dim=2)))
     allocate(globalFrac(size(eigvecs, dim=1), size(eigvecs, dim=2)))
-    if (env%mpi%tGroupLead) then
+    if (envPart%group%isGroupLead) then
       allocate(localFrac(nOrb))
     end if
 
-    if (env%mpi%tGlobalLead) then
+    if (env%isGlobalLead) then
       call prepareProjEigvecFiles(fd, fileNames)
     end if
-    call collector%init(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, "c")
+    call collector%init(envPart%group%blacs%orbitalGrid, denseDesc%blacsOrbSqr, "c")
 
     ! See comment about algorithm in routine write${NAME}$EigvecsBinBlacs
 
-    leadOrFollow: if (env%mpi%tGlobalLead) then
+    leadOrFollow: if (env%isGlobalLead) then
       ! Global lead process
       do iKS = 1, parallelKS%maxGroupKS
-        group: do iGroup = 0, env%mpi%nGroup - 1
+        group: do iGroup = 0, envPart%group%nGroups - 1
           if (iKS > parallelKS%nGroupKS(iGroup)) then
             cycle group
           end if
           iK = parallelKS%groupKS(1, iKS, iGroup)
           iS = parallelKS%groupKS(2, iKS, iGroup)
           if (iGroup == 0) then
-            call unpackHSCplxBlacs(env%blacs, over, kPoints(:,iK), neighbourList%iNeighbour,&
-                & nNeighbourSK, iCellVec, cellVec, iSparseStart, img2CentCell, denseDesc, globalS)
+            call unpackHSCplxBlacs(envPart%group%blacs, over, kPoints(:,iK),&
+                & neighbourList%iNeighbour, nNeighbourSK, iCellVec, cellVec, iSparseStart,&
+                & img2CentCell, denseDesc, globalS)
             call pblasfx_phemm(globalS, denseDesc%blacsOrbSqr, eigvecs(:,:,iKS),&
                 & denseDesc%blacsOrbSqr, globalSDotC, denseDesc%blacsOrbSqr)
             globalFrac(:,:) = real(globalSDotC * conjg(eigvecs(:,:,iKS)))
@@ -1517,9 +1580,10 @@ contains
           call writeProjEigvecHeader(fd, iS, iK, kWeights(iK))
           do iEig = 1, nOrb
             if (iGroup == 0) then
-              call collector%getline_lead(env%blacs%orbitalGrid, iEig, globalFrac, localFrac)
+              call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, globalFrac,&
+                  & localFrac)
             else
-              call mpifx_recv(env%mpi%interGroupComm, localFrac, iGroup)
+              call mpifx_recv(envPart%cross%mpi%comm, localFrac, iGroup)
             end if
             call writeProjEigvecData(fd, iOrbRegion, eigvals(iEig, iK, iS), localFrac)
           end do
@@ -1530,17 +1594,18 @@ contains
       ! All processes except the global lead process
       do iKS = 1, parallelKS%nLocalKS
         iK = parallelKS%localKS(1, iKS)
-        call unpackHSCplxBlacs(env%blacs, over, kPoints(:,iK), neighbourList%iNeighbour,&
+        call unpackHSCplxBlacs(envPart%group%blacs, over, kPoints(:,iK), neighbourList%iNeighbour,&
             & nNeighbourSK, iCellVec, cellVec, iSparseStart, img2CentCell, denseDesc, globalS)
         call pblasfx_phemm(globalS, denseDesc%blacsOrbSqr, eigvecs(:,:,iKS),&
             & denseDesc%blacsOrbSqr, globalSDotC, denseDesc%blacsOrbSqr)
         globalFrac(:,:) = real(conjg(eigvecs(:,:,iKS)) * globalSDotC)
         do iEig = 1, nOrb
-          if (env%mpi%tGroupLead) then
-            call collector%getline_lead(env%blacs%orbitalGrid, iEig, globalFrac, localFrac)
-            call mpifx_send(env%mpi%interGroupComm, localFrac, env%mpi%interGroupComm%leadrank)
+          if (envPart%group%isGroupLead) then
+            call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, globalFrac,&
+                & localFrac)
+            call mpifx_send(envPart%cross%mpi%comm, localFrac, envPart%cross%mpi%comm%leadrank)
           else
-            call collector%getline_follow(env%blacs%orbitalGrid, iEig, globalFrac)
+            call collector%getline_follow(envPart%group%blacs%orbitalGrid, iEig, globalFrac)
           end if
         end do
       end do
@@ -1639,12 +1704,15 @@ contains
 #:if WITH_SCALAPACK
 
   !> Write the complex eigvectors into human readible output file (BLACS version).
-  subroutine writeProjPauliEigvecsBlacs(env, denseDesc, fileNames, iOrbRegion, eigvals, eigvecs,&
-      & orb, parallelKS, kPoints, kWeights, over, neighbourList, nNeighbourSK, iSparseStart,&
-      & img2CentCell, iCellVec, cellVec)
+  subroutine writeProjPauliEigvecsBlacs(env, envPart, denseDesc, fileNames,&
+      & iOrbRegion, eigvals, eigvecs, orb, parallelKS, kPoints, kWeights, over, neighbourList,&
+      & nNeighbourSK, iSparseStart, img2CentCell, iCellVec, cellVec)
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -1702,49 +1770,52 @@ contains
     integer :: iKS, iK, iGroup, iEig
     type(TFileDescr), allocatable :: fd(:)
 
+    @:ASSERT(envPart%isPartitionOf(env))
+
     allocate(fd(len(iOrbRegion)))
     nOrb = denseDesc%fullSize
     allocate(globalS(size(eigvecs, dim=1), size(eigvecs, dim=2)))
     allocate(globalSDotC(size(eigvecs, dim=1), size(eigvecs, dim=2)))
-    if (env%mpi%tGroupLead) then
+    if (envPart%group%isGroupLead) then
       allocate(localEigvec(nOrb))
       allocate(localSDotC(nOrb))
-      if (env%mpi%tGlobalLead) then
+      if (env%isGlobalLead) then
         allocate(fracs(4, nOrb / 2))
       end if
     end if
 
-    if (env%mpi%tGlobalLead) then
+    if (env%isGlobalLead) then
       call prepareProjEigvecFiles(fd, fileNames)
     end if
-    call collector%init(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, "c")
+    call collector%init(envPart%group%blacs%orbitalGrid, denseDesc%blacsOrbSqr, "c")
 
     ! See comment about algorithm in routine write${NAME}$EigvecsBinBlacs
 
-    leadOrFollow: if (env%mpi%tGlobalLead) then
+    leadOrFollow: if (env%isGlobalLead) then
       ! Global lead process
       do iKS = 1, parallelKS%maxGroupKS
-        group: do iGroup = 0, env%mpi%nGroup - 1
+        group: do iGroup = 0, envPart%group%nGroups - 1
           if (iKS > parallelKS%nGroupKS(iGroup)) then
             cycle group
           end if
           iK = parallelKS%groupKS(1, iKS, iGroup)
           if (iGroup == 0) then
-            call unpackSPauliBlacs(env%blacs, over, kPoints(:,iK), neighbourList%iNeighbour,&
-                & nNeighbourSK, iCellVec, cellVec, iSparseStart, img2CentCell, orb%mOrb, denseDesc,&
-                & globalS)
+            call unpackSPauliBlacs(envPart%group%blacs, over, kPoints(:,iK),&
+                & neighbourList%iNeighbour, nNeighbourSK, iCellVec, cellVec, iSparseStart,&
+                & img2CentCell, orb%mOrb, denseDesc, globalS)
             call pblasfx_phemm(globalS, denseDesc%blacsOrbSqr, eigvecs(:,:,iKS),&
                 & denseDesc%blacsOrbSqr, globalSDotC, denseDesc%blacsOrbSqr)
           end if
           call writeProjEigvecHeader(fd, 1, iK, kWeights(iK))
           do iEig = 1, nOrb
             if (iGroup == 0) then
-              call collector%getline_lead(env%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS),&
+              call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS),&
                   & localEigvec)
-              call collector%getline_lead(env%blacs%orbitalGrid, iEig, globalSDotC, localSDotC)
+              call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, globalSDotC,&
+                  & localSDotC)
             else
-              call mpifx_recv(env%mpi%interGroupComm, localEigvec, iGroup)
-              call mpifx_recv(env%mpi%interGroupComm, localSDotC, iGroup)
+              call mpifx_recv(envPart%cross%mpi%comm, localEigvec, iGroup)
+              call mpifx_recv(envPart%cross%mpi%comm, localSDotC, iGroup)
             end if
             call getPauliFractions(localEigvec, localSDotC, fracs)
             call writeProjPauliEigvecData(fd, iOrbRegion, eigvals(iEig, iK, 1), fracs)
@@ -1756,21 +1827,22 @@ contains
       ! All processes except the global lead process
       do iKS = 1, parallelKS%nLocalKS
         iK = parallelKS%localKS(1, iKS)
-        call unpackSPauliBlacs(env%blacs, over, kPoints(:,iK), neighbourList%iNeighbour,&
+        call unpackSPauliBlacs(envPart%group%blacs, over, kPoints(:,iK), neighbourList%iNeighbour,&
             & nNeighbourSK, iCellVec, cellVec, iSparseStart, img2CentCell, orb%mOrb, denseDesc,&
             & globalS)
         call pblasfx_phemm(globalS, denseDesc%blacsOrbSqr, eigvecs(:,:,iKS),&
             & denseDesc%blacsOrbSqr, globalSDotC, denseDesc%blacsOrbSqr)
         do iEig = 1, nOrb
-          if (env%blacs%orbitalGrid%lead) then
-            call collector%getline_lead(env%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS),&
+          if (envPart%group%blacs%orbitalGrid%lead) then
+            call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS),&
                 & localEigvec)
-            call collector%getline_lead(env%blacs%orbitalGrid, iEig, globalSDotC, localSDotC)
-            call mpifx_send(env%mpi%interGroupComm, localEigvec, env%mpi%interGroupComm%leadrank)
-            call mpifx_send(env%mpi%interGroupComm, localSDotC, env%mpi%interGroupComm%leadrank)
+            call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, globalSDotC,&
+                & localSDotC)
+            call mpifx_send(envPart%cross%mpi%comm, localEigvec, envPart%cross%mpi%comm%leadrank)
+            call mpifx_send(envPart%cross%mpi%comm, localSDotC, envPart%cross%mpi%comm%leadrank)
           else
-            call collector%getline_follow(env%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS))
-            call collector%getline_follow(env%blacs%orbitalGrid, iEig, globalSDotC)
+            call collector%getline_follow(envPart%group%blacs%orbitalGrid, iEig, eigvecs(:,:,iKS))
+            call collector%getline_follow(envPart%group%blacs%orbitalGrid, iEig, globalSDotC)
           end if
         end do
       end do
@@ -3248,7 +3320,7 @@ contains
       & totalLatDeriv, derivs)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> File ID
     type(TFileDescr), intent(inout) :: fdDetailedOut
@@ -4443,7 +4515,7 @@ contains
       & nNeighbourSK, iAtomStart, iPair, img2CentCell, kPoint, iCellVec, cellVec, ham, iHam)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Write dense hamiltonian and overlap matrices
     logical, intent(in) :: tWriteHS
@@ -4501,12 +4573,11 @@ contains
     call qm2ud(hamUpDown)
 
     ! Write out matrices if necessary and quit.
-    call writeHS(env, tWriteHS, tWriteRealHS, tRealHS, hamUpDown, over, neighbourList%iNeighbour,&
-        & nNeighbourSK, iAtomStart, iPair, img2CentCell, kPoint, iCellVec, cellVec, iHam)
-    write(env%stdOut, "(A)") "Hamilton/Overlap written, exiting program."
-    call env%destruct()
-    call destructGlobalEnv()
-    call abortProgram()
+    call writeHS(env%TLocalEnv, tWriteHS, tWriteRealHS, tRealHS, hamUpDown, over,&
+        & neighbourList%iNeighbour, nNeighbourSK, iAtomStart, iPair, img2CentCell, kPoint,&
+        & iCellVec, cellVec, iHam)
+    call env%writeTimings()
+    call env%cleanShutdown("Hamilton/Overlap written, exiting program.")
 
   end subroutine writeHSAndStop
 
@@ -4516,7 +4587,7 @@ contains
       & iAtomStart, iPair, img2CentCell, kPoint, iCellVec, cellVec, iHam)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Should the hamiltonian and overlap be written out as dense matrices
     logical, intent(in) :: tWriteHS
@@ -4566,14 +4637,14 @@ contains
 
     if (tWriteRealHS) then
       do iS = 1, nSpin
-        call writeSparse("hamreal" // i2c(iS) // ".dat", ham(:,iS), iNeighbour, nNeighbourSK,&
+        call writeSparse(env, "hamreal" // i2c(iS) // ".dat", ham(:,iS), iNeighbour, nNeighbourSK,&
             & iAtomStart, iPair, img2CentCell, iCellVec, cellVec)
         if (allocated(iHam)) then
-          call writeSparse("hamimag" // i2c(iS) // ".dat", iHam(:,iS), iNeighbour, nNeighbourSK,&
-              & iAtomStart, iPair, img2CentCell, iCellVec, cellVec)
+          call writeSparse(env, "hamimag" // i2c(iS) // ".dat", iHam(:,iS), iNeighbour,&
+              & nNeighbourSK, iAtomStart, iPair, img2CentCell, iCellVec, cellVec)
         end if
       end do
-      call writeSparse("overreal.dat", over, iNeighbour, nNeighbourSK, iAtomStart, iPair,&
+      call writeSparse(env, "overreal.dat", over, iNeighbour, nNeighbourSK, iAtomStart, iPair,&
           & img2CentCell, iCellVec, cellVec)
     end if
     if (tWriteHS) then
@@ -5332,7 +5403,7 @@ contains
       & tLatticeChanged, tStopDriver)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Socket communication object
     type(IpiSocketComm), allocatable, intent(in) :: socket
@@ -5357,10 +5428,10 @@ contains
 
     real(dp) :: tmpLatVecs(3, 3)
 
-    @:ASSERT(env%tGlobalLead .eqv. allocated(socket))
+    @:ASSERT(env%isGlobalLead .eqv. allocated(socket))
 
-    if (env%tGlobalLead) then
-      call socket%receive(env, coord0, tmpLatVecs, tStopDriver)
+    if (env%isGlobalLead) then
+      call socket%receive(env%TLocalEnv, coord0, tmpLatVecs, tStopDriver)
     end if
     tCoordsChanged = .true.
     if (tPeriodic .and. .not. tStopDriver) then
@@ -5369,11 +5440,11 @@ contains
     tLatticeChanged = tPeriodic
   #:if WITH_MPI
     ! update all nodes with the received information
-    call mpifx_bcast(env%mpi%globalComm, coord0)
-    call mpifx_bcast(env%mpi%globalComm, latVecs)
-    call mpifx_bcast(env%mpi%globalComm, tCoordsChanged)
-    call mpifx_bcast(env%mpi%globalComm, tLatticeChanged)
-    call mpifx_bcast(env%mpi%globalComm, tStopDriver)
+    call mpifx_bcast(env%mpi%comm, coord0)
+    call mpifx_bcast(env%mpi%comm, latVecs)
+    call mpifx_bcast(env%mpi%comm, tCoordsChanged)
+    call mpifx_bcast(env%mpi%comm, tLatticeChanged)
+    call mpifx_bcast(env%mpi%comm, tStopDriver)
   #:endif
 
   end subroutine receiveGeometryFromSocket
@@ -5807,7 +5878,7 @@ contains
     type(TElStatPotentials), intent(in) :: esp
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Step of the geometry driver
     integer, intent(in) :: iGeoStep
@@ -5819,7 +5890,7 @@ contains
     integer :: ii
     character(lc) :: tmpStr
 
-    if (env%tGlobalLead) then
+    if (env%isGlobalLead) then
       if (esp%tAppendEsp) then
         call openFile(fdEsp, trim(esp%EspOutFile), mode="a")
       else
@@ -6381,7 +6452,7 @@ contains
   subroutine writeExcitedStateForces(env, fileName, derivs, excitedDerivs, indNACouplings)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> File name
     character(*), intent(in) :: fileName
@@ -6398,9 +6469,7 @@ contains
     type(TFileDescr) :: fd
     integer :: ii, iAt, offSet
 
-  #:if WITH_MPI
-    if (.not. env%mpi%tGlobalLead) return
-  #:endif
+    if (.not. env%isGlobalLead) return
 
     offSet = indNACouplings(1)
     call openFile(fd, fileName, mode="w")

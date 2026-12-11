@@ -28,6 +28,7 @@ and use `@:ASSERT()` to test statements that are true about results. A
 minimal test case can look something like
 
 .. code-block:: Fortran
+   :force:
    :linenos:
 
    #:include "fortuno_serial.fypp"

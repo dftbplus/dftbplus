@@ -9,7 +9,7 @@
 
 !> Implementation of the charge model 5 (CM5)
 module dftbp_solvation_cm5
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_accuracy, only : dp
   use dftbp_common_constants, only : symbolToNumber
   use dftbp_dftb_periodic, only : getNrOfNeighboursForAll, TNeighbourList
@@ -194,7 +194,7 @@ contains
     class(TChargeModel5), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> list of neighbours to atoms
     type(TNeighbourList), intent(in) :: neighList

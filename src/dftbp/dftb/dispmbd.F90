@@ -13,8 +13,8 @@ module dftbp_dftb_dispmbd
   ! TODO: Customizable output for mbdPrinter
   use dftbp_common_accuracy, only : dp, lc, mc
   use dftbp_common_constants, only : symbolToNumber
-  use dftbp_common_environment, only : TEnvironment
-  use dftbp_common_globalenv, only : stdOut0
+  use dftbp_common_environment, only : TLocalEnv, TGroupEnv
+  use dftbp_common_process, only : stdOut0
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_dispiface, only : TDispersionIface
   use dftbp_dftb_periodic, only : TNeighbourList
@@ -22,6 +22,10 @@ module dftbp_dftb_dispmbd
   use dftbp_geometry_simplegeometry, only : volume
   use dftbp_type_commontypes, only : TOrbitals
   use dftbp_type_typegeometry, only : TGeometry
+#:if WITH_MPI
+  use dftbp_common_commbinding, only : TCommBinding
+  use dftbp_extlibs_mbd, only : setMbdCommunicator
+#:endif
   implicit none (type, external)
 
   private
@@ -75,6 +79,11 @@ module dftbp_dftb_dispmbd
     !> Caught error message from Libmbd
     character(len=lc) :: errMessage
 
+  #:if WITH_MPI
+    !> Binding to the communicator passed to Libmbd
+    type(TCommBinding) :: commBinding
+  #:endif
+
   contains
 
     procedure :: updateCoords
@@ -92,10 +101,13 @@ module dftbp_dftb_dispmbd
 contains
 
   !> Initialize instance of MBD calculation
-  subroutine TDispMbd_init(this, inp, geom, isPostHoc)
+  subroutine TDispMbd_init(this, env, inp, geom, isPostHoc)
 
     !> Instance
     type(TDispMbd), intent(out) :: this
+
+    !> Environment (Libmbd uses its communicator)
+    type(TGroupEnv), intent(in) :: env
 
     !> MBD input structure
     type(TDispMbdInp), intent(inout) :: inp
@@ -110,6 +122,10 @@ contains
     integer :: iSp
 
     @:ASSERT(.not. allocated(this%calculator))
+  #:if WITH_MPI
+    call setMbdCommunicator(inp, env%mpi%comm%id)
+    call this%commBinding%bind(env%mpi%comm)
+  #:endif
     allocate(this%calculator)
     inp%printer => mbdPrinter
     call this%calculator%init(inp)
@@ -149,7 +165,7 @@ contains
     class(TDispMbd), intent(inout) :: this
 
     !> Computational environment
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Neighbour list
     type(TNeighbourList), intent(in) :: neigh
@@ -167,6 +183,9 @@ contains
     type(TStatus), intent(out) :: stat
 
     @:ASSERT(allocated(this%calculator))
+  #:if WITH_MPI
+    @:ASSERT(this%commBinding%isBoundTo(env%mpi%comm))
+  #:endif
     call this%calculator%update_coords(coords(:,:size(species0)))
 
     ! mark properties as requiring re-evaluation
@@ -246,7 +265,7 @@ contains
     class(TDispMbd), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> List of neighbours to atoms
     type(TNeighbourList), intent(in) :: neigh
@@ -267,6 +286,9 @@ contains
     integer, intent(out), optional :: stat
 
     @:ASSERT(allocated(this%calculator))
+  #:if WITH_MPI
+    @:ASSERT(this%commBinding%isBoundTo(env%mpi%comm))
+  #:endif
 
     if (.not.this%chargesUpdated) then
       return
@@ -397,7 +419,7 @@ contains
     class(TDispMbd), intent(in) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Error code return, 0 if no problems
     integer, intent(out), optional :: err

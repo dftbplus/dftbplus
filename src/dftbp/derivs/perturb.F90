@@ -13,7 +13,7 @@ module dftbp_derivs_perturb
   use, intrinsic :: ieee_arithmetic, only : ieee_quiet_nan, ieee_value
   use dftbp_common_accuracy, only : dp, lc, mc
   use dftbp_common_constants, only : AA__Bohr, Bohr__AA, Hartree__eV, quaternionName
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv, TGroupEnv
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_common_status, only : TStatus
   use dftbp_derivs_fermihelper, only : deltamn
@@ -191,18 +191,22 @@ contains
 
 
   !> Perturbation at q=0 with respect to a static electric field
-  subroutine wrtEField(this, env, parallelKS, filling, eigvals, eigVecsReal, eigVecsCplx, ham,&
-      & over, boundaryCond, orb, nAtom, species, neighbourList, nNeighbourSK, denseDesc,&
-      & iSparseStart, img2CentCell, coord, coord0, sccCalc, maxSccIter, sccTol, isSccConvRequired,&
-      & nMixElements, nIneqMixElements, iEqOrbitals, tempElec, Ef, spinW, thirdOrd, dftbU,&
-      & iEqBlockDftbu, onsMEs, iEqBlockOnSite, hybridXc, nNeighbourCam, chrgMixerReal, kPoint,&
-      & kWeight, iCellVec, cellVec, polarisability, dEi, dqOut, neFermi, dEfdE, errStatus, omega)
+  subroutine wrtEField(this, env, groupEnv, parallelKS, filling, eigvals, eigVecsReal,&
+      & eigVecsCplx, ham, over, boundaryCond, orb, nAtom, species, neighbourList, nNeighbourSK,&
+      & denseDesc, iSparseStart, img2CentCell, coord, coord0, sccCalc, maxSccIter, sccTol,&
+      & isSccConvRequired, nMixElements, nIneqMixElements, iEqOrbitals, tempElec, Ef, spinW,&
+      & thirdOrd, dftbU, iEqBlockDftbu, onsMEs, iEqBlockOnSite, hybridXc, nNeighbourCam,&
+      & chrgMixerReal, kPoint, kWeight, iCellVec, cellVec, polarisability, dEi, dqOut, neFermi,&
+      & dEfdE, errStatus, omega)
 
     !> Instance
     class(TResponse), intent(in) :: this
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -389,11 +393,11 @@ contains
     write(env%stdOut,*)'Perturbation calculation with respect to applied electric field'
     write(env%stdOut,*)
 
-    call init_perturbation(env, parallelKS, this%tolDegen, nOrbs, nKpts, nSpin, nIndepHam, maxFill,&
-        & filling, ham, nFilled, nEmpty, dHam, dRho, idHam, idRho, degenTransform, hybridXc,&
-        & sSqrReal, over, neighbourList, nNeighbourSK, denseDesc, iSparseStart, img2CentCell,&
-        & dRhoOut, dRhoIn, dRhoInSqr, dRhoOutSqr, dPotential, orb, nAtom, tMetallic, neFermi,&
-        & eigvals, beta, Ef, kWeight)
+    call init_perturbation(env%TLocalEnv, parallelKS, this%tolDegen, nOrbs, nKpts, nSpin,&
+        & nIndepHam, maxFill, filling, ham, nFilled, nEmpty, dHam, dRho, idHam, idRho,&
+        & degenTransform, hybridXc, sSqrReal, over, neighbourList, nNeighbourSK, denseDesc,&
+        & iSparseStart, img2CentCell, dRhoOut, dRhoIn, dRhoInSqr, dRhoOutSqr, dPotential, orb,&
+        & nAtom, tMetallic, neFermi, eigvals, beta, Ef, kWeight)
 
     tSccCalc = allocated(sccCalc)
 
@@ -460,23 +464,23 @@ contains
 
         dEiTmp(:,:,:) = 0.0_dp
         if (allocated(polarisability)) then
-          call response(env, parallelKS, dPotential, nAtom, orb, species, neighbourList,&
-              & nNeighbourSK, img2CentCell, iSparseStart, denseDesc, over, iEqOrbitals, sccCalc,&
-              & sccTol, isSccConvRequired, maxSccIter, chrgMixerReal, nMixElements,&
-              & nIneqMixElements, dqIn, dqOut(:,:,:,iCart), hybridXc, nNeighbourCam, sSqrReal,&
-              & dRhoInSqr, dRhoOutSqr, dRhoIn, dRhoOut, nSpin, maxFill, spinW, thirdOrd, dftbU,&
-              & iEqBlockDftbu, onsMEs, iEqBlockOnSite, dqBlockIn, dqBlockOut, eigVals,&
+          call response(env, groupEnv, parallelKS, dPotential, nAtom, orb, species,&
+              & neighbourList, nNeighbourSK, img2CentCell, iSparseStart, denseDesc, over,&
+              & iEqOrbitals, sccCalc, sccTol, isSccConvRequired, maxSccIter, chrgMixerReal,&
+              & nMixElements, nIneqMixElements, dqIn, dqOut(:,:,:,iCart), hybridXc, nNeighbourCam,&
+              & sSqrReal, dRhoInSqr, dRhoOutSqr, dRhoIn, dRhoOut, nSpin, maxFill, spinW, thirdOrd,&
+              & dftbU, iEqBlockDftbu, onsMEs, iEqBlockOnSite, dqBlockIn, dqBlockOut, eigVals,&
               & degenTransform, dEiTmp, dEfdETmp, filling, Ef, this%isEfFixed, dHam, idHam, dRho,&
               & idRho, beta, tMetallic, neFermi, nFilled, nEmpty, kPoint, kWeight, cellVec,&
               & iCellVec, eigVecsReal, eigVecsCplx, dPsiReal, dPsiCmplx, coord, errStatus,&
               & omega(iOmega), dDipole=polarisability(:, iCart, iOmega), eta=this%eta)
         else
-          call response(env, parallelKS, dPotential, nAtom, orb, species, neighbourList,&
-              & nNeighbourSK, img2CentCell, iSparseStart, denseDesc, over, iEqOrbitals, sccCalc,&
-              & sccTol, isSccConvRequired, maxSccIter, chrgMixerReal, nMixElements,&
-              & nIneqMixElements, dqIn, dqOut(:,:,:,iCart), hybridXc, nNeighbourCam, sSqrReal,&
-              & dRhoInSqr, dRhoOutSqr, dRhoIn, dRhoOut, nSpin, maxFill, spinW, thirdOrd, dftbU,&
-              & iEqBlockDftbu, onsMEs, iEqBlockOnSite, dqBlockIn, dqBlockOut, eigVals,&
+          call response(env, groupEnv, parallelKS, dPotential, nAtom, orb, species,&
+              & neighbourList, nNeighbourSK, img2CentCell, iSparseStart, denseDesc, over,&
+              & iEqOrbitals, sccCalc, sccTol, isSccConvRequired, maxSccIter, chrgMixerReal,&
+              & nMixElements, nIneqMixElements, dqIn, dqOut(:,:,:,iCart), hybridXc, nNeighbourCam,&
+              & sSqrReal, dRhoInSqr, dRhoOutSqr, dRhoIn, dRhoOut, nSpin, maxFill, spinW, thirdOrd,&
+              & dftbU, iEqBlockDftbu, onsMEs, iEqBlockOnSite, dqBlockIn, dqBlockOut, eigVals,&
               & degenTransform, dEiTmp, dEfdETmp, filling, Ef, this%isEfFixed, dHam, idHam, dRho,&
               & idRho, beta, tMetallic, neFermi, nFilled, nEmpty, kPoint, kWeight, cellVec,&
               & iCellVec, eigVecsReal, eigVecsCplx, dPsiReal, dPsiCmplx, coord, errStatus,&
@@ -504,7 +508,7 @@ contains
 
   #:if WITH_SCALAPACK
     if (allocated(dEi)) then
-      call mpifx_allreduceip(env%mpi%globalComm, dEi, MPI_SUM)
+      call mpifx_allreduceip(env%mpi%comm, dEi, MPI_SUM)
     end if
   #:endif
 
@@ -516,7 +520,7 @@ contains
 
 
   !> Response with respect to a potential at atomic sites
-  subroutine wrtVAtom(this, env, parallelKS, isAutotestWritten, autotestTagFile,&
+  subroutine wrtVAtom(this, env, groupEnv, parallelKS, isAutotestWritten, autotestTagFile,&
       & isTagResultsWritten, resultsTagFile, taggedWriter, isBandWritten, fdDetailedOut, filling,&
       & eigvals, eigVecsReal, eigVecsCplx, ham, over, orb, nAtom, species, neighbourList,&
       & nNeighbourSK, denseDesc, iSparseStart, img2CentCell, isRespKernelRPA, sccCalc, maxSccIter,&
@@ -528,8 +532,11 @@ contains
     !> Instance
     class(TResponse), intent(in) :: this
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -739,11 +746,11 @@ contains
       isSccRequired = isSccConvRequired
     end if
 
-    call init_perturbation(env, parallelKS, this%tolDegen, nOrbs, nKpts, nSpin, nIndepHam, maxFill,&
-        & filling, ham, nFilled, nEmpty, dHam, dRho, idHam, idRho, degenTransform, hybridXc,&
-        & sSqrReal, over, neighbourList, nNeighbourSK, denseDesc, iSparseStart, img2CentCell,&
-        & dRhoOut, dRhoIn, dRhoInSqr, dRhoOutSqr, dPotential, orb, nAtom, tMetallic, neFermi,&
-        & eigvals, beta, Ef, kWeight)
+    call init_perturbation(env%TLocalEnv, parallelKS, this%tolDegen, nOrbs, nKpts, nSpin,&
+        & nIndepHam, maxFill, filling, ham, nFilled, nEmpty, dHam, dRho, idHam, idRho,&
+        & degenTransform, hybridXc, sSqrReal, over, neighbourList, nNeighbourSK, denseDesc,&
+        & iSparseStart, img2CentCell, dRhoOut, dRhoIn, dRhoInSqr, dRhoOutSqr, dPotential, orb,&
+        & nAtom, tMetallic, neFermi, eigvals, beta, Ef, kWeight)
 
     write(env%stdOut,*)
     write(env%stdOut,*)'Perturbation calculation of atomic polarisability kernel'
@@ -806,20 +813,21 @@ contains
       lpOmega: do iOmega = 1, size(omega)
 
         dEi(:,:,:) = 0.0_dp
-        call response(env, parallelKS, dPotential, nAtom, orb, species, neighbourList,&
-            & nNeighbourSK, img2CentCell, iSparseStart, denseDesc, over, iEqOrbitals, sccCalc,&
-            & sccTol, isSccRequired, nIter, chrgMixerReal, nMixElements, nIneqMixElements, dqIn,&
-            & dqOut, hybridXc, nNeighbourCam, sSqrReal, dRhoInSqr, dRhoOutSqr, dRhoIn, dRhoOut,&
-            & nSpin, maxFill, spinW, thirdOrd, dftbU, iEqBlockDftbu, onsMEs, iEqBlockOnSite,&
-            & dqBlockIn, dqBlockOut, eigVals, degenTransform, dEi, dEf, filling, Ef,&
-            & this%isEfFixed, dHam, idHam, dRho, idRho, beta, tMetallic, neFermi, nFilled,&
-            & nEmpty, kPoint, kWeight, cellVec, iCellVec, eigVecsReal, eigVecsCplx, dPsiReal,&
-            & dPsiCmplx, coord, errStatus, omega(iOmega), isHelical=isHelical, eta=this%eta)
+        call response(env, groupEnv, parallelKS, dPotential, nAtom, orb, species,&
+            & neighbourList, nNeighbourSK, img2CentCell, iSparseStart, denseDesc, over,&
+            & iEqOrbitals, sccCalc, sccTol, isSccRequired, nIter, chrgMixerReal, nMixElements,&
+            & nIneqMixElements, dqIn, dqOut, hybridXc, nNeighbourCam, sSqrReal, dRhoInSqr,&
+            & dRhoOutSqr, dRhoIn, dRhoOut, nSpin, maxFill, spinW, thirdOrd, dftbU, iEqBlockDftbu,&
+            & onsMEs, iEqBlockOnSite, dqBlockIn, dqBlockOut, eigVals, degenTransform, dEi, dEf,&
+            & filling, Ef, this%isEfFixed, dHam, idHam, dRho, idRho, beta, tMetallic, neFermi,&
+            & nFilled, nEmpty, kPoint, kWeight, cellVec, iCellVec, eigVecsReal, eigVecsCplx,&
+            & dPsiReal, dPsiCmplx, coord, errStatus, omega(iOmega), isHelical=isHelical,&
+            & eta=this%eta)
           @:PROPAGATE_ERROR(errStatus)
 
       #:if WITH_SCALAPACK
         ! Add up and distribute eigenvalue derivatives from each processor
-        call mpifx_allreduceip(env%mpi%globalComm, dEi, MPI_SUM)
+        call mpifx_allreduceip(env%mpi%comm, dEi, MPI_SUM)
       #:endif
 
         if (isTagResultsWritten) then
@@ -900,20 +908,24 @@ contains
 
 
   !> Response with respect to external charge positions (at q=0)
-  subroutine dxExtCharges(this, env, parallelKS, isAutotestWritten, autotestTagFile,&
-      & isTagResultsWritten, resultsTagFile, taggedWriter, isBandWritten, tWriteDetailedOut,&
-      & fdDetailedOut, filling, eigvals, eigVecsReal, eigVecsCplx, ham, over, orb, nAtom, species,&
-      & neighbourList, nNeighbourSK, denseDesc, iSparseStart, img2CentCell, sccCalc, maxSccIter,&
-      & sccTol, nMixElements, nIneqMixElements, iEqOrbitals, tempElec, Ef, spinW, thirdOrd, dftbU,&
-      & iEqBlockDftbu, onsMEs, iEqBlockOnSite, hybridXc, nNeighbourCam, chrgMixerReal, isPeriodic,&
-      & coord, kPoint, kWeight, iCellVec, cellVec, nEFermi, wrtWhichCharges, nCombinedCharges,&
-      & wrtCombinedCharges, combinedJacobian, dqdxExt, errStatus, omega, isHelical)
+  subroutine dxExtCharges(this, env, groupEnv, parallelKS, isAutotestWritten,&
+      & autotestTagFile, isTagResultsWritten, resultsTagFile, taggedWriter, isBandWritten,&
+      & tWriteDetailedOut, fdDetailedOut, filling, eigvals, eigVecsReal, eigVecsCplx, ham, over,&
+      & orb, nAtom, species, neighbourList, nNeighbourSK, denseDesc, iSparseStart, img2CentCell,&
+      & sccCalc, maxSccIter, sccTol, nMixElements, nIneqMixElements, iEqOrbitals, tempElec, Ef,&
+      & spinW, thirdOrd, dftbU, iEqBlockDftbu, onsMEs, iEqBlockOnSite, hybridXc, nNeighbourCam,&
+      & chrgMixerReal, isPeriodic, coord, kPoint, kWeight, iCellVec, cellVec, nEFermi,&
+      & wrtWhichCharges, nCombinedCharges, wrtCombinedCharges, combinedJacobian, dqdxExt,&
+      & errStatus, omega, isHelical)
 
     !> Instance
     class(TResponse), intent(in) :: this
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -1182,11 +1194,11 @@ contains
     nIter = maxSccIter
     isSccRequired = .true.
 
-    call init_perturbation(env, parallelKS, this%tolDegen, nOrbs, nKpts, nSpin, nIndepHam, maxFill,&
-        & filling, ham, nFilled, nEmpty, dHam, dRho, idHam, idRho, degenTransform, hybridXc,&
-        & sSqrReal, over, neighbourList, nNeighbourSK, denseDesc, iSparseStart, img2CentCell,&
-        & dRhoOut, dRhoIn, dRhoInSqr, dRhoOutSqr, dPotential, orb, nAtom, tMetallic, neFermi,&
-        & eigvals, beta, Ef, kWeight)
+    call init_perturbation(env%TLocalEnv, parallelKS, this%tolDegen, nOrbs, nKpts, nSpin,&
+        & nIndepHam, maxFill, filling, ham, nFilled, nEmpty, dHam, dRho, idHam, idRho,&
+        & degenTransform, hybridXc, sSqrReal, over, neighbourList, nNeighbourSK, denseDesc,&
+        & iSparseStart, img2CentCell, dRhoOut, dRhoIn, dRhoInSqr, dRhoOutSqr, dPotential, orb,&
+        & nAtom, tMetallic, neFermi, eigvals, beta, Ef, kWeight)
 
     allocate(dqOut(orb%mOrb, nAtom, nSpin))
     allocate(dqNetAtom(nAtom))
@@ -1273,20 +1285,21 @@ contains
         lpOmega: do iOmega = 1, size(omega)
 
           dEi(:,:,:) = 0.0_dp
-          call response(env, parallelKS, dPotential, nAtom, orb, species, neighbourList,&
-              & nNeighbourSK, img2CentCell, iSparseStart, denseDesc, over, iEqOrbitals, sccCalc,&
-              & sccTol, isSccRequired, nIter, chrgMixerReal, nMixElements, nIneqMixElements, dqIn,&
-              & dqOut, hybridXc, nNeighbourCam, sSqrReal, dRhoInSqr, dRhoOutSqr, dRhoIn, dRhoOut,&
-              & nSpin, maxFill, spinW, thirdOrd, dftbU, iEqBlockDftbu, onsMEs, iEqBlockOnSite,&
-              & dqBlockIn, dqBlockOut, eigVals, degenTransform, dEi, dEf, filling, Ef,&
-              & this%isEfFixed, dHam, idHam, dRho, idRho, beta, tMetallic, neFermi, nFilled,&
-              & nEmpty, kPoint, kWeight, cellVec, iCellVec, eigVecsReal, eigVecsCplx, dPsiReal,&
-              & dPsiCmplx, coord, errStatus, omega(iOmega), isHelical=isHelical, eta=this%eta)
+          call response(env, groupEnv, parallelKS, dPotential, nAtom, orb, species,&
+              & neighbourList, nNeighbourSK, img2CentCell, iSparseStart, denseDesc, over,&
+              & iEqOrbitals, sccCalc, sccTol, isSccRequired, nIter, chrgMixerReal, nMixElements,&
+              & nIneqMixElements, dqIn, dqOut, hybridXc, nNeighbourCam, sSqrReal, dRhoInSqr,&
+              & dRhoOutSqr, dRhoIn, dRhoOut, nSpin, maxFill, spinW, thirdOrd, dftbU,&
+              & iEqBlockDftbu, onsMEs, iEqBlockOnSite, dqBlockIn, dqBlockOut, eigVals,&
+              & degenTransform, dEi, dEf, filling, Ef, this%isEfFixed, dHam, idHam, dRho, idRho,&
+              & beta, tMetallic, neFermi, nFilled, nEmpty, kPoint, kWeight, cellVec, iCellVec,&
+              & eigVecsReal, eigVecsCplx, dPsiReal, dPsiCmplx, coord, errStatus, omega(iOmega),&
+              & isHelical=isHelical, eta=this%eta)
           @:PROPAGATE_ERROR(errStatus)
 
       #:if WITH_SCALAPACK
           ! Add up and distribute eigenvalue derivatives from each processor
-          call mpifx_allreduceip(env%mpi%globalComm, dEi, MPI_SUM)
+          call mpifx_allreduceip(env%mpi%comm, dEi, MPI_SUM)
       #:endif
 
           call getOnsitePopulation(dRho(:,1), orb, iSparseStart, dqNetAtom)
@@ -1340,21 +1353,25 @@ contains
 
 
   !> Static (frequency independent) perturbation at q=0 with respect to atomic postitions
-  subroutine dxAtom(this, env, parallelKS, filling, eigvals, eigVecsReal, eigVecsCplx, rhoPrim,&
-      & potential, qOrb, q0, ham, over, skHamCont, skOverCont, nonSccDeriv, orb, nAtom, species,&
-      & speciesnames, neighbourList, nNeighbourSK, denseDesc, iSparseStart, img2CentCell, coord,&
-      & sccCalc, maxSccIter, sccTol, nMixElements, nIneqMixElements, iEqOrbitals, tempElec, Ef,&
-      & tFixEf, spinW, thirdOrd, DftbU, iEqBlockDftbu, onsMEs, iEqBlockOnSite, hybridXc,&
-      & nNeighbourLC, chrgMixerReal, isBandWritten, taggedWriter, isAutotestWritten,&
-      & autoTestTagFile, isTagResultsWritten, taggedResultsFile, tWriteDetailedOut, fdDetailedOut,&
-      & kPoint, kWeight, iCellVec, cellVec, isPeriodic, tPrintMulliken, wrtWhichCharges,&
-      & nCombinedCharges, wrtCombinedCharges, combinedJacobian, errStatus, isHelical, dqdx)
+  subroutine dxAtom(this, env, groupEnv, parallelKS, filling, eigvals, eigVecsReal,&
+      & eigVecsCplx, rhoPrim, potential, qOrb, q0, ham, over, skHamCont, skOverCont, nonSccDeriv,&
+      & orb, nAtom, species, speciesnames, neighbourList, nNeighbourSK, denseDesc, iSparseStart,&
+      & img2CentCell, coord, sccCalc, maxSccIter, sccTol, nMixElements, nIneqMixElements,&
+      & iEqOrbitals, tempElec, Ef, tFixEf, spinW, thirdOrd, DftbU, iEqBlockDftbu, onsMEs,&
+      & iEqBlockOnSite, hybridXc, nNeighbourLC, chrgMixerReal, isBandWritten, taggedWriter,&
+      & isAutotestWritten, autoTestTagFile, isTagResultsWritten, taggedResultsFile,&
+      & tWriteDetailedOut, fdDetailedOut, kPoint, kWeight, iCellVec, cellVec, isPeriodic,&
+      & tPrintMulliken, wrtWhichCharges, nCombinedCharges, wrtCombinedCharges, combinedJacobian,&
+      & errStatus, isHelical, dqdx)
 
     !> Instance
     class(TResponse), intent(in) :: this
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> K-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -1638,9 +1655,9 @@ contains
     integer :: blockSize, iLoc
 
     nn = denseDesc%fullSize
-    call scalafx_getdescriptor(env%blacs%orbitalGrid, nn, nn, env%blacs%rowBlockSize,&
-        & env%blacs%columnBlockSize, desc)
-    call blocks%init(env%blacs%orbitalGrid, desc, "c")
+    call scalafx_getdescriptor(groupEnv%blacs%orbitalGrid, nn, nn, groupEnv%blacs%rowBlockSize,&
+        & groupEnv%blacs%columnBlockSize, desc)
+    call blocks%init(groupEnv%blacs%orbitalGrid, desc, "c")
 
   #:endif
 
@@ -1663,11 +1680,11 @@ contains
       @:ASSERT(all(shape(dqdx) >= [nAtom, 3, nDerivs]))
     end if
 
-    call init_perturbation(env, parallelKS, this%tolDegen, nOrbs, nKpts, nSpin, nIndepHam, maxFill,&
-        & filling, ham, nFilled, nEmpty, dHam, dRho, idHam, idRho, degenTransform, hybridXc,&
-        & sSqrReal, over, neighbourList, nNeighbourSK, denseDesc, iSparseStart, img2CentCell,&
-        & dRhoOut, dRhoIn, dRhoInSqr, dRhoOutSqr, dPotential, orb, nAtom, tMetallic, neFermi,&
-        & eigvals, beta, Ef, kWeight)
+    call init_perturbation(env%TLocalEnv, parallelKS, this%tolDegen, nOrbs, nKpts, nSpin,&
+        & nIndepHam, maxFill, filling, ham, nFilled, nEmpty, dHam, dRho, idHam, idRho,&
+        & degenTransform, hybridXc, sSqrReal, over, neighbourList, nNeighbourSK, denseDesc,&
+        & iSparseStart, img2CentCell, dRhoOut, dRhoIn, dRhoInSqr, dRhoOutSqr, dPotential, orb,&
+        & nAtom, tMetallic, neFermi, eigvals, beta, Ef, kWeight)
 
     if (any(tMetallic)) then
       @:RAISE_ERROR(errStatus, -1, "Atom derivative perturbations are not currently supported for&
@@ -1863,7 +1880,7 @@ contains
 
           vdgamma(:,:,:) = 0.0_dp
           vAt(:,:) = 0.0_dp
-          call sccCalc%updateCoords(env, coord, coord, species, neighbourList)
+          call sccCalc%updateCoords(env, groupEnv, coord, coord, species, neighbourList)
           call sccCalc%updateCharges(env, qOrb, orb, species, errStatus, q0)
           @:PROPAGATE_ERROR(errStatus)
           call sccCalc%addPotentialDeriv(env, vAt(:,1), vdgamma, species, neighbourList%iNeighbour,&
@@ -1937,7 +1954,8 @@ contains
           if (tSccCalc .and. iSCCiter>1) then
             call sccCalc%updateCharges(env, dqIn + dqNonVariational, orb, species, errStatus)
             @:PROPAGATE_ERROR(errStatus)
-            call sccCalc%updateShifts(env, orb, species, neighbourList%iNeighbour, img2CentCell)
+            call sccCalc%updateShifts(env, groupEnv, orb, species, neighbourList%iNeighbour,&
+                & img2CentCell)
             ! Note, should ommit external charge and constraint shifts
             call sccCalc%getShiftPerAtom(dPotential%intAtom(:,1), isOnlyInternalShifts=.true.)
             call sccCalc%getShiftPerL(dPotential%intShell(:,:,1))
@@ -2025,7 +2043,7 @@ contains
 
               dOverWork = dOver(:,iCart)
               dEiTmp(:,:,:) = 0.0_dp
-              call dRhoReal(env, dHam, dOverWork, neighbourList, nNeighbourSK,&
+              call dRhoReal(groupEnv, dHam, dOverWork, neighbourList, nNeighbourSK,&
                   & iSparseStart, img2CentCell, denseDesc, iKS, parallelKS, nFilled(:,1:1),&
                   & nEmpty(:,1:1), eigVecsReal, eCiReal, eigVals, filling, Ef, beta, orb,&
                   & drho(:,iS), dRhoOutSqr, hybridXc, over, nNeighbourLC, degenTransform(iKS),&
@@ -2069,7 +2087,7 @@ contains
 
         #:if WITH_SCALAPACK
           ! Add up and distribute density matrix contributions from each group
-          call mpifx_allreduceip(env%mpi%globalComm, dRho, MPI_SUM)
+          call mpifx_allreduceip(env%mpi%comm, dRho, MPI_SUM)
         #:endif
 
           call ud2qm(dRho)
@@ -2119,7 +2137,8 @@ contains
                 if (allocated(hybridXc)) then
                   dRhoIn(:) = dRhoOut
                 #:if WITH_SCALAPACK
-                  call denseMullikenRealBlacs(env, parallelKS, denseDesc, dRhoInSqr, SSqrReal, dqIn)
+                  call denseMullikenRealBlacs(env, groupEnv, parallelKS, denseDesc,&
+                      & dRhoInSqr, SSqrReal, dqIn)
                 #:else
                   call denseMullikenReal(dRhoInSqr, SSqrReal, denseDesc%iAtomStart, dqIn)
                 #:endif
@@ -2136,7 +2155,8 @@ contains
                 if (allocated(hybridXc)) then
                   call chrgMixerReal%mix(dRhoIn, dqDiffRed)
                 #:if WITH_SCALAPACK
-                  call denseMullikenRealBlacs(env, parallelKS, denseDesc, dRhoInSqr, SSqrReal, dqIn)
+                  call denseMullikenRealBlacs(env, groupEnv, parallelKS, denseDesc,&
+                      & dRhoInSqr, SSqrReal, dqIn)
                 #:else
                   call denseMullikenReal(dRhoInSqr, SSqrReal, denseDesc%iAtomStart, dqIn)
                 #:endif
@@ -2144,7 +2164,7 @@ contains
                   call chrgMixerReal%mix(dqInpRed, dqDiffRed)
                 #:if WITH_SCALAPACK
                   ! Synchronise charges in order to avoid mixers that store a history drifting apart
-                  call mpifx_bcast(env%mpi%globalComm, dqInpRed)
+                  call mpifx_bcast(env%mpi%comm, dqInpRed)
                 #:endif
 
                   call OrbitalEquiv_expand(dqInpRed(:nIneqMixElements), iEqOrbitals, orb, dqIn)
@@ -2199,7 +2219,7 @@ contains
     end do lpDerivs
 
   #:if WITH_SCALAPACK
-    call mpifx_allreduceip(env%mpi%globalComm, dEi, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, dEi, MPI_SUM)
   #:endif
 
 !    write(env%stdOut, "(A)")'dEi/d (eV / AA)'
@@ -2390,18 +2410,21 @@ contains
   ! Internal routines
 
   !> Evaluates response, given the external perturbation
-  subroutine response(env, parallelKS, dPotential, nAtom, orb, species, neighbourList,&
-      & nNeighbourSK, img2CentCell, iSparseStart, denseDesc, over, iEqOrbitals, sccCalc, sccTol,&
-      & isSccConvRequired, maxSccIter, chrgMixerReal, nMixElements, nIneqMixElements, dqIn, dqOut,&
-      & hybridXc, nNeighbourCam, sSqrReal, dRhoInSqr, dRhoOutSqr, dRhoIn, dRhoOut, nSpin, maxFill,&
-      & spinW, thirdOrd, dftbU, iEqBlockDftbu, onsMEs, iEqBlockOnSite, dqBlockIn, dqBlockOut,&
-      & eigVals, degenTransform, dEi, dEf, filling, Ef, isEfFixed, dHam, idHam, dRho, idRho,&
-      & beta, tMetallic, neFermi, nFilled, nEmpty, kPoint, kWeight, cellVec, iCellVec,&
-      & eigVecsReal, eigVecsCplx, dPsiReal, dPsiCmplx, coord, errStatus, omega, dDipole, isHelical,&
-      & eta)
+  subroutine response(env, groupEnv, parallelKS, dPotential, nAtom, orb, species,&
+      & neighbourList, nNeighbourSK, img2CentCell, iSparseStart, denseDesc, over, iEqOrbitals,&
+      & sccCalc, sccTol, isSccConvRequired, maxSccIter, chrgMixerReal, nMixElements,&
+      & nIneqMixElements, dqIn, dqOut, hybridXc, nNeighbourCam, sSqrReal, dRhoInSqr, dRhoOutSqr,&
+      & dRhoIn, dRhoOut, nSpin, maxFill, spinW, thirdOrd, dftbU, iEqBlockDftbu, onsMEs,&
+      & iEqBlockOnSite, dqBlockIn, dqBlockOut, eigVals, degenTransform, dEi, dEf, filling, Ef,&
+      & isEfFixed, dHam, idHam, dRho, idRho, beta, tMetallic, neFermi, nFilled, nEmpty, kPoint,&
+      & kWeight, cellVec, iCellVec, eigVecsReal, eigVecsCplx, dPsiReal, dPsiCmplx, coord,&
+      & errStatus, omega, dDipole, isHelical, eta)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -2697,7 +2720,8 @@ contains
       if (tSccCalc .and. iSCCiter>1) then
         call sccCalc%updateCharges(env, dqIn, orb, species, errStatus)
         @:PROPAGATE_ERROR(errStatus)
-        call sccCalc%updateShifts(env, orb, species, neighbourList%iNeighbour, img2CentCell)
+        call sccCalc%updateShifts(env, groupEnv, orb, species, neighbourList%iNeighbour,&
+            & img2CentCell)
 
         ! Note, should ommit external charge and constraint shifts
         call sccCalc%getShiftPerAtom(dPotential%intAtom(:,1), isOnlyInternalShifts=.true.)
@@ -2771,11 +2795,11 @@ contains
             dRhoOutSqr(:,:,iS) = dRhoInSqr(:,:,iS)
           end if
 
-          call dRhoReal(env, dHam, dOver, neighbourList, nNeighbourSK, iSparseStart, img2CentCell,&
-              & denseDesc, iKS, parallelKS, nFilled, nEmpty, eigVecsReal, eCiReal, eigVals,&
-              & filling, Ef, beta, orb, dRho(:,iS), dRhoOutSqr, hybridXc, over, nNeighbourCam,&
-              & degenTransform(iKS), species, dEi, dPsiReal, coord, errStatus, omega, isHelical,&
-              & eta=eta)
+          call dRhoReal(groupEnv, dHam, dOver, neighbourList, nNeighbourSK, iSparseStart,&
+              & img2CentCell, denseDesc, iKS, parallelKS, nFilled, nEmpty, eigVecsReal, eCiReal,&
+              & eigVals, filling, Ef, beta, orb, dRho(:,iS), dRhoOutSqr, hybridXc, over,&
+              & nNeighbourCam, degenTransform(iKS), species, dEi, dPsiReal, coord, errStatus,&
+              & omega, isHelical, eta=eta)
           if (errStatus%hasError()) then
             exit
           end if
@@ -2788,7 +2812,7 @@ contains
 
           iK = parallelKS%localKS(1, iKS)
 
-          call dRhoPauli(env, dHam, idHam, neighbourList, nNeighbourSK, iSparseStart,&
+          call dRhoPauli(groupEnv, dHam, idHam, neighbourList, nNeighbourSK, iSparseStart,&
               & img2CentCell, denseDesc, parallelKS, nFilled, nEmpty, eigvecsCplx, eigVals, Ef,&
               & beta, orb, dRho, idRho, kPoint, kWeight, iCellVec, cellVec, iKS,&
               & degenTransform(iKS), species, coord, dEi, dPsiCmplx, errStatus, omega, isHelical,&
@@ -2811,7 +2835,7 @@ contains
 
           iK = parallelKS%localKS(1, iKS)
 
-          call dRhoCmplx(env, dHam, neighbourList, nNeighbourSK, iSparseStart, img2CentCell,&
+          call dRhoCmplx(groupEnv, dHam, neighbourList, nNeighbourSK, iSparseStart, img2CentCell,&
               & denseDesc, parallelKS, nFilled, nEmpty, eigvecsCplx, eigVals, Ef, beta, orb,&
               & dRho, kPoint, kWeight, iCellVec, cellVec, iKS, degenTransform(iKS), species,&
               & coord, dEi, dPsiCmplx, errStatus, omega, isHelical, eta=eta)
@@ -2825,7 +2849,7 @@ contains
 
     #:if WITH_SCALAPACK
       ! Add up and distribute density matrix contributions from each group
-      call mpifx_allreduceip(env%mpi%globalComm, dRho, MPI_SUM)
+      call mpifx_allreduceip(env%mpi%comm, dRho, MPI_SUM)
     #:endif
 
       if (allocated(dEf)) then
@@ -2847,7 +2871,7 @@ contains
           end if
 
           dqOut(:,:,iS) = 0.0_dp
-          call mulliken(env, dqOut(:,:,iS), over, dRho(:,iS), orb, &
+          call mulliken(groupEnv, dqOut(:,:,iS), over, dRho(:,iS), orb, &
               & neighbourList%iNeighbour, nNeighbourSK, img2CentCell, iSparseStart)
 
           dEf(iS) = -sum(dqOut(:,:, iS)) / neFermi(iS)
@@ -2858,7 +2882,7 @@ contains
             if (allocated(eigVecsReal)) then
 
               ! real case, no k-points
-              call dRhoFermiChangeReal(dRhoExtra(:, iS), env, maxFill, parallelKS, iKS,&
+              call dRhoFermiChangeReal(dRhoExtra(:, iS), groupEnv, maxFill, parallelKS, iKS,&
                   & neighbourList, nNeighbourSK, img2CentCell, iSparseStart, dEf, Ef, nFilled,&
                   & nEmpty, eigVecsReal, orb, denseDesc, beta, eigVals, dRhoOutSqr, species,&
                   & coord, isHelical)
@@ -2866,7 +2890,7 @@ contains
             elseif (nSpin > 2) then
 
               ! two component wavefunction cases
-              call dRhoFermiChangePauli(dRhoExtra, idRhoExtra, env, parallelKS, iKS,&
+              call dRhoFermiChangePauli(dRhoExtra, idRhoExtra, groupEnv, parallelKS, iKS,&
                   & kPoint, kWeight, iCellVec, cellVec, neighbourList, nNEighbourSK,&
                   & img2CentCell, iSparseStart, dEf, Ef, nFilled, nEmpty, eigVecsCplx, orb,&
                   & denseDesc, beta, eigVals, species, coord, errStatus, isHelical)
@@ -2875,10 +2899,10 @@ contains
             else
 
               ! Complex case with k-points
-              call dRhoFermiChangeCmplx(dRhoExtra, env, maxFill, parallelKS, iKS, kPoint, kWeight,&
-                  & iCellVec, cellVec, neighbourList, nNEighbourSK, img2CentCell, iSparseStart,&
-                  & dEf, Ef, nFilled, nEmpty, eigVecsCplx, orb, denseDesc, beta, eigVals,&
-                  & species, coord, isHelical)
+              call dRhoFermiChangeCmplx(dRhoExtra, groupEnv, maxFill, parallelKS, iKS, kPoint,&
+                  & kWeight, iCellVec, cellVec, neighbourList, nNEighbourSK, img2CentCell,&
+                  & iSparseStart, dEf, Ef, nFilled, nEmpty, eigVecsCplx, orb, denseDesc, beta,&
+                  & eigVals, species, coord, isHelical)
 
             end if
 
@@ -2896,7 +2920,7 @@ contains
 
       #:if WITH_SCALAPACK
         ! Add up and distribute density matrix contribution from each group
-        call mpifx_allreduceip(env%mpi%globalComm, dRhoExtra, MPI_SUM)
+        call mpifx_allreduceip(env%mpi%comm, dRhoExtra, MPI_SUM)
       #:endif
         dRho(:,:) = dRho + dRhoExtra
 
@@ -2951,7 +2975,8 @@ contains
             if (allocated(hybridXc)) then
               dRhoIn(:) = dRhoOut
             #:if WITH_SCALAPACK
-              call denseMullikenRealBlacs(env, parallelKS, denseDesc, dRhoInSqr, SSqrReal, dqIn)
+              call denseMullikenRealBlacs(env, groupEnv, parallelKS, denseDesc, dRhoInSqr,&
+                  & SSqrReal, dqIn)
             #:else
               call denseMullikenReal(dRhoInSqr, SSqrReal, denseDesc%iAtomStart, dqIn)
             #:endif
@@ -2968,7 +2993,8 @@ contains
             if (allocated(hybridXc)) then
               call chrgMixerReal%mix(dRhoIn, dqDiffRed)
             #:if WITH_SCALAPACK
-              call denseMullikenRealBlacs(env, parallelKS, denseDesc, dRhoInSqr, SSqrReal, dqIn)
+              call denseMullikenRealBlacs(env, groupEnv, parallelKS, denseDesc, dRhoInSqr,&
+                  & SSqrReal, dqIn)
             #:else
               call denseMullikenReal(dRhoInSqr, SSqrReal, denseDesc%iAtomStart, dqIn)
             #:endif
@@ -2976,7 +3002,7 @@ contains
               call chrgMixerReal%mix(dqInpRed, dqDiffRed)
             #:if WITH_SCALAPACK
               ! Synchronise charges in order to avoid mixers that store a history drifting apart
-              call mpifx_bcast(env%mpi%globalComm, dqInpRed)
+              call mpifx_bcast(env%mpi%comm, dqInpRed)
             #:endif
 
               call OrbitalEquiv_expand(dqInpRed(:nIneqMixElements), iEqOrbitals, orb, dqIn)
@@ -3065,7 +3091,7 @@ contains
       & eigvals, beta, Ef, kWeight)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS

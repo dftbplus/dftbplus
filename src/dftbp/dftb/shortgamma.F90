@@ -10,17 +10,14 @@
 !> Contains the calculator for the short-range part of the Gamma-electrostatics.
 module dftbp_dftb_shortgamma
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
-  use dftbp_common_schedule, only : getIndicesWithWorkload
+  use dftbp_common_environment, only : TLocalEnv, TGroupEnv
+  use dftbp_common_schedule, only : assembleChunks, distributeRangeWithWorkload
   use dftbp_dftb_h5correction, only : TH5Correction, TH5Correction_init, TH5CorrectionInput
   use dftbp_dftb_periodic, only : getNrOfNeighbours, TNeighbourList
   use dftbp_dftb_shortgammafuncs, only : expGamma, expGammaCutOff, expGammaDamped,&
       & expGammaDampedPrime, expGammaPrime
   use dftbp_dftb_uniquehubbard, only : TUniqueHubbard
   use dftbp_type_commontypes, only : TOrbitals
-#:if WITH_SCALAPACK
-  use dftbp_extlibs_mpifx, only : MPI_SUM, mpifx_allreduceip
-#:endif
   implicit none (type, external)
 
   private
@@ -121,7 +118,7 @@ contains
     type(TShortGamma), intent(out) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Input parameters
     type(TShortGammaInput), intent(inout) :: input
@@ -183,7 +180,7 @@ contains
     class(TShortGamma), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Coordinates
     real(dp), intent(in) :: coords(:,:)
@@ -230,7 +227,7 @@ contains
     class(TShortGamma), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Orbital information
     type(TOrbitals), intent(in) :: orb
@@ -645,7 +642,7 @@ contains
     class(TShortGamma), intent(in) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Differentiate with respect to position of this atom
     integer, intent(in) :: iAt
@@ -675,7 +672,6 @@ contains
     integer :: iU1, iU2
     integer, allocatable :: iterIndices(:), maxNeigh(:)
     real(dp) :: r(3), rab, rHat(3), tmpGamma, tmpGammaPrime, U1, U2
-    logical :: skipLoop
 
     nAtom = size(this%nNeigh_, dim=4)
 
@@ -684,69 +680,53 @@ contains
       maxNeigh(iAt1) = maxval(this%nNeigh_(:,:,:,iAt1))
     end do
 
-    skipLoop = .false.
-  #:if WITH_SCALAPACK
-    if (env%blacs%atomGrid%iProc /= -1) then
-      call getIndicesWithWorkload(env%blacs%atomGrid%nproc, env%blacs%atomGrid%iproc,&
-          & 1, nAtom, maxNeigh, iterIndices)
-    else
-      ! Do not calculate anything if process is not part of the atomic grid
-      skipLoop = .true.
-    end if
-  #:else
-    allocate(iterIndices(nAtom))
-    iterIndices(:) = [(iIter, iIter = 1, nAtom)]
-  #:endif
+    call distributeRangeWithWorkload(env, 1, nAtom, maxNeigh, iterIndices)
 
     shiftShellPrime(:,:,:) = 0.0_dp
-    if (.not. skipLoop) then
-      do iIter = 1, size(iterIndices)
-        iAt1 = iterIndices(iIter)
-        iSp1 = species(iAt1)
-        maxShell1 = orb%nShell(iSp1)
-        do iNeigh = 0, maxNeigh(iAt1)
-          iAt2 = iNeighbour(iNeigh, iAt1)
-          iAt2f = img2CentCell(iAt2)
-          if (iAt /= iAt2f .and. iAt /= iAt1) cycle
-          if (iAt1 == iAt2) cycle
-          iSp2 = species(iAt2f)
-          maxShell2 = orb%nShell(iSp2)
-          r(:) = coord(:,iAt1) - coord(:,iAt2)
-          rab = norm2(r)
-          rHat(:) = r / rab
-          do iSh1 = 1, maxShell1
-            iU1 = this%hubbU_%iHubbU(iSh1, iSp1)
-            U1 = this%hubbU_%uniqHubbU(iU1, iSp1)
-            do iSh2 = 1, maxShell2
-              iU2 = this%hubbU_%iHubbU(iSh2, iSp2)
-              U2 = this%hubbU_%uniqHubbU(iU2, iSp2)
-              if (iNeigh <= this%nNeigh_(iU2,iU1,species(iAt2f),iAt1)) then
-                if (this%damping_%isDamped(iSp1) .or. this%damping_%isDamped(iSp2)) then
-                  tmpGammaPrime = expGammaDampedPrime(rab, u2, u1, this%damping_%exponent)
-                else
-                  tmpGammaPrime = expGammaPrime(rab, u2, u1)
-                  if (allocated(this%h5Correction_)) then
-                    tmpGamma = expGamma(rab, u2, u1)
-                    call this%h5Correction_%scaleShortGammaDeriv(tmpGamma, tmpGammaPrime, iSp1,&
-                        & iSp2, rab)
-                  end if
+    do iIter = 1, size(iterIndices)
+      iAt1 = iterIndices(iIter)
+      iSp1 = species(iAt1)
+      maxShell1 = orb%nShell(iSp1)
+      do iNeigh = 0, maxNeigh(iAt1)
+        iAt2 = iNeighbour(iNeigh, iAt1)
+        iAt2f = img2CentCell(iAt2)
+        if (iAt /= iAt2f .and. iAt /= iAt1) cycle
+        if (iAt1 == iAt2) cycle
+        iSp2 = species(iAt2f)
+        maxShell2 = orb%nShell(iSp2)
+        r(:) = coord(:,iAt1) - coord(:,iAt2)
+        rab = norm2(r)
+        rHat(:) = r / rab
+        do iSh1 = 1, maxShell1
+          iU1 = this%hubbU_%iHubbU(iSh1, iSp1)
+          U1 = this%hubbU_%uniqHubbU(iU1, iSp1)
+          do iSh2 = 1, maxShell2
+            iU2 = this%hubbU_%iHubbU(iSh2, iSp2)
+            U2 = this%hubbU_%uniqHubbU(iU2, iSp2)
+            if (iNeigh <= this%nNeigh_(iU2,iU1,species(iAt2f),iAt1)) then
+              if (this%damping_%isDamped(iSp1) .or. this%damping_%isDamped(iSp2)) then
+                tmpGammaPrime = expGammaDampedPrime(rab, u2, u1, this%damping_%exponent)
+              else
+                tmpGammaPrime = expGammaPrime(rab, u2, u1)
+                if (allocated(this%h5Correction_)) then
+                  tmpGamma = expGamma(rab, u2, u1)
+                  call this%h5Correction_%scaleShortGammaDeriv(tmpGamma, tmpGammaPrime, iSp1,&
+                      & iSp2, rab)
                 end if
-                shiftShellPrime(iSh1,iAt1,1) = shiftShellPrime(iSh1,iAt1,1) &
-                    & + this%deltaQShell_(iSh2, iAt2f) * tmpGammaPrime * rHat(iCart)
-                shiftShellPrime(iSh2,iAt2f,1) = shiftShellPrime(iSh2,iAt2f,1) &
-                    & - this%deltaQShell_(iSh1, iAt1) * tmpGammaPrime * rHat(iCart)
               end if
-            end do
+              shiftShellPrime(iSh1,iAt1,1) = shiftShellPrime(iSh1,iAt1,1) &
+                  & + this%deltaQShell_(iSh2, iAt2f) * tmpGammaPrime * rHat(iCart)
+              shiftShellPrime(iSh2,iAt2f,1) = shiftShellPrime(iSh2,iAt2f,1) &
+                  & - this%deltaQShell_(iSh1, iAt1) * tmpGammaPrime * rHat(iCart)
+            end if
           end do
         end do
       end do
-    endif
+    end do
 
     shiftShellPrime(:,iAt,1) = -shiftShellPrime(:,iAt,1)
 
-  #:if WITH_SCALAPACK
-    call mpifx_allreduceip(env%mpi%groupComm, shiftShellPrime, MPI_SUM)
-  #:endif
+    call assembleChunks(env, shiftShellPrime)
 
   end subroutine getShiftPerShellDerivative
 
@@ -872,7 +852,7 @@ contains
   subroutine buildShifts_(env, orb, species, iNeighbours, img2CentCell, hubb, nNeigh, shortGamma,&
       & deltaQShell, shiftShell)
 
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
     type(TOrbitals), intent(in) :: orb
     integer, intent(in) :: species(:)
     integer, intent(in) :: iNeighbours(0:,:)
@@ -887,7 +867,6 @@ contains
     integer, allocatable :: maxNeigh(:)
     real(dp) :: shortGammaValue, deltaQShellValue
     integer, allocatable :: iterIndices(:)
-    logical :: skipLoop
 
     nAtom = size(nNeigh, dim=4)
 
@@ -896,52 +875,36 @@ contains
       maxNeigh(iAt1) = maxval(nNeigh(:,:,:,iAt1))
     end do
 
-    skipLoop = .false.
-    #:if WITH_SCALAPACK
-      if (env%blacs%atomGrid%iProc /= -1) then
-        call getIndicesWithWorkload(env%blacs%atomGrid%nproc, env%blacs%atomGrid%iproc,&
-            & 1, nAtom, maxNeigh, iterIndices)
-      else
-        ! Do not calculate anything if process is not part of the atomic grid
-        skipLoop = .true.
-      end if
-    #:else
-      allocate(iterIndices(nAtom))
-      iterIndices(:) = [(iIter, iIter = 1, nAtom)]
-    #:endif
+    call distributeRangeWithWorkload(env, 1, nAtom, maxNeigh, iterIndices)
 
     shiftShell(:,:) = 0.0_dp
 
-    if (.not. skipLoop) then
-      do iIter = 1, size(iterIndices)
-        iAt1 = iterIndices(iIter)
-        iSp1 = species(iAt1)
-        maxShell1 = orb%nShell(iSp1)
-        do iSh1 = 1, maxShell1
-          iU1 = hubb%iHubbU(iSh1, iSp1)
-          deltaQShellValue = deltaQShell(iSh1, iAt1)
-          do iNeigh = 0, maxNeigh(iAt1)
-            iAt2f = img2CentCell(iNeighbours(iNeigh, iAt1))
-            iSp2 = species(iAt2f)
-            maxShell2 = orb%nShell(iSp2)
-            do iSh2 = 1, maxShell2
-              iU2 = hubb%iHubbU(iSh2, iSp2)
-              shortGammaValue = shortGamma(iU2, iU1, iNeigh, iAt1)
-              shiftShell(iSh1, iAt1) = shiftShell(iSh1, iAt1)&
-                  & - shortGammaValue * deltaQShell(iSh2, iAt2f)
-              if (iAt2f /= iAt1) then
-                shiftShell(iSh2, iAt2f) = shiftShell(iSh2, iAt2f)&
-                    & - shortGammaValue * deltaQShellValue
-              end if
-            end do
+    do iIter = 1, size(iterIndices)
+      iAt1 = iterIndices(iIter)
+      iSp1 = species(iAt1)
+      maxShell1 = orb%nShell(iSp1)
+      do iSh1 = 1, maxShell1
+        iU1 = hubb%iHubbU(iSh1, iSp1)
+        deltaQShellValue = deltaQShell(iSh1, iAt1)
+        do iNeigh = 0, maxNeigh(iAt1)
+          iAt2f = img2CentCell(iNeighbours(iNeigh, iAt1))
+          iSp2 = species(iAt2f)
+          maxShell2 = orb%nShell(iSp2)
+          do iSh2 = 1, maxShell2
+            iU2 = hubb%iHubbU(iSh2, iSp2)
+            shortGammaValue = shortGamma(iU2, iU1, iNeigh, iAt1)
+            shiftShell(iSh1, iAt1) = shiftShell(iSh1, iAt1)&
+                & - shortGammaValue * deltaQShell(iSh2, iAt2f)
+            if (iAt2f /= iAt1) then
+              shiftShell(iSh2, iAt2f) = shiftShell(iSh2, iAt2f)&
+                  & - shortGammaValue * deltaQShellValue
+            end if
           end do
         end do
       end do
-    end if
+    end do
 
-    #:if WITH_SCALAPACK
-      call mpifx_allreduceip(env%mpi%groupComm, shiftShell, MPI_SUM)
-    #:endif
+    call assembleChunks(env, shiftShell)
 
     end subroutine buildShifts_
 

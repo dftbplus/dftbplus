@@ -9,7 +9,7 @@
 
 module test_math_matrixops
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : destructLibraryEnv, initLibraryEnv, TGroupEnv
   use dftbp_common_status, only : TStatus
   use dftbp_math_matrixops, only : adjointLowerTriangle, adjugate, orthonormalizeVectors, pseudoInv
   use fortuno_serial, only : suite => serial_suite_item, test_list, all_close
@@ -70,7 +70,7 @@ contains
   $:TEST("orthonormalizeVectors")
     integer, parameter :: n = 50
     real(dp), parameter :: atol = 1000.0_dp * epsilon(0.0_dp)
-    type(TEnvironment) :: env
+    type(TGroupEnv) :: env
     integer :: ii, jj, kk
     real(dp) :: matReal(n,n), eye(n,n)
 
@@ -84,9 +84,11 @@ contains
           matReal(jj, ii) = real(kk,dp)
       end do
     end do
+    call initLibraryEnv(env)
     call orthonormalizeVectors(env, 1, n, matReal)
     matReal(:,:) = matmul(transpose(matReal), matReal)
     @:ASSERT(all_close(matReal, eye, atol=atol))
+    call destructLibraryEnv(env)
 
   $:END_TEST()
 

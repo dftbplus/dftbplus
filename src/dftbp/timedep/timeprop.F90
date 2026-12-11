@@ -16,7 +16,7 @@
 module dftbp_timedep_timeprop
   use dftbp_common_accuracy, only : dp, lc, mc, sc
   use dftbp_common_constants, only : au__fs, c, Bohr__AA, Hartree__eV, imag, pi
-  use dftbp_common_environment, only : globalTimers, TEnvironment
+  use dftbp_common_environment, only : globalTimers, TLocalEnv, TGroupEnv
   use dftbp_common_file, only : closeFile, openFile, TFileDescr, TOpenOptions
   use dftbp_common_hamiltoniantypes, only : hamiltonianTypes
   use dftbp_common_status, only : TStatus
@@ -746,7 +746,7 @@ contains
     type(TElecDynamics), intent(out) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> ElecDynamicsInp instance
     type(TElecDynamicsInp), intent(in) :: inp
@@ -1041,16 +1041,22 @@ contains
 
 
   !> Driver for time dependent propagation to calculate either a spectrum or laser driving
-  subroutine runDynamics(this, boundaryCond, eigvecs, H0, speciesAll, q0, referenceN0, ints,&
-      & filling, neighbourList, nNeighbourSK, symNeighbourList, nNeighbourCamSym, iSquare,&
-      & iSparseStart, img2CentCell, orb, coord, spinW, repulsive, env, tDualSpinOrbit, xi,&
-      & thirdOrd, solvation, eFieldScaling, hybridXc, qDepExtPot, dftbU, iAtInCentralRegion,&
-      & tFixEf, Ef, coordAll, onSiteElements, skHamCont, skOverCont, latVec, invLatVec, iCellVec,&
-      & rCellVec, cellVec, electronicSolver, densityMatrix, eigvecsCplx, taggedWriter, refExtPot,&
-      & errStatus)
+  subroutine runDynamics(this, env, groupEnv, boundaryCond, eigvecs, H0, speciesAll, q0,&
+      & referenceN0, ints, filling, neighbourList, nNeighbourSK, symNeighbourList,&
+      & nNeighbourCamSym, iSquare, iSparseStart, img2CentCell, orb, coord, spinW, repulsive,&
+      & tDualSpinOrbit, xi, thirdOrd, solvation, eFieldScaling, hybridXc, qDepExtPot, dftbU,&
+      & iAtInCentralRegion, tFixEf, Ef, coordAll, onSiteElements, skHamCont, skOverCont, latVec,&
+      & invLatVec, iCellVec, rCellVec, cellVec, electronicSolver, densityMatrix, eigvecsCplx,&
+      & taggedWriter, refExtPot, errStatus)
 
     !> ElecDynamics instance
     type(TElecDynamics) :: this
+
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the process group of the current rank
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Boundary conditions on the calculation
     type(TBoundaryConds), intent(in) :: boundaryCond
@@ -1114,9 +1120,6 @@ contains
 
     !> Atomic orbital information
     type(TOrbitals), intent(in) :: orb
-
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
 
     type(TSlakoCont), intent(in) :: skHamCont, skOverCont
 
@@ -1194,7 +1197,7 @@ contains
     this%iCall = 1
 
   #:if WITH_SCALAPACK
-    if (env%mpi%nGroup /= 1) then
+    if (groupEnv%nGroups /= 1) then
       @:RAISE_ERROR(errStatus, -1, "Real-time dynamics parallelized only using 1 MPI group.")
     end if
   #:endif
@@ -1209,20 +1212,20 @@ contains
         this%currPolDir = this%polDirs(iPol)
         ! Make sure only last component enters autotest
         tWriteAutotest = tWriteAutotest .and. (iPol == size(this%polDirs))
-        call doDynamics(this, boundaryCond, eigvecs, H0, q0, referenceN0, ints, filling,&
-            & neighbourList, nNeighbourSK, symNeighbourList, nNeighbourCamSym, iSquare,&
-            & iSparseStart, img2CentCell, orb, coord, spinW, repulsive, env, tDualSpinOrbit, xi,&
-            & thirdOrd, solvation, eFieldScaling, hybridXc, qDepExtPot, dftbU, iAtInCentralRegion,&
-            & tFixEf, Ef, tWriteAutotest, coordAll, onSiteElements, skHamCont, skOverCont,&
-            & electronicSolver, densityMatrix, speciesAll, eigvecsCplx, taggedWriter, refExtPot,&
-            & latVec, invLatVec, iCellVec, rCellVec, cellVec, errStatus)
+        call doDynamics(this, env, groupEnv, boundaryCond, eigvecs, H0, q0, referenceN0,&
+            & ints, filling, neighbourList, nNeighbourSK, symNeighbourList, nNeighbourCamSym,&
+            & iSquare, iSparseStart, img2CentCell, orb, coord, spinW, repulsive, tDualSpinOrbit,&
+            & xi, thirdOrd, solvation, eFieldScaling, hybridXc, qDepExtPot, dftbU,&
+            & iAtInCentralRegion, tFixEf, Ef, tWriteAutotest, coordAll, onSiteElements, skHamCont,&
+            & skOverCont, electronicSolver, densityMatrix, speciesAll, eigvecsCplx, taggedWriter,&
+            & refExtPot, latVec, invLatVec, iCellVec, rCellVec, cellVec, errStatus)
         @:PROPAGATE_ERROR(errStatus)
         this%iCall = this%iCall + 1
       end do
     else
-      call doDynamics(this, boundaryCond, eigvecs, H0, q0, referenceN0, ints, filling,&
-          & neighbourList, nNeighbourSK, symNeighbourList, nNeighbourCamSym, iSquare, iSparseStart,&
-          & img2CentCell, orb, coord, spinW, repulsive, env, tDualSpinOrbit, xi, thirdOrd,&
+      call doDynamics(this, env, groupEnv, boundaryCond, eigvecs, H0, q0, referenceN0, ints,&
+          & filling, neighbourList, nNeighbourSK, symNeighbourList, nNeighbourCamSym, iSquare,&
+          & iSparseStart, img2CentCell, orb, coord, spinW, repulsive, tDualSpinOrbit, xi, thirdOrd,&
           & solvation, eFieldScaling, hybridXc, qDepExtPot, dftbU, iAtInCentralRegion, tFixEf, Ef,&
           & tWriteAutotest, coordAll, onSiteElements, skHamCont, skOverCont, electronicSolver,&
           & densityMatrix, speciesAll, eigvecsCplx, taggedWriter, refExtPot, latVec, invLatVec,&
@@ -1234,16 +1237,22 @@ contains
 
 
   !> Runs the electronic dynamics of the system
-  subroutine doDynamics(this, boundaryCond, eigvecsReal, H0, q0, referenceN0, ints, filling,&
-      & neighbourList, nNeighbourSK, symNeighbourList, nNeighbourCamSym, iSquare, iSparseStart,&
-      & img2CentCell, orb, coord, spinW, repulsive, env, tDualSpinOrbit, xi, thirdOrd, solvation,&
-      & eFieldScaling, hybridXc, qDepExtPot, dftbU, iAtInCentralRegion, tFixEf, Ef, tWriteAutotest,&
-      & coordAll, onSiteElements, skHamCont, skOverCont, electronicSolver, densityMatrix,&
-      & speciesAll, eigvecsCplx, taggedWriter, refExtPot, latVec, invLatVec, iCellVec, rCellVec,&
-      & cellVec, errStatus)
+  subroutine doDynamics(this, env, groupEnv, boundaryCond, eigvecsReal, H0, q0, referenceN0,&
+      & ints, filling, neighbourList, nNeighbourSK, symNeighbourList, nNeighbourCamSym, iSquare,&
+      & iSparseStart, img2CentCell, orb, coord, spinW, repulsive, tDualSpinOrbit, xi, thirdOrd,&
+      & solvation, eFieldScaling, hybridXc, qDepExtPot, dftbU, iAtInCentralRegion, tFixEf, Ef,&
+      & tWriteAutotest, coordAll, onSiteElements, skHamCont, skOverCont, electronicSolver,&
+      & densityMatrix, speciesAll, eigvecsCplx, taggedWriter, refExtPot, latVec, invLatVec,&
+      & iCellVec, rCellVec, cellVec, errStatus)
 
     !> ElecDynamics instance
     type(TElecDynamics) :: this
+
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Boundary conditions on the calculation
     type(TBoundaryConds), intent(in) :: boundaryCond
@@ -1304,9 +1313,6 @@ contains
 
     !> Atomic orbital information
     type(TOrbitals), intent(in) :: orb
-
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
 
     !> Raw H^0 hamiltonian data
     type(TSlakoCont), intent(in) :: skHamCont
@@ -1393,9 +1399,9 @@ contains
 
     call env%globalTimer%startTimer(globalTimers%elecDynInit)
 
-    call initializeDynamics(this, boundaryCond, coord, orb, neighbourList, nNeighbourSK,&
-        & symNeighbourList, nNeighbourCamSym, iSquare, iSparseStart, img2CentCell, skHamCont,&
-        & skOverCont, ints, env, coordAll, H0, spinW, tDualSpinOrbit, xi, thirdOrd, dftbU,&
+    call initializeDynamics(this, env, groupEnv, boundaryCond, coord, orb, neighbourList,&
+        & nNeighbourSK, symNeighbourList, nNeighbourCamSym, iSquare, iSparseStart, img2CentCell,&
+        & skHamCont, skOverCont, ints, coordAll, H0, spinW, tDualSpinOrbit, xi, thirdOrd, dftbU,&
         & onSiteElements, refExtPot, solvation, eFieldScaling, hybridXc, referenceN0, q0,&
         & repulsive, iAtInCentralRegion, densityMatrix, eigvecsReal, eigvecsCplx, filling,&
         & qDepExtPot, tFixEf, Ef, latVec, invLatVec, iCellVec, rCellVec, cellVec, speciesAll,&
@@ -1414,11 +1420,11 @@ contains
     ! Main loop
     do iStep = 1, this%nSteps
 
-      call doTdStep(this, boundaryCond, iStep, coord, orb, neighbourList, nNeighbourSK,&
-          & symNeighbourList, nNeighbourCamSym, iSquare, iSparseStart, img2CentCell, skHamCont,&
-          & skOverCont, ints, env, coordAll, q0, referenceN0, spinW, tDualSpinOrbit, xi, thirdOrd,&
-          & dftbU, onSiteElements, refExtPot, solvation, eFieldScaling, hybridXc, repulsive,&
-          & iAtInCentralRegion, tFixEf, Ef, electronicSolver, qDepExtPot, errStatus)
+      call doTdStep(this, env, groupEnv, boundaryCond, iStep, coord, orb, neighbourList,&
+          & nNeighbourSK, symNeighbourList, nNeighbourCamSym, iSquare, iSparseStart, img2CentCell,&
+          & skHamCont, skOverCont, ints, coordAll, q0, referenceN0, spinW, tDualSpinOrbit, xi,&
+          & thirdOrd, dftbU, onSiteElements, refExtPot, solvation, eFieldScaling, hybridXc,&
+          & repulsive, iAtInCentralRegion, tFixEf, Ef, electronicSolver, qDepExtPot, errStatus)
       @:PROPAGATE_ERROR(errStatus)
 
       if (mod(iStep, max(this%nSteps / 10, 1)) == 0) then
@@ -1438,19 +1444,26 @@ contains
           & this%occ, this%lastBondPopul, this%atomCurrents, taggedWriter)
     end if
 
-    call finalizeDynamics(this, env)
+    call finalizeDynamics(this, env%TLocalEnv)
 
   end subroutine doDynamics
 
 
   !> Updates the hamiltonian with SCC and external TD field (if any) contributions
-  subroutine updateH(this, H1, ints, H0, speciesAll, qq, q0, coord, orb, potential,&
-      & neighbourList, nNeighbourSK, iSquare, iSparseStart, img2CentCell, iStep, chargePerShell,&
-      & spinW, env, tDualSpinOrbit, xi, thirdOrd, qBlock, dftbU, onSiteElements, refExtPot,&
-      & deltaRho, HSqrCplxCam, Ssqr, solvation, hybridXc, dispersion, rho, coordAll, errStatus)
+  subroutine updateH(this, env, groupEnv, H1, ints, H0, speciesAll, qq, q0, coord, orb,&
+      & potential, neighbourList, nNeighbourSK, iSquare, iSparseStart, img2CentCell, iStep,&
+      & chargePerShell, spinW, tDualSpinOrbit, xi, thirdOrd, qBlock, dftbU, onSiteElements,&
+      & refExtPot, deltaRho, HSqrCplxCam, Ssqr, solvation, hybridXc, dispersion, rho, coordAll,&
+      & errStatus)
 
     !> ElecDynamics instance
     type(TElecDynamics) :: this
+
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Square hamiltonian at each spin and k-point
     complex(dp), intent(inout) :: H1(:,:,:)
@@ -1502,9 +1515,6 @@ contains
 
     !> Spin constants
     real(dp), allocatable, intent(in) :: spinW(:,:,:)
-
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
 
     !> Is dual spin orbit being used (block potentials)
     logical, intent(in) :: tDualSpinOrbit
@@ -1590,9 +1600,9 @@ contains
 
     call getChargePerShell(qq, orb, speciesAll, chargePerShell)
     if (this%doSCC) then
-      call addChargePotentials(env, this%sccCalc, this%tblite, .true., qq, q0, chargePerShell,&
-        & orb, this%multipole, speciesAll, neighbourList, img2CentCell, spinW, solvation,&
-        & thirdOrd, dispersion, potential, errStatus)
+      call addChargePotentials(env, groupEnv, this%sccCalc, this%tblite, .true., qq, q0,&
+        & chargePerShell, orb, this%multipole, speciesAll, neighbourList, img2CentCell, spinW,&
+        & solvation, thirdOrd, dispersion, potential, errStatus)
     @:PROPAGATE_ERROR(errStatus)
     end if
 
@@ -1640,8 +1650,9 @@ contains
       iK = this%parallelKS%localKS(1, iKS)
       iSpin = this%parallelKS%localKS(2, iKS)
       if (this%tRealHS) then
-        call unpackHSRealBlacs(env%blacs, ints%hamiltonian(:,iSpin), neighbourList%iNeighbour,&
-            & nNeighbourSK, iSparseStart, img2CentCell, this%denseDesc, T2)
+        call unpackHSRealBlacs(groupEnv%blacs, ints%hamiltonian(:,iSpin),&
+            & neighbourList%iNeighbour, nNeighbourSK, iSparseStart, img2CentCell, this%denseDesc,&
+            & T2)
         H1(:,:,iSpin) = cmplx(T2, kind=dp)
         ! TODO: add here the unpacking of H1 for kpoints
       end if
@@ -1679,13 +1690,13 @@ contains
       if (this%nSpin > 2) then
         @:RAISE_ERROR(errStatus, -1, "HybridXc: Not implemented for non-colinear spin.")
       end if
-      call denseSubtractDensityOfAtomsCmplxNonperiodicBlacs(env, this%parallelKS, q0,&
+      call denseSubtractDensityOfAtomsCmplxNonperiodicBlacs(groupEnv, this%parallelKS, q0,&
           & this%denseDesc, deltaRho)
 
       do iSpin = 1, this%nSpin
         HSqrCplxCam(:,:) = (0.0_dp, 0.0_dp)
-        call hybridXc%addCamHamiltonianMatrix_cmplx_blacs(env, this%denseDesc, sSqr(:,:,iSpin),&
-            & deltaRho(:,:,iSpin), HSqrCplxCam)
+        call hybridXc%addCamHamiltonianMatrix_cmplx_blacs(groupEnv, this%denseDesc,&
+            & sSqr(:,:,iSpin), deltaRho(:,:,iSpin), HSqrCplxCam)
         H1(:,:,iSpin) = H1(:,:,iSpin) + HSqrCplxCam
       end do
   #:else
@@ -1714,7 +1725,7 @@ contains
     type(TElecDynamics), intent(in) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Square overlap
     complex(dp), intent(in) :: Ssqr(:,:,:)
@@ -1839,7 +1850,7 @@ contains
     type(TElecDynamics), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Starting time of the simulation, if relevant
     real(dp), intent(in) :: startTime
@@ -1850,11 +1861,7 @@ contains
     type(TFileDescr) :: laserDat
     logical :: isLead
 
-  #:if WITH_MPI
-    isLead = env%mpi%tGlobalLead
-  #:else
-    isLead = .true.
-  #:endif
+    isLead = env%isGlobalLead
     allocate(this%tdFunction(3, 0:this%nSteps))
     this%tdFunction(:,:) = 0.0_dp
 
@@ -1878,7 +1885,7 @@ contains
         end do
       else
         if (this%tVerboseDyn) then
-          call openOutputFile(this, env, laserDat, 'laser.dat')
+          call openOutputFile(this, env%TLocalEnv, laserDat, 'laser.dat')
           if (this%tUseVectorPotential) then
             write(laserDat%unit, "(A)") "#     time (fs)  |  A_x (eV/(Ha.ang))  | A_y (eV/(Ha.ang))&
                 & | A_z (eV/(Ha.ang))"
@@ -1915,7 +1922,7 @@ contains
       end do
     end if
   #:if WITH_MPI
-    call mpifx_bcast(env%mpi%globalComm, this%tdFunction)
+    call mpifx_bcast(env%mpi%comm, this%tdFunction)
   #:endif
 
   end subroutine getTDFunction
@@ -1924,7 +1931,7 @@ contains
   !> Calculate charges, dipole moments
   subroutine getChargeDipole(this, deltaQ, qq, multipole, dipole, q0, rho, Ssqr, Dsqr, Qsqr,&
       & coord, iSquare, eFieldScaling, qBlock, qNetAtom, errStatus, &
-      & iNeighbour, nNeighbourSK, orb, iSparseStart, img2CentCell, env, ints)
+      & iNeighbour, nNeighbourSK, orb, iSparseStart, img2CentCell, env, groupEnv, ints)
 
     !> ElecDynamics instance
     type(TElecDynamics), intent(inout) :: this
@@ -1989,8 +1996,11 @@ contains
     !> image atoms to their equivalent in the central cell
     integer, intent(in) :: img2CentCell(:)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Integral container
     type(TIntegral), intent(inout) :: ints
@@ -2007,11 +2017,11 @@ contains
       allocate(tmp (size(rho,dim=1),size(rho,dim=2)))
       do iSpin = 1, this%nSpin
         tmp = real(rho(:,:,iSpin), dp)
-        call packRhoRealBlacs(env%blacs, this%denseDesc, tmp, iNeighbour, nNeighbourSK,&
+        call packRhoRealBlacs(groupEnv%blacs, this%denseDesc, tmp, iNeighbour, nNeighbourSK,&
         & orb%mOrb, iSparseStart, img2CentCell, this%rhoPrim(:,iSpin))
       end do
       deallocate(tmp)
-      call mpifx_allreduceip(env%mpi%globalComm, this%rhoPrim, MPI_SUM)
+      call mpifx_allreduceip(env%mpi%comm, this%rhoPrim, MPI_SUM)
 
       do iSpin = 1, this%nSpin
        call mulliken(env, qq(:,:,iSpin), ints%overlap, this%rhoPrim(:,iSpin), orb, iNeighbour,&
@@ -2161,16 +2171,19 @@ contains
 
   !> Calculate energy - modify to include new way to calculate energy
   !! Repulsive energy and dispersion energies must be calculated before calling this subroutine
-  subroutine getTDEnergy(this, env, energy, rhoPrim, rho, neighbourList, nNeighbourSK, orb,&
-      & iSquare, iSparseStart, img2CentCell, ham0, qq, q0, potential, chargePerShell, energyKin,&
-      & tDualSpinOrbit, thirdOrd, solvation, hybridXc, qDepExtPot, qBlock, dftbU, xi,&
-      & iAtInCentralRegion, tFixEf, Ef, onSiteElements, errStatus)
+  subroutine getTDEnergy(this, env, groupEnv, energy, rhoPrim, rho, neighbourList,&
+      & nNeighbourSK, orb, iSquare, iSparseStart, img2CentCell, ham0, qq, q0, potential,&
+      & chargePerShell, energyKin, tDualSpinOrbit, thirdOrd, solvation, hybridXc, qDepExtPot,&
+      & qBlock, dftbU, xi, iAtInCentralRegion, tFixEf, Ef, onSiteElements, errStatus)
 
     !> ElecDynamics instance
     type(TElecDynamics), intent(inout) :: this
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Data type for energy components and total
     type(TEnergies), intent(inout) :: energy
@@ -2276,13 +2289,13 @@ contains
         if (this%tRealHS) then
           allocate(tmp (size(rho,dim=1),size(rho,dim=2)))
           tmp = real(rho(:,:,iSpin), dp)
-          call packRhoRealBlacs(env%blacs, this%denseDesc, tmp, neighbourlist%iNeighbour,&
+          call packRhoRealBlacs(groupEnv%blacs, this%denseDesc, tmp, neighbourlist%iNeighbour,&
               & nNeighbourSK, orb%mOrb, iSparseStart, img2CentCell, rhoPrim(:,iSpin))
           deallocate(tmp)
           ! TODO: add here the case for complex Hamiltonian
         end if
       end do
-      call mpifx_allreduceip(env%mpi%globalComm, rhoPrim, MPI_SUM)
+      call mpifx_allreduceip(env%mpi%comm, rhoPrim, MPI_SUM)
     #:else
       do iKS = 1, this%parallelKS%nLocalKS
         iSpin = this%parallelKS%localKS(2, iKS)
@@ -2333,7 +2346,7 @@ contains
     type(TElecDynamics), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Holds density matrix generation settings and real-space delta density matrix
     type(TDensityMatrix), intent(in) :: densityMatrix
@@ -2649,10 +2662,10 @@ contains
       allocate(bondWork(this%nAtom, this%nAtom))
     end if
     if (this%tBondE) then
-      call openOutputFile(this, env, fdBondEnergy, 'bondenergy.bin', isBinary=.true.)
+      call openOutputFile(this, env%TLocalEnv, fdBondEnergy, 'bondenergy.bin', isBinary=.true.)
     end if
     if (this%tBondP) then
-      call openOutputFile(this, env, fdBondPopul, 'bondpop.bin', isBinary=.true.)
+      call openOutputFile(this, env%TLocalEnv, fdBondPopul, 'bondpop.bin', isBinary=.true.)
     end if
     call getBondPopulAndEnergy(this, bondWork, lastBondPopul, rhoPrim, ham0, ints, iNeighbour,&
         & nNeighbourSK, iSparseStart, img2CentCell, iSquare, fdBondEnergy, fdBondPopul, time, env)
@@ -2669,7 +2682,7 @@ contains
     type(TElecDynamics), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Density matrix at next step
     complex(dp), intent(inout) :: rhoNew(:,:,:)
@@ -2887,7 +2900,7 @@ contains
     type(TElecDynamics), intent(in) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Dipole output file ID
     type(TFileDescr), intent(out) :: dipoleDat
@@ -2919,9 +2932,7 @@ contains
     integer :: iSpin, iKS, iK, iErr
 
     if (.not. this%tVerboseDyn) return
-  #:if WITH_MPI
-    if (.not. env%mpi%tGlobalLead) return
-  #:endif
+    if (.not. env%isGlobalLead) return
 
     if (this%tKick) then
       if (this%currPolDir == 1) then
@@ -3051,13 +3062,11 @@ contains
     type(TElecDynamics), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     if (.not. this%tVerboseDyn) return
 
-#:if WITH_MPI
-    if (.not. env%mpi%tGlobalLead) return
-#:endif
+    if (.not. env%isGlobalLead) return
 
     call closeFile(this%dipoleDat)
     call closeFile(this%qDat)
@@ -3080,7 +3089,7 @@ contains
     type(TElecDynamics), intent(in) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> File descriptor
     type(TFileDescr), intent(out) :: fileDescr
@@ -3102,9 +3111,7 @@ contains
     logical :: isBinary_
 
     if (.not. this%tVerboseDyn) return
-#:if WITH_MPI
-    if (.not. env%mpi%tGlobalLead) return
-#:endif
+    if (.not. env%isGlobalLead) return
 
     if (present(isBinary)) then
       isBinary_ = isBinary
@@ -3144,7 +3151,7 @@ contains
     type(TElecDynamics), intent(in) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Data type for energy components and total
     type(TEnergies), intent(in) :: energy
@@ -3201,9 +3208,7 @@ contains
     integer :: iAtom, iAtom2, iSpin, iDir
 
      if (.not. this%tVerboseDyn) return
-#:if WITH_MPI
-    if (.not. env%mpi%tGlobalLead) return
-#:endif
+    if (.not. env%isGlobalLead) return
 
     write(dipoleDat%unit, '(7F25.15)') time * au__fs, ((dipole(iDir, iSpin) * Bohr__AA, iDir=1, 3),&
         & iSpin=1, this%nSpin)
@@ -3392,7 +3397,7 @@ contains
     type(TElecDynamics), intent(in) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Electronic solver information
     type(TElectronicSolver), intent(inout) :: electronicSolver
@@ -3449,7 +3454,7 @@ contains
     type(TElecDynamics), intent(in) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Density Matrix
     complex(dp), intent(in) :: rho(:,:,:)
@@ -3521,7 +3526,7 @@ contains
     call unpackTDpopulBlacs(iNeighbour, nNeighbourSK, mOrb, iSparseStart, img2CentCell,&
         & real(T1, dp), rhoPrim, env, occ, this, iKS, this%denseDesc)
 
-    if (env%mpi%tGlobalLead) then
+    if (env%isGlobalLead) then
       write(populDat(iKS)%unit,'(*(2x,F25.15))', advance='no') time * au__fs
       do ii = 1, size(occ)
         write(populDat(iKS)%unit,'(*(2x,F25.15))', advance='no')occ(ii)
@@ -3672,14 +3677,18 @@ contains
 
 
   !> Calculates non-SCC hamiltonian and overlap for new geometry and reallocates sparse arrays
-  subroutine updateH0S(this, env, ints, orb, skHamCont, skOverCont, neighbourList, nNeighbourSK,&
-      & iSparseStart, img2CentCell, iSquare, coordAll, Sinv, Ssqr, ham0, errStatus, Dsqr, Qsqr)
+  subroutine updateH0S(this, env, groupEnv, ints, orb, skHamCont, skOverCont, neighbourList,&
+      & nNeighbourSK, iSparseStart, img2CentCell, iSquare, coordAll, Sinv, Ssqr, ham0, errStatus,&
+      & Dsqr, Qsqr)
 
     !> ElecDynamics instance
     type(TElecDynamics), intent(inout), target :: this
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Integral container
     type(TIntegral), intent(inout) :: ints
@@ -3773,19 +3782,19 @@ contains
     if (this%tRealHS) then
       do iKS = 1, this%parallelKS%nLocalKS
         SSqrReal(:,:) = 0.0_dp
-        call unpackHSRealBlacs(env%blacs, ints%overlap, neighbourList%iNeighbour, nNeighbourSK,&
-            & iSparseStart, img2CentCell, this%denseDesc, SSqrReal)
+        call unpackHSRealBlacs(groupEnv%blacs, ints%overlap, neighbourList%iNeighbour,&
+            & nNeighbourSK, iSparseStart, img2CentCell, this%denseDesc, SSqrReal)
         Ssqr(:,:,iKS) = cmplx(SSqrReal, 0, dp)
 
         call psymmatinv(this%denseDesc%blacsOrbSqr, SSqrReal, errStatus)
         Sinv(:,:,iKS) = cmplx(SSqrReal, 0, dp)
 
         nn = this%denseDesc%fullSize
-        call scalafx_getdescriptor(env%blacs%orbitalGrid, nn, nn, env%blacs%rowBlockSize,&
-            & env%blacs%columnBlockSize, desc)
-        call adjointLowerTriangle_BLACS(desc, env%blacs%orbitalGrid%myCol,&
-            & env%blacs%orbitalGrid%myRow, env%blacs%orbitalGrid%nCol, env%blacs%orbitalGrid%nRow,&
-            & Sinv(:,:,iKS))
+        call scalafx_getdescriptor(groupEnv%blacs%orbitalGrid, nn, nn, groupEnv%blacs%rowBlockSize,&
+            & groupEnv%blacs%columnBlockSize, desc)
+        call adjointLowerTriangle_BLACS(desc, groupEnv%blacs%orbitalGrid%myCol,&
+            & groupEnv%blacs%orbitalGrid%myRow, groupEnv%blacs%orbitalGrid%nCol,&
+            & groupEnv%blacs%orbitalGrid%nRow, Sinv(:,:,iKS))
       end do
       ! TODO: add here complex overlap matrix with blacs
     end if
@@ -3994,7 +4003,7 @@ contains
     integer, intent(in) :: iStep
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Data for hybrid xc-functional calculation
     class(THybridXcFunc), intent(inout), allocatable :: hybridXc
@@ -4069,12 +4078,12 @@ contains
     derivs(:,:) = 0.0_dp
 
     if (allocated(this%tblite)) then
-      call this%tblite%updateCharges(env, this%speciesAll, neighbourList, qq, q0,&
+      call this%tblite%updateCharges(env%TLocalEnv, this%speciesAll, neighbourList, qq, q0,&
           & this%multipole%dipoleAtom, this%multipole%quadrupoleAtom, img2CentCell, orb)
       call this%tblite%buildDerivativeShift(env, rhoPrim, ERhoPrim, coordAll, this%speciesAll,&
           & nNeighbourSK, neighbourList%iNeighbour, img2CentCell, iSparseStart, orb,&
           & potential%intBlock, potential%dipoleAtom, potential%quadrupoleAtom)
-      call this%tblite%addGradients(env, neighbourList, this%speciesAll, coordAll,&
+      call this%tblite%addGradients(env%TLocalEnv, neighbourList, this%speciesAll, coordAll,&
           & img2CentCell, derivs)
     else
       call derivative_shift(env, derivs, this%derivator, rhoPrim, ErhoPrim, skHamCont,&
@@ -4249,10 +4258,13 @@ contains
 
 
   !> Updates SCC module with lattice vectors
-  subroutine initLatticeVectors(this, boundarycond, errStatus)
+  subroutine initLatticeVectors(this, env, boundarycond, errStatus)
 
     !> ElecDynamics instance
     type(TElecDynamics), intent(inout), target :: this
+
+    !> Environment settings
+    type(TGroupEnv), intent(in) :: env
 
     !> Boundary conditions on the calculation
     type(TBoundaryConds), intent(in) :: boundaryCond
@@ -4268,7 +4280,7 @@ contains
     recVecs2p = transpose(recVecs2p)
     recVecs = 2.0_dp * pi * recVecs2p
     if (allocated(this%sccCalc)) then
-      call this%sccCalc%updateLatVecs(this%latVec, recVecs, boundaryCond, cellVol, errStatus)
+      call this%sccCalc%updateLatVecs(env, this%latVec, recVecs, boundaryCond, cellVol, errStatus)
       @:PROPAGATE_ERROR(errStatus)
       this%cutoff%mCutoff = max(this%cutoff%mCutoff, this%sccCalc%getCutOff())
     end if
@@ -4292,7 +4304,7 @@ contains
     type(TElecDynamics), intent(inout), target :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Data type for energy components and total
 
@@ -4379,7 +4391,7 @@ contains
     real(dp), intent(in) :: time
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     integer :: iSpin
 
@@ -4398,7 +4410,7 @@ contains
             & iNeighbour, nNeighbourSK, img2CentCell, iSparseStart)
       end do
     #:if WITH_SCALAPACK
-      if (env%mpi%tGlobalLead) then
+      if (env%isGlobalLead) then
         write(fdBondPopul%unit) time * au__fs, sum(bondWork), bondWork
       end if
     #:else
@@ -4498,15 +4510,21 @@ contains
 
 
   !> Handles the initializations of the variables needed for the time propagation
-  subroutine initializeDynamics(this, boundaryCond, coord, orb, neighbourList, nNeighbourSK,&
-      & symNeighbourList, nNeighbourCamSym, iSquare, iSparseStart, img2CentCell, skHamCont,&
-      & skOverCont, ints, env, coordAll, H0, spinW, tDualSpinOrbit, xi, thirdOrd, dftbU,&
+  subroutine initializeDynamics(this, env, groupEnv, boundaryCond, coord, orb, neighbourList,&
+      & nNeighbourSK, symNeighbourList, nNeighbourCamSym, iSquare, iSparseStart, img2CentCell,&
+      & skHamCont, skOverCont, ints, coordAll, H0, spinW, tDualSpinOrbit, xi, thirdOrd, dftbU,&
       & onSiteElements, refExtPot, solvation, eFieldScaling, hybridXc, referenceN0, q0, repulsive,&
       & iAtInCentralRegion, densityMatrix, eigvecsReal, eigvecsCplx, filling, qDepExtPot, tFixEf,&
       & Ef, latVec, invLatVec, iCellVec, rCellVec, cellVec, speciesAll, errStatus)
 
     !> ElecDynamics instance
     type(TElecDynamics), intent(inout), target :: this
+
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Boundary conditions on the calculation
     type(TBoundaryConds), intent(in) :: boundaryCond
@@ -4567,9 +4585,6 @@ contains
 
     !> Atomic orbital information
     type(TOrbitals), intent(in) :: orb
-
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
 
     !> Raw H^0 hamiltonian data
     type(TSlakoCont), intent(in) :: skHamCont
@@ -4713,20 +4728,20 @@ contains
 
     if (this%tReadRestart) then
     #:if WITH_SCALAPACK
-      call readRestartFileBlacs(this%trho, this%trhoOld, coord, this%movedVelo, this%time, this%dt,&
-      & restartFileName, env, this%denseDesc, this%parallelKS,  errStatus)
+      call readRestartFileBlacs(groupEnv, this%trho, this%trhoOld, coord, this%movedVelo,&
+          & this%time, this%dt, restartFileName, this%denseDesc, this%parallelKS, errStatus)
     #:else
       call readRestartFile(this%trho, this%trhoOld, coord, this%movedVelo, this%startTime, this%dt,&
       & restartFileName, this%tRestartAscii, errStatus)
     #:endif
       @:PROPAGATE_ERROR(errStatus)
-      call handleCoordinateChange(this, env, boundaryCond, hybridXc, ints, orb, neighbourList,&
-          & nNeighbourSK, symNeighbourList, nNeighbourCamSym, coord, coordAll, this%ham0,&
-          & iSparseStart, img2CentCell, this%rhoPrim, this%ErhoPrim, errStatus)
+      call handleCoordinateChange(this, env, groupEnv, boundaryCond, hybridXc, ints, orb,&
+          & neighbourList, nNeighbourSK, symNeighbourList, nNeighbourCamSym, coord, coordAll,&
+          & this%ham0, iSparseStart, img2CentCell, this%rhoPrim, this%ErhoPrim, errStatus)
       @:PROPAGATE_ERROR(errStatus)
-      call updateH0S(this, env, ints, orb, skHamCont, skOverCont, neighbourList, nNeighbourSK,&
-          & iSparseStart, img2CentCell, iSquare, coordAll, this%Sinv, this%Ssqr, this%ham0,&
-          & errStatus, Dsqr=this%Dsqr, Qsqr=this%Qsqr)
+      call updateH0S(this, env, groupEnv, ints, orb, skHamCont, skOverCont, neighbourList,&
+          & nNeighbourSK, iSparseStart, img2CentCell, iSquare, coordAll, this%Sinv, this%Ssqr,&
+          & this%ham0, errStatus, Dsqr=this%Dsqr, Qsqr=this%Qsqr)
       @:PROPAGATE_ERROR(errStatus)
       if (this%tIons) then
         this%initialVelocities(:,:) = this%movedVelo
@@ -4734,13 +4749,13 @@ contains
       end if
     else if (this%iCall > 1 .and. this%tIons) then
       coord(:,:) = this%initCoord
-      call handleCoordinateChange(this, env, boundaryCond, hybridXc, ints, orb, neighbourList,&
-          & nNeighbourSK, symNeighbourList, nNeighbourCamSym, coord, coordAll, this%ham0,&
-          & iSparseStart, img2CentCell, this%rhoPrim, this%ErhoPrim, errStatus)
+      call handleCoordinateChange(this, env, groupEnv, boundaryCond, hybridXc, ints, orb,&
+          & neighbourList, nNeighbourSK, symNeighbourList, nNeighbourCamSym, coord, coordAll,&
+          & this%ham0, iSparseStart, img2CentCell, this%rhoPrim, this%ErhoPrim, errStatus)
       @:PROPAGATE_ERROR(errStatus)
-      call updateH0S(this, env, ints, orb, skHamCont, skOverCont, neighbourList, nNeighbourSK,&
-          & iSparseStart, img2CentCell, iSquare, coordAll, this%Sinv, this%Ssqr, this%ham0,&
-          & errStatus, Dsqr=this%Dsqr, Qsqr=this%Qsqr)
+      call updateH0S(this, env, groupEnv, ints, orb, skHamCont, skOverCont, neighbourList,&
+          & nNeighbourSK, iSparseStart, img2CentCell, iSquare, coordAll, this%Sinv, this%Ssqr,&
+          & this%ham0, errStatus, Dsqr=this%Dsqr, Qsqr=this%Qsqr)
       @:PROPAGATE_ERROR(errStatus)
       this%initialVelocities(:,:) = this%movedVelo
       this%ReadMDVelocities = .true.
@@ -4769,22 +4784,22 @@ contains
     end if
   #:endblock DEBUG_CODE
 
-    call initializeTDVariables(this, env, densityMatrix, this%trho, this%H1, this%Ssqr, this%Sinv,&
-        & H0, this%ham0, this%Dsqr, this%Qsqr, ints, eigvecsReal, filling, orb, this%rhoPrim,&
-        & this%potential, neighbourList%iNeighbour, nNeighbourSK, iSquare, iSparseStart,&
-        & img2CentCell, this%Eiginv, this%EiginvAdj, this%energy, this%ErhoPrim, this%qBlock,&
-        & this%qNetAtom, allocated(dftbU), onSiteElements, eigvecsCplx, this%HSqrCplxCam,&
-        & this%bondWork, this%fdBondEnergy, this%fdBondPopul, this%lastBondPopul, this%time,&
-        & errStatus)
+    call initializeTDVariables(this, groupEnv, densityMatrix, this%trho, this%H1, this%Ssqr,&
+        & this%Sinv, H0, this%ham0, this%Dsqr, this%Qsqr, ints, eigvecsReal, filling, orb,&
+        & this%rhoPrim, this%potential, neighbourList%iNeighbour, nNeighbourSK, iSquare,&
+        & iSparseStart, img2CentCell, this%Eiginv, this%EiginvAdj, this%energy, this%ErhoPrim,&
+        & this%qBlock, this%qNetAtom, allocated(dftbU), onSiteElements, eigvecsCplx,&
+        & this%HSqrCplxCam, this%bondWork, this%fdBondEnergy, this%fdBondPopul,&
+        & this%lastBondPopul, this%time, errStatus)
     @:PROPAGATE_ERROR(errStatus)
 
     if (this%tPeriodic) then
-      call initLatticeVectors(this, boundaryCond, errStatus)
+      call initLatticeVectors(this, env, boundaryCond, errStatus)
       @:PROPAGATE_ERROR(errStatus)
     end if
 
-    call initTDOutput(this, env, this%dipoleDat, this%qDat, this%energyDat, this%populDat,&
-        & this%forceDat, this%coorDat, this%atomEnergyDat, this%currentDat)
+    call initTDOutput(this, env%TLocalEnv, this%dipoleDat, this%qDat, this%energyDat,&
+        & this%populDat, this%forceDat, this%coorDat, this%atomEnergyDat, this%currentDat)
 
     ! Write density at t=0
     if (this%tPump .and. .not. this%tReadRestart) then
@@ -4797,10 +4812,11 @@ contains
     end if
 
     if (allocated(this%sccCalc)) then
-      call this%sccCalc%updateCoords(env, coord, coordAll, this%speciesAll, neighbourList)
+      call this%sccCalc%updateCoords(env, groupEnv, coord, coordAll, this%speciesAll,&
+          & neighbourList)
     end if
     if (allocated(this%tblite)) then
-      call this%tblite%updateCoords(env, neighbourList, img2CentCell, coordAll,&
+      call this%tblite%updateCoords(env%TLocalEnv, neighbourList, img2CentCell, coordAll,&
           & this%speciesAll)
     end if
 
@@ -4823,17 +4839,17 @@ contains
     call getChargeDipole(this, this%deltaQ, this%qq, this%multipole, this%dipole, q0,&
         & this%trho, this%Ssqr, this%Dsqr, this%Qsqr, coord, iSquare, eFieldScaling, this%qBlock,&
         & this%qNetAtom, errStatus, neighbourList%iNeighbour, nNeighbourSK, orb, iSparseStart, &
-        & img2CentCell,  env, ints)
+        & img2CentCell,  env, groupEnv, ints)
     @:PROPAGATE_ERROR(errStatus)
     if (allocated(this%dispersion)) then
       call this%dispersion%updateOnsiteCharges(this%qNetAtom, orb, referenceN0,&
           & this%speciesAll(:this%nAtom), .true.)
     end if
 
-    call updateH(this, this%H1, ints, this%ham0, this%speciesAll, this%qq, q0, coord, orb,&
-        & this%potential, neighbourList, nNeighbourSK, iSquare, iSparseStart, img2CentCell, 0,&
-        & this%chargePerShell, spinW, env, tDualSpinOrbit, xi, thirdOrd, this%qBlock, dftbU,&
-        & onSiteElements, refExtPot, this%deltaRho, this%HSqrCplxCam, this%Ssqr, solvation,&
+    call updateH(this, env, groupEnv, this%H1, ints, this%ham0, this%speciesAll, this%qq, q0,&
+        & coord, orb, this%potential, neighbourList, nNeighbourSK, iSquare, iSparseStart,&
+        & img2CentCell, 0, this%chargePerShell, spinW, tDualSpinOrbit, xi, thirdOrd, this%qBlock,&
+        & dftbU, onSiteElements, refExtPot, this%deltaRho, this%HSqrCplxCam, this%Ssqr, solvation,&
         & hybridXc, this%dispersion, this%trho, coordAll, errStatus)
     @:PROPAGATE_ERROR(errStatus)
 
@@ -4860,18 +4876,18 @@ contains
     ! Apply kick to rho if necessary (in restart case, check it starttime is 0 or not)
     if (this%tKick .and. this%startTime < this%dt / 10.0_dp) then
       if (.not. this%tUseVectorPotential) then
-        call kickDM(this, env, this%trho, this%Ssqr, this%Sinv, iSquare, coord, orb)
+        call kickDM(this, groupEnv, this%trho, this%Ssqr, this%Sinv, iSquare, coord, orb)
       end if
     end if
 
-    call getPositionDependentEnergy(this, env, this%energy, coordAll, img2CentCell, neighbourList,&
-        & repulsive, iAtInCentralRegion)
+    call getPositionDependentEnergy(this, env%TLocalEnv, this%energy, coordAll, img2CentCell,&
+        & neighbourList, repulsive, iAtInCentralRegion)
 
-    call getTDEnergy(this, env, this%energy, this%rhoPrim, this%trho, neighbourList, nNeighbourSK,&
-        & orb, iSquare, iSparseStart, img2CentCell, this%ham0, this%qq, q0, this%potential,&
-        & this%chargePerShell, this%energyKin, tDualSpinOrbit, thirdOrd, solvation, hybridXc,&
-        & qDepExtPot, this%qBlock, dftbu, xi, iAtInCentralRegion, tFixEf, Ef, onSiteElements,&
-        & errStatus)
+    call getTDEnergy(this, env, groupEnv, this%energy, this%rhoPrim, this%trho,&
+        & neighbourList, nNeighbourSK, orb, iSquare, iSparseStart, img2CentCell, this%ham0,&
+        & this%qq, q0, this%potential, this%chargePerShell, this%energyKin, tDualSpinOrbit,&
+        & thirdOrd, solvation, hybridXc, qDepExtPot, this%qBlock, dftbu, xi, iAtInCentralRegion,&
+        & tFixEf, Ef, onSiteElements, errStatus)
     @:PROPAGATE_ERROR(errStatus)
 
     if (this%tCurrents) then
@@ -4880,7 +4896,7 @@ contains
 
     if (.not. this%tReadRestart .or. this%tProbe) then
       ! output ground state data
-      call writeTDOutputs(this, env, this%dipoleDat, this%qDat, this%energyDat, &
+      call writeTDOutputs(this, env%TLocalEnv, this%dipoleDat, this%qDat, this%energyDat, &
           & this%forceDat, this%coorDat, this%fdBondPopul, this%fdBondEnergy, this%atomEnergyDat,&
           & this%currentDat, 0.0_dp, this%energy, this%energyKin, this%dipole, this%deltaQ, coord,&
           & this%totalForce, 0)
@@ -4894,8 +4910,9 @@ contains
       ! Initialize electron dynamics
       ! rhoOld is now the GS DM, rho will be the DM at time=dt
       this%trhoOld(:,:,:) = this%trho
-      call initializePropagator(this, env, this%dt, this%trhoOld, this%trho, this%H1, this%Sinv,&
-          & coordAll, skOverCont, orb, neighbourList, nNeighbourSK, img2CentCell, iSquare)
+      call initializePropagator(this, env%TLocalEnv, this%dt, this%trhoOld, this%trho,&
+          & this%H1, this%Sinv, coordAll, skOverCont, orb, neighbourList, nNeighbourSK,&
+          & img2CentCell, iSquare)
     end if
 
     this%rho => this%trho
@@ -4904,31 +4921,31 @@ contains
     ! Updating all the variables for the first step of dynamics (Euler)
     if (this%tIons) then
       coord(:,:) = this%coordNew
-      call handleCoordinateChange(this, env, boundaryCond, hybridXc, ints, orb, neighbourList,&
-          & nNeighbourSK, symNeighbourList, nNeighbourCamSym, coord, coordAll, this%ham0,&
-          & iSparseStart, img2CentCell, this%rhoPrim, this%ErhoPrim, errStatus)
+      call handleCoordinateChange(this, env, groupEnv, boundaryCond, hybridXc, ints, orb,&
+          & neighbourList, nNeighbourSK, symNeighbourList, nNeighbourCamSym, coord, coordAll,&
+          & this%ham0, iSparseStart, img2CentCell, this%rhoPrim, this%ErhoPrim, errStatus)
       @:PROPAGATE_ERROR(errStatus)
-      call updateH0S(this, env, ints, orb, skHamCont, skOverCont, neighbourList, nNeighbourSK,&
-          & iSparseStart, img2CentCell, iSquare, coordAll, this%Sinv, this%Ssqr, this%ham0,&
-          & errStatus, Dsqr=this%Dsqr, Qsqr=this%Qsqr)
+      call updateH0S(this, env, groupEnv, ints, orb, skHamCont, skOverCont, neighbourList,&
+          & nNeighbourSK, iSparseStart, img2CentCell, iSquare, coordAll, this%Sinv, this%Ssqr,&
+          & this%ham0, errStatus, Dsqr=this%Dsqr, Qsqr=this%Qsqr)
       @:PROPAGATE_ERROR(errStatus)
     end if
 
     call getChargeDipole(this, this%deltaQ, this%qq, this%multipole, this%dipole, q0,&
         & this%rho, this%Ssqr, this%Dsqr, this%Qsqr, coord, iSquare, eFieldScaling, this%qBlock,&
         & this%qNetAtom, errStatus, neighbourList%iNeighbour, nNeighbourSK, orb, iSparseStart,&
-        & img2CentCell, env, ints)
+        & img2CentCell, env, groupEnv, ints)
     @:PROPAGATE_ERROR(errStatus)
     if (allocated(this%dispersion)) then
       call this%dispersion%updateOnsiteCharges(this%qNetAtom, orb, referenceN0,&
           & this%speciesAll(:this%nAtom), .true.)
     end if
 
-    call updateH(this, this%H1, ints, this%ham0, this%speciesAll, this%qq, q0, coord, orb,&
-        & this%potential, neighbourList, nNeighbourSK, iSquare, iSparseStart, img2CentCell, 0,&
-        & this%chargePerShell, spinW, env, tDualSpinOrbit, xi, thirdOrd, this%qBlock, dftbU,&
-        & onSiteElements, refExtPot, this%deltaRho, this%HSqrCplxCam, this%Ssqr, solvation,&
-        & hybridXc, this%dispersion,this%rho, coordAll, errStatus)
+    call updateH(this, env, groupEnv, this%H1, ints, this%ham0, this%speciesAll, this%qq, q0,&
+        & coord, orb, this%potential, neighbourList, nNeighbourSK, iSquare, iSparseStart,&
+        & img2CentCell, 0, this%chargePerShell, spinW, tDualSpinOrbit, xi, thirdOrd, this%qBlock,&
+        & dftbU, onSiteElements, refExtPot, this%deltaRho, this%HSqrCplxCam, this%Ssqr, solvation,&
+        & hybridXc, this%dispersion, this%rho, coordAll, errStatus)
     @:PROPAGATE_ERROR(errStatus)
 
     if (this%tForces) then
@@ -4946,14 +4963,20 @@ contains
 
 
   !> Do one TD step, propagating electrons and nuclei (if IonDynamics is enabled)
-  subroutine doTdStep(this, boundaryCond, iStep, coord, orb, neighbourList, nNeighbourSK,&
-      & symNeighbourList, nNeighbourCamSym, iSquare, iSparseStart, img2CentCell, skHamCont,&
-      & skOverCont, ints, env, coordAll, q0, referenceN0, spinW, tDualSpinOrbit, xi, thirdOrd,&
-      & dftbU, onSiteElements, refExtPot, solvation, eFieldScaling, hybridXc, repulsive,&
+  subroutine doTdStep(this, env, groupEnv, boundaryCond, iStep, coord, orb, neighbourList,&
+      & nNeighbourSK, symNeighbourList, nNeighbourCamSym, iSquare, iSparseStart, img2CentCell,&
+      & skHamCont, skOverCont, ints, coordAll, q0, referenceN0, spinW, tDualSpinOrbit, xi,&
+      & thirdOrd, dftbU, onSiteElements, refExtPot, solvation, eFieldScaling, hybridXc, repulsive,&
       & iAtInCentralRegion, tFixEf, Ef, electronicSolver, qDepExtPot, errStatus)
 
     !> ElecDynamics instance
     type(TElecDynamics), intent(inout), target :: this
+
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Boundary conditions on the calculation
     type(TBoundaryConds), intent(in) :: boundaryCond
@@ -4996,9 +5019,6 @@ contains
 
     !> Integral container
     type(TIntegral), intent(inout) :: ints
-
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
 
     !> All atomic coordinates
     real(dp), allocatable, intent(inout) :: coordAll(:,:)
@@ -5091,20 +5111,20 @@ contains
         @:RAISE_ERROR(errStatus, -1, "Nuclei dynamic not implemented for xTB Hamiltonian yet")
       end select
       if ((this%tPopulations) .and. (mod(iStep, this%writeFreq) == 0)) then
-        call updateBasisMatrices(this, env, electronicSolver, this%Eiginv, this%EiginvAdj, this%H1,&
-            & this%Ssqr, errStatus)
+        call updateBasisMatrices(this, env%TLocalEnv, electronicSolver, this%Eiginv,&
+            & this%EiginvAdj, this%H1, this%Ssqr, errStatus)
         @:PROPAGATE_ERROR(errStatus)
       end if
 
-      call getPositionDependentEnergy(this, env, this%energy, coordAll, img2CentCell,&
-          & neighbourList, repulsive, iAtInCentralRegion)
+      call getPositionDependentEnergy(this, env%TLocalEnv, this%energy, coordAll,&
+          & img2CentCell, neighbourList, repulsive, iAtInCentralRegion)
     end if
 
-    call getTDEnergy(this, env, this%energy, this%rhoPrim, this%rho, neighbourList, nNeighbourSK,&
-        & orb, iSquare, iSparseStart, img2CentCell, this%ham0, this%qq, q0, this%potential,&
-        & this%chargePerShell, this%energyKin, tDualSpinOrbit, thirdOrd, solvation, hybridXc,&
-        & qDepExtPot, this%qBlock, dftbU, xi, iAtInCentralRegion, tFixEf, Ef, onSiteElements,&
-        & errStatus)
+    call getTDEnergy(this, env, groupEnv, this%energy, this%rhoPrim, this%rho, neighbourList,&
+        & nNeighbourSK, orb, iSquare, iSparseStart, img2CentCell, this%ham0, this%qq, q0,&
+        & this%potential, this%chargePerShell, this%energyKin, tDualSpinOrbit, thirdOrd,&
+        & solvation, hybridXc, qDepExtPot, this%qBlock, dftbU, xi, iAtInCentralRegion, tFixEf, Ef,&
+        & onSiteElements, errStatus)
     @:PROPAGATE_ERROR(errStatus)
 
     if (this%tCurrents .and. mod(iStep, this%writeFreq) == 0) then
@@ -5161,17 +5181,17 @@ contains
         ! rest of the quantities but with the same time label.
         ! TODO: fix tests values for populations so that it becomes exactly syncronized with the
         ! other outputs
-        call getTDPopulations(this, env, this%occ, this%rho, this%Eiginv, this%EiginvAdj,&
+        call getTDPopulations(this, groupEnv, this%occ, this%rho, this%Eiginv, this%EiginvAdj,&
             & this%populDat, this%time-this%dt, iKS, neighbourList%iNeighbour, nNeighbourSK,&
             & orb%mOrb, iSparseStart, img2CentCell, this%rhoPrim)
       end do
     end if
 
     if (.not. this%tReadRestart .or. (iStep > 0) .or. this%tProbe) then
-      call writeTDOutputs(this, env, this%dipoleDat, this%qDat, this%energyDat, this%forceDat,&
-          & this%coorDat, this%fdBondPopul, this%fdBondEnergy, this%atomEnergyDat, this%currentDat,&
-          & this%time, this%energy, this%energyKin, this%dipole, this%deltaQ, coord,&
-          & this%totalForce, iStep)
+      call writeTDOutputs(this, env%TLocalEnv, this%dipoleDat, this%qDat, this%energyDat,&
+          & this%forceDat, this%coorDat, this%fdBondPopul, this%fdBondEnergy, this%atomEnergyDat,&
+          & this%currentDat, this%time, this%energy, this%energyKin, this%dipole, this%deltaQ,&
+          & coord, this%totalForce, iStep)
     end if
 
     if (this%tWriteRestart .and. iStep > 0 .and. mod(iStep, max(this%restartFreq,1)) == 0) then
@@ -5182,8 +5202,8 @@ contains
         velInternal(:,:) = 0.0_dp
       end if
     #:if WITH_SCALAPACK
-      call writeRestartFileBlacs(this%rho, this%rhoOld, coord, velInternal, this%time, this%dt,&
-          & restartFileName, env, this%denseDesc, this%parallelKS, errStatus)
+      call writeRestartFileBlacs(groupEnv, this%rho, this%rhoOld, coord, velInternal, this%time,&
+          & this%dt, restartFileName, this%denseDesc, this%parallelKS, errStatus)
     #:else
       call writeRestartFile(this%rho, this%rhoOld, coord, velInternal, this%time, this%dt, &
           &restartFileName, this%tWriteRestartAscii, errStatus)
@@ -5212,31 +5232,31 @@ contains
 
     if (this%tIons) then
       coord(:,:) = this%coordNew
-      call handleCoordinateChange(this, env, boundaryCond, hybridXc, ints, orb, neighbourList,&
-          & nNeighbourSK, symNeighbourList, nNeighbourCamSym, coord, coordAll, this%ham0,&
-          & iSparseStart, img2CentCell, this%rhoPrim, this%ErhoPrim, errStatus)
+      call handleCoordinateChange(this, env, groupEnv, boundaryCond, hybridXc, ints, orb,&
+          & neighbourList, nNeighbourSK, symNeighbourList, nNeighbourCamSym, coord, coordAll,&
+          & this%ham0, iSparseStart, img2CentCell, this%rhoPrim, this%ErhoPrim, errStatus)
       @:PROPAGATE_ERROR(errStatus)
-      call updateH0S(this, env, ints, orb, skHamCont, skOverCont, neighbourList, nNeighbourSK,&
-          & iSparseStart, img2CentCell, iSquare, coordAll, this%Sinv, this%Ssqr, this%ham0,&
-          & errStatus, Dsqr=this%Dsqr, Qsqr=this%Qsqr)
+      call updateH0S(this, env, groupEnv, ints, orb, skHamCont, skOverCont, neighbourList,&
+          & nNeighbourSK, iSparseStart, img2CentCell, iSquare, coordAll, this%Sinv, this%Ssqr,&
+          & this%ham0, errStatus, Dsqr=this%Dsqr, Qsqr=this%Qsqr)
       @:PROPAGATE_ERROR(errStatus)
     end if
 
     call getChargeDipole(this, this%deltaQ, this%qq, this%multipole, this%dipole, q0,&
         & this%rho, this%Ssqr, this%Dsqr, this%Qsqr, coord, iSquare, eFieldScaling, this%qBlock,&
         & this%qNetAtom, errStatus, neighbourList%iNeighbour, nNeighbourSK, orb, iSparseStart,&
-        & img2CentCell, env, ints)
+        & img2CentCell, env, groupEnv, ints)
     @:PROPAGATE_ERROR(errStatus)
     if (allocated(this%dispersion)) then
       call this%dispersion%updateOnsiteCharges(this%qNetAtom, orb, referenceN0,&
           & this%speciesAll(:this%nAtom), .true.)
     end if
 
-    call updateH(this, this%H1, ints, this%ham0, this%speciesAll, this%qq, q0, coord, orb,&
-        & this%potential, neighbourList, nNeighbourSK, iSquare, iSparseStart, img2CentCell, iStep,&
-        & this%chargePerShell, spinW, env, tDualSpinOrbit, xi, thirdOrd, this%qBlock, dftbU,&
-        & onSiteElements, refExtPot, this%deltaRho, this%HSqrCplxCam, this%Ssqr, solvation,&
-        & hybridXc, this%dispersion,this%rho, coordAll, errStatus)
+    call updateH(this, env, groupEnv, this%H1, ints, this%ham0, this%speciesAll, this%qq, q0,&
+        & coord, orb, this%potential, neighbourList, nNeighbourSK, iSquare, iSparseStart,&
+        & img2CentCell, iStep, this%chargePerShell, spinW, tDualSpinOrbit, xi, thirdOrd,&
+        & this%qBlock, dftbU, onSiteElements, refExtPot, this%deltaRho, this%HSqrCplxCam,&
+        & this%Ssqr, solvation, hybridXc, this%dispersion, this%rho, coordAll, errStatus)
     @:PROPAGATE_ERROR(errStatus)
 
     if (this%tForces) then
@@ -5257,15 +5277,18 @@ contains
 
 
   !> Performs the operations that are necessary after atomic coordinates change.
-  subroutine handleCoordinateChange(this, env, boundaryCond, hybridXc, ints, orb, neighbourList,&
-      & nNeighbourSK, symNeighbourList, nNeighbourCamSym, coord, coordAll, ham0, iSparseStart,&
-      & img2CentCell, rhoPrim, ErhoPrim, errStatus)
+  subroutine handleCoordinateChange(this, env, groupEnv, boundaryCond, hybridXc, ints, orb,&
+      & neighbourList, nNeighbourSK, symNeighbourList, nNeighbourCamSym, coord, coordAll, ham0,&
+      & iSparseStart, img2CentCell, rhoPrim, ErhoPrim, errStatus)
 
     !> ElecDynamics instance
     type(TElecDynamics), intent(inout) :: this
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Boundary conditions on the calculation
     type(TBoundaryConds), intent(in) :: boundaryCond
@@ -5349,14 +5372,16 @@ contains
     call reallocateTDSparseArrays(this, ints, ham0, rhoPrim, ErhoPrim)
 
     if (this%tPeriodic) then
-      call initLatticeVectors(this, boundaryCond, errStatus)
+      call initLatticeVectors(this, env, boundaryCond, errStatus)
       @:PROPAGATE_ERROR(errStatus)
     end if
     if (allocated(this%sccCalc)) then
-      call this%sccCalc%updateCoords(env, coord, coordAll, this%speciesAll, neighbourList)
+      call this%sccCalc%updateCoords(env, groupEnv, coord, coordAll, this%speciesAll,&
+          & neighbourList)
     end if
     if (allocated(this%tblite)) then
-      call this%tblite%updateCoords(env, neighbourList, img2CentCell, coordAll, this%speciesAll)
+      call this%tblite%updateCoords(env%TLocalEnv, neighbourList, img2CentCell, coordAll,&
+          & this%speciesAll)
     end if
 
     if (allocated(this%dispersion)) then
@@ -5384,7 +5409,7 @@ contains
     type(TElecDynamics), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     call closeTDOutputs(this, env)
 
@@ -5452,7 +5477,7 @@ contains
       & rhoPrim, env, occ, this, iKS, desc)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Neighbour list for the atoms (First index from 0!)
     integer, intent(in) :: iNeighbour(0:, :)
@@ -5501,7 +5526,7 @@ contains
         & iSparseStart, img2CentCell, popSparse)
 
     ! 2. collect all the elements of the sparse DM
-    call mpifx_allreduceip(env%mpi%globalComm, popSparse, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, popSparse, MPI_SUM)
 
     ! 3. get the diagonal blocks and then the diagonal elements
     do iAtom = 1, this%nAtom
