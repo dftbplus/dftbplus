@@ -22,10 +22,8 @@ module dftbp_extlibs_negf
       & set_scratch, set_tun_indexes, thermal_conductance, Tnegf, units, writememinfo,&
       & writepeakinfo, z_CSR, z_DNS
 #:if WITH_MPI
-  use libnegf, only : negf_cart_init, negf_mpi_init
+  use libnegf, only : negf_mpi_init, set_cart_comm, set_energy_comm, set_kpoint_comm
 #:endif
   implicit none (type, external)
-
-  public
 
 end module dftbp_extlibs_negf

@@ -13,9 +13,8 @@ program waveplot
   use waveplot_initwaveplot, only : TProgramVariables, TProgramVariables_init
   use waveplot_molorb, only : getValue
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment, TEnvironment_init
+  use dftbp_common_environment, only : destructProgramEnv, initProgramEnv, TGroupEnv
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
-  use dftbp_common_globalenv, only : destructGlobalEnv, initGlobalEnv
   use dftbp_dftb_periodic, only : getCellTranslations
   use dftbp_io_charmanip, only : i2c
   use dftbp_io_message, only : error, warning
@@ -31,8 +30,8 @@ program waveplot
   !> Container of program variables
   type(TProgramVariables), target :: wp
 
-  !> Environment settings
-  type(TEnvironment) :: env
+  !> Environment (allocatable, so that it can be finalized before MPI is finalized)
+  type(TGroupEnv) :: env
 
   !> Pointer to real-valued grid
   real(dp), pointer :: gridValReal(:,:,:)
@@ -74,8 +73,7 @@ program waveplot
   real(dp) :: invBoxVecs(3,3), recVecs2p(3,3)
   real(dp), allocatable :: cellVec(:,:), rCellVec(:,:)
 
-  call initGlobalEnv()
-  call TEnvironment_init(env)
+  call initProgramEnv(env)
 
   ! Allocate resources
   call TProgramVariables_init(wp, env)
@@ -142,7 +140,7 @@ program waveplot
   if (wp%opt%tCalcAtomDens) then
     allocate(atomicChrg(wp%opt%nPoints(1), wp%opt%nPoints(2), wp%opt%nPoints(3), 1))
     allocate(orbitalOcc(wp%input%nOrb, 1))
-    if (env%tGlobalLead) then
+    if (env%isGlobalLead) then
       ind = 1
       do iAtom = 1, wp%input%geo%nAtom
         iSpecies = wp%input%geo%species(iAtom)
@@ -176,8 +174,8 @@ program waveplot
       end if
     end if
   #:if WITH_MPI
-    call mpifx_bcast(env%mpi%globalComm, atomicChrg)
-    call mpifx_bcast(env%mpi%globalComm, sumAtomicChrg)
+    call mpifx_bcast(env%mpi%comm, atomicChrg)
+    call mpifx_bcast(env%mpi%comm, sumAtomicChrg)
   #:endif
   end if
 
@@ -248,9 +246,9 @@ program waveplot
   lpStates: do while (.not. tFinished)
     ! Get the next grid and its parameters
     if (wp%input%tRealHam) then
-      call next(env, wp%loc%grid, gridValReal, levelIndex, tFinished)
+      call next(env%TLocalEnv, wp%loc%grid, gridValReal, levelIndex, tFinished)
     else
-      call next(env, wp%loc%grid, gridValCmpl, levelIndex, tFinished)
+      call next(env%TLocalEnv, wp%loc%grid, gridValCmpl, levelIndex, tFinished)
     end if
     iLevel = levelIndex(1)
     iKPoint = levelIndex(2)
@@ -338,21 +336,21 @@ program waveplot
   end do lpStates
 
 #:if WITH_MPI
-  call mpifx_allreduceip(env%mpi%globalComm, hasIoError, MPI_LOR)
+  call mpifx_allreduceip(env%mpi%comm, hasIoError, MPI_LOR)
 #:endif
 
-  if (env%tGlobalLead .and. hasIoError) then
+  if (env%isGlobalLead .and. hasIoError) then
     call error("At least one of the processes encountered an I/O error.")
   end if
 
   ! Dump total charge, if required
   if (wp%opt%tCalcTotChrg) then
   #:if WITH_MPI
-    call mpifx_allreduceip(env%mpi%globalComm, totChrg, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, totChrg, MPI_SUM)
   #:endif
     sumTotChrg = sum(totChrg) * wp%loc%gridVol
   end if
-  if (env%tGlobalLead .and. wp%opt%tPlotTotChrg) then
+  if (env%isGlobalLead .and. wp%opt%tPlotTotChrg) then
     write(comments(2), 9993) wp%input%identity
 9993 format('Calc-Id:',I11,', abs2')
     fileName = "wp-abs2.cube"
@@ -370,7 +368,7 @@ program waveplot
   end if
 
   ! Dump total charge difference
-  if (env%tGlobalLead .and. wp%opt%tPlotTotDiff) then
+  if (env%isGlobalLead .and. wp%opt%tPlotTotDiff) then
     buffer(:,:,:) = totChrg - (sumTotChrg / sumAtomicChrg) * atomicChrg(:,:,:,1)
     write(comments(2), 9994) wp%input%identity
 9994 format('Calc-Id:',I11,', abs2diff')
@@ -388,11 +386,11 @@ program waveplot
 #:if WITH_MPI
   ! Collect spin polarisation
   if (wp%opt%tPlotTotSpin) then
-    call mpifx_allreduceip(env%mpi%globalComm, spinUp, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, spinUp, MPI_SUM)
   end if
 #:endif
 
-  if (env%tGlobalLead .and. wp%opt%tPlotTotSpin) then
+  if (env%isGlobalLead .and. wp%opt%tPlotTotSpin) then
     buffer(:,:,:) = 2.0_dp * spinUp - totChrg
     write(comments(2), 9996) wp%input%identity
 9996 format('Calc-Id:',I11,', spinpol')
@@ -407,8 +405,7 @@ program waveplot
     end if
   end if
 
-  call env%destruct()
-  call destructGlobalEnv()
+  call destructProgramEnv(env)
 
 contains
 

@@ -10,16 +10,25 @@
 
 !> Contains BLACS environmental settings.
 module dftbp_common_blacsenv
-  use dftbp_common_mpienv, only : TMpiEnv
+  use dftbp_common_process, only : isMpiFinalized
   use dftbp_common_status, only : TStatus
+  use dftbp_extlibs_mpifx, only : mpifx_comm
   use dftbp_extlibs_scalapackfx, only : blacsgrid
+  use dftbp_io_message, only : error
   implicit none (type, external)
 
   private
-  public :: TBlacsEnv, TBlacsEnv_init, TBlacsEnv_final
+  public :: TBlacsEnv, TBlacsEnv_init
 
 
   !> Contains various BLACS related settings
+  !!
+  !! Owns its BLACS grids and releases them in its finalizer.
+  !!
+  !! Note: collective finalizer (blacs_gridexit frees MPI communicators). All ranks of the
+  !! communicator the grids were built on must finalize the instance together. Instances must not be
+  !! copied (assignment stops with an error).
+  !!
   type :: TBlacsEnv
 
     !> Group grid for (nOrb, nOrb) shaped square matrices
@@ -44,6 +53,12 @@ module dftbp_common_blacsenv
     !> but equal otherwise.
     integer :: nn
 
+  contains
+
+    procedure, private :: TBlacsEnv_assign
+    generic :: assignment(=) => TBlacsEnv_assign
+    final :: TBlacsEnv_final
+
   end type TBlacsEnv
 
 
@@ -51,13 +66,18 @@ contains
 
 
   !> Initializes BLACS grids
-  subroutine TBlacsEnv_init(this, myMpiEnv, rowBlock, colBlock, nOrb, nAtom, errStatus)
+  !!
+  !! The grids are built on the ranks of the passed communicator, which also serves as BLACS system
+  !! context, so that no BLACS communication happens outside of it. All processes of the
+  !! communicator must call this routine.
+  !!
+  subroutine TBlacsEnv_init(this, comm, rowBlock, colBlock, nOrb, nAtom, errStatus)
 
     !> Initialized instance at exit.
     type(TBlacsEnv), intent(out) :: this
 
-    !> Initialised MPI environment
-    type(TMpiEnv), intent(in) :: myMpiEnv
+    !> Communicator of the process group the grids should be built on
+    type(mpifx_comm), intent(in) :: comm
 
     !> Row block size
     integer, intent(in) :: rowBlock
@@ -79,13 +99,11 @@ contains
     character(200) :: buffer
     integer :: sysCtx
 
-    ! The BLACS system context corresponds to the global MPI communicator (which might be a
-    ! sub-communicator passed by an external driver). All BLACS grids should use this system
-    ! context to ensure that no communication happens outside of the global MPI communicator.
-    sysCtx = myMpiEnv%globalComm%id
+    ! Process ids in the grid maps are relative to the system context (the group communicator)
+    sysCtx = comm%id
 
-    ! Create orbital grid for each processor group
-    call getSquareGridParams(myMpiEnv%groupSize, nProcRow, nProcCol)
+    ! Create orbital grid for the processor group
+    call getSquareGridParams(comm%size, nProcRow, nProcCol)
     ! Check whether all processes have some portions of the H and S matrices otherwise
     ! diagonalisers may return garbage
     maxProcRow = (nOrb - 1) / rowBlock + 1
@@ -95,20 +113,20 @@ contains
           & ") too big (> ", maxProcRow, " x ", maxProcColMax, ")"
       @:RAISE_ERROR(errStatus, -1, trim(buffer))
     end if
-    call getGridMap(myMpiEnv%groupMembersGlobal, nProcRow, nProcCol, gridMap)
+    call getGridMap(nProcRow, nProcCol, gridMap)
     call this%orbitalGrid%initmappedgrids(gridMap, context=sysCtx)
 
     ! rectangular grid for the rowBlock
-    call getGridMap(myMpiEnv%groupMembersGlobal, 1, nProcRow * nProcCol, gridMap)
+    call getGridMap(1, nProcRow * nProcCol, gridMap)
     call this%rowOrbitalGrid%initmappedgrids(gridMap, context=sysCtx)
 
-    ! Create atom grid for each processor group
+    ! Create atom grid for the processor group
     maxProcRow = (nAtom - 1) / rowBlock + 1
     maxProcColMax = (nAtom - 1) / colBlock + 1
     nProcRow = min(nProcRow, maxProcRow)
     nProcCol = min(nProcCol, maxProcColMax)
 
-    call getGridMap(myMpiEnv%groupMembersGlobal, nProcRow, nProcCol, gridMap)
+    call getGridMap(nProcRow, nProcCol, gridMap)
     call this%atomGrid%initmappedgrids(gridMap, context=sysCtx)
 
     this%rowBlockSize = rowBlock
@@ -118,17 +136,36 @@ contains
   end subroutine TBlacsEnv_init
 
 
-  !> Finalizes the initialized grids.
+  !> Releases the grids (collective, skipped if MPI had already been finalized).
+  !!
+  !! Releasing is a no-op for grids which had not been initialized or which do not contain the
+  !! current process.
+  !!
   subroutine TBlacsEnv_final(this)
 
-    !> Initialized instance.
+    !> Instance
     type(TBlacsEnv), intent(inout) :: this
 
+    if (isMpiFinalized()) return
     call this%orbitalGrid%destruct()
     call this%atomGrid%destruct()
     call this%rowOrbitalGrid%destruct()
 
   end subroutine TBlacsEnv_final
+
+
+  !> Stops with an error, as instances own their grids and must not be copied.
+  subroutine TBlacsEnv_assign(lhs, rhs)
+
+    !> Left hand side of the assignment
+    class(TBlacsEnv), intent(inout) :: lhs
+
+    !> Right hand side of the assignment
+    class(TBlacsEnv), intent(in) :: rhs
+
+    call error("Internal error: TBlacsEnv instances must not be copied")
+
+  end subroutine TBlacsEnv_assign
 
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
@@ -158,12 +195,10 @@ contains
 
 
   !> Returns the gridmap which can be used to initialise a 2D BLACS grid.
-  !>
-  subroutine getGridMap(groupMembers, nProcRow, nProcCol, gridMap)
-
-    !> All members of the current group (must be >= nProcRow * nProcCol) which should
-    !> be mapped on a 2D BLACS-grid.
-    integer, intent(in) :: groupMembers(:)
+  !!
+  !! The first nProcRow * nProcCol processes of the system context are mapped in row-major order.
+  !!
+  subroutine getGridMap(nProcRow, nProcCol, gridMap)
 
     !> Number of process rows in the BLACS-grid
     integer, intent(in) :: nProcRow
@@ -171,21 +206,17 @@ contains
     !> Number of process columns in the BLACS-grid
     integer, intent(in) :: nProcCol
 
-    !> Grid map, where gridMap(i,j) contains the id of the process which in the ith row and jth
-    !> column in the 2D BLACS-grid. This can be used as argument to the initmappedgrids()
-    !> method of blacsgrid.
+    !> Grid map, where gridMap(i,j) contains the id of the process (relative to the system context)
+    !> which is in the ith row and jth column in the 2D BLACS-grid. This can be used as argument to
+    !> the initmappedgrids() method of blacsgrid.
     integer, allocatable, intent(out) :: gridMap(:,:)
 
-    integer :: iProcRow, iProcCol, ind
-
-    @:ASSERT(size(groupMembers) >= nProcRow * nProcCol)
+    integer :: iProcRow, iProcCol
 
     allocate(gridMap(nProcRow, nProcCol))
-    ind = 1
     do iProcRow = 1, nProcRow
       do iProcCol = 1, nProcCol
-        gridmap(iProcRow, iProcCol) = groupMembers(ind)
-        ind = ind + 1
+        gridMap(iProcRow, iProcCol) = (iProcRow - 1) * nProcCol + iProcCol - 1
       end do
     end do
 

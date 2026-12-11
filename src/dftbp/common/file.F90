@@ -14,9 +14,6 @@
 module dftbp_common_file
   use dftbp_io_charmanip, only : i2c
   use dftbp_io_message, only : error
-#:block DEBUG_CODE
-  use dftbp_common_globalenv, only : stdOut0
-#:endblock
   implicit none (type, external)
 
   private
@@ -290,23 +287,6 @@ contains
       end if
     end if
 
-  #:block DEBUG_CODE
-  #:if WITH_MPI
-    block
-      use dftbp_common_globalenv, only : globalMpiComm, tIoProc
-      character(1000) :: msg
-      ! Note: tIoProc is only false, if the global communicator has already been initialized
-      if (.not. parallelWriting_) then
-        if (.not. tIoProc .and. (opts%action == "write" .or. opts%action == "readwrite")) then
-          write(msg, "(a, i0, 3a)") "Follower process (rank ", globalMpiComm%rank,&
-              & ") tried to open file '", file, "' for writing (only the leader can do this)"
-          error stop msg
-        end if
-      end if
-    end block
-  #:endif
-  #:endblock
-
     open(newunit=this%unit, file=file, access=opts%access, action=opts%action, form=opts%form,&
         & status=opts%status, position=opts%position, iostat=ioStat_, iomsg=ioMsg_)
 
@@ -330,12 +310,6 @@ contains
     end if
     this%file = trim(file)
     this%needsClosing_ = .true.
-
-  #:block DEBUG_CODE
-    write(stdOut0, "(5a)") "[Debug] File '", trim(file), "' opened (action='", trim(opts%action),&
-        & "')"
-    flush(stdOut0)
-  #:endblock DEBUG_CODE
 
   end subroutine TFileDescr_connectToFile
 
@@ -363,10 +337,6 @@ contains
 
     if (this%unit /= -1 .and. this%needsClosing_) then
       close(this%unit)
-    #:block DEBUG_CODE
-      write(stdOut0, "(3a)") "[Debug] File '", trim(this%file), "' closed"
-      flush(stdOut0)
-    #:endblock DEBUG_CODE
     end if
     this%unit = -1
     if (allocated(this%file)) then

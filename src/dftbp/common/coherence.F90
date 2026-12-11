@@ -25,7 +25,7 @@
 !> Contains MPI coherence tests across a comm world
 module dftbp_common_coherence
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TGroupEnv
 #:if WITH_MPI
   use dftbp_extlibs_mpifx, only : MPI_LAND, mpifx_allreduce, mpifx_bcast
 #:endif
@@ -72,7 +72,7 @@ contains
   function coherence${NAME}$${DIM}$(env, data) result(res)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Data to check for coherence
   #:if TYPE == 'character(*)' and DIM == '0'
@@ -98,7 +98,7 @@ contains
 
       resLocal = .false.
       dataLocal = data
-      call mpifx_bcast(env%mpi%globalComm, dataLocal)
+      call mpifx_bcast(env%mpi%comm, dataLocal)
     #:if TYPE == 'logical'
       #:if DIM == '0'
       if (dataLocal .eqv. data) then
@@ -116,7 +116,7 @@ contains
         resLocal = .true.
       end if
     #:endif
-      call mpifx_allreduce(env%mpi%globalComm, resLocal, res, MPI_LAND)
+      call mpifx_allreduce(env%mpi%comm, resLocal, res, MPI_LAND)
 
   end function coherence${NAME}$${DIM}$
 
@@ -125,7 +125,7 @@ contains
   pure function coherence${NAME}$${DIM}$(env, data) result(res)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Data to check for coherence
   #:if TYPE == 'character(*)' and DIM == '0'
@@ -146,7 +146,7 @@ contains
   subroutine coherenceWithError${NAME}$${DIM}$(env, data, message, err)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Data to check for coherence
   #:if TYPE == 'character(*)' and DIM == '0'
@@ -161,7 +161,7 @@ contains
     !> Error code return, 0 if no problems
     integer, intent(out), optional :: err
 
-    if (env%tAPICalculation) then
+    if (env%isLibraryRun) then
        if (.not. coherence${NAME}$${DIM}$(env, data)) then
          @:ERROR_HANDLING(env%stdOut, err, -1, "Coherence failure in " //trim(adjustl(message))//&
              & " across nodes")
@@ -179,7 +179,7 @@ contains
   function approxCoherence${NAME}$${DIM}$(env, data, tol) result(res)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Data to check for coherence
     ${TYPE}$, intent(in) :: data${SHAPE}$
@@ -208,7 +208,7 @@ contains
 
       resLocal = .false.
       dataLocal = data
-      call mpifx_bcast(env%mpi%globalComm, dataLocal)
+      call mpifx_bcast(env%mpi%comm, dataLocal)
     #:if DIM == '0'
       if (abs(dataLocal - data) <= tol_) then
     #:else
@@ -216,7 +216,7 @@ contains
     #:endif
         resLocal = .true.
       end if
-      call mpifx_allreduce(env%mpi%globalComm, resLocal, res, MPI_LAND)
+      call mpifx_allreduce(env%mpi%comm, resLocal, res, MPI_LAND)
 
   end function approxCoherence${NAME}$${DIM}$
 
@@ -225,7 +225,7 @@ contains
   pure function approxCoherence${NAME}$${DIM}$(env, data, tol) result(res)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Data to check for coherence
     ${TYPE}$, intent(in) :: data${SHAPE}$
@@ -246,7 +246,7 @@ contains
   subroutine approxCoherenceWithError${NAME}$${DIM}$(env, data, message, tol, err)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Data to check for coherence
     ${TYPE}$, intent(in) :: data${SHAPE}$
@@ -269,7 +269,7 @@ contains
        tol_ = epsilon(0._dp)
     endif
 
-    if (env%tAPICalculation) then
+    if (env%isLibraryRun) then
       if (.not. approxCoherence${NAME}$${DIM}$(env, data, tol_)) then
         Write(tol_str, '(E12.5)') tol_
         @:ERROR_HANDLING(env%stdOut, err, -1, "Coherence failure in " // trim(adjustl(message)) //&

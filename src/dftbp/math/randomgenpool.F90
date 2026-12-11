@@ -12,7 +12,7 @@
 !> uniquely determined by the seed value used to initialise the random generator pool itself.
 module dftbp_math_randomgenpool
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TGroupEnv
   use dftbp_math_ranlux, only : getRandom, init, TRanlux
 #:if WITH_MPI
   use dftbp_extlibs_mpifx, only : mpifx_bcast
@@ -65,7 +65,7 @@ contains
     class(TRandomGenPool), intent(out) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Seed to use for initialisation of the random generator pool.
     !> If value is less than one, a random seed will be chosen (and passed back to the calling
@@ -84,7 +84,7 @@ contains
     !> real temporary
     real(dp) :: rTmp
 
-    if (env%tGlobalLead) then
+    if (env%isGlobalLead) then
       if (seed < 1) then
         call system_clock(seed)
       end if
@@ -105,7 +105,7 @@ contains
     end if
 
   #:if WITH_MPI
-    call mpifx_bcast(env%mpi%globalComm, seed)
+    call mpifx_bcast(env%mpi%comm, seed)
   #:endif
 
     allocate(this%generator)
@@ -126,7 +126,7 @@ contains
     class(TRandomGenPool), intent(inout) :: this
 
     !> Environment settings.
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Initialised random generator.
     type(TRanlux), allocatable, intent(out) :: randomGenerator
@@ -143,7 +143,7 @@ contains
       call getRandom(this%generator, randompool)
       seed = int(real(huge(seed) - 1, dp) * randompool(1)) + 1
     #:if WITH_MPI
-      call mpifx_bcast(env%mpi%globalComm, seed)
+      call mpifx_bcast(env%mpi%comm, seed)
     #:endif
       call move_alloc(this%generator, randomGenerator)
       allocate(this%generator)
@@ -152,7 +152,7 @@ contains
       call getRandom(this%generator, rTmp)
       seed = int(real(huge(seed) - 1, dp) * rTmp) + 1
     #:if WITH_MPI
-      call mpifx_bcast(env%mpi%globalComm, seed)
+      call mpifx_bcast(env%mpi%comm, seed)
     #:endif
       allocate(randomGenerator)
       call init(randomGenerator, initSeed=seed)

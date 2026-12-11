@@ -16,10 +16,11 @@
 module dftbp_extlibs_poisson
   use dftbp_common_accuracy, only : dp
   use dftbp_common_constants, only : pi
-  use dftbp_common_environment, only : globalTimers, TEnvironment
+  use dftbp_common_environment, only : globalTimers, TLocalEnv, TGroupEnv
   use dftbp_io_message, only : error
   use dftbp_type_commontypes, only : TOrbitals
 #:if WITH_MPI
+  use dftbp_common_commbinding, only : TCommBinding
   use dftbp_extlibs_mpifx, only : mpifx_barrier, mpifx_bcast
 #:endif
 #:if WITH_POISSON
@@ -74,10 +75,15 @@ module dftbp_extlibs_poisson
     !> Output unit for human readable messages
     integer :: output
 
+  #:if WITH_MPI
+    !> Binding to the communicator passed to the Poisson library
+    type(TCommBinding) :: commBinding_
+  #:endif
+
   contains
 
     !> Updates the lattice vectors.
-    procedure, nopass :: updateLatVecs
+    procedure :: updateLatVecs
 
     !> Updates the coordinates
     procedure, nopass :: updateCoords
@@ -92,7 +98,7 @@ module dftbp_extlibs_poisson
     procedure :: getGradients
 
     !> Saves the internal potential of the Poisson solver.
-    procedure, nopass :: savePotential
+    procedure :: savePotential
 
     ! Finalizer
     final :: finalize_
@@ -315,16 +321,16 @@ contains
   !> Note: Only single instance should exist, as part of the internal state is stored in
   !>     global variables.
   !>
-  subroutine TPoisson_init(this, input, env, orb, success)
+  subroutine TPoisson_init(this, env, input, orb, success)
 
     !> Instance
     type(TPoisson), intent(out) :: this
 
+    !> Environment settings (the Poisson library uses its communicator)
+    type(TGroupEnv), intent(inout) :: env
+
     !> Input parameters for the solver
     type(TPoissonInput), intent(inout) :: input
-
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
 
     !> data structure with atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -351,6 +357,9 @@ contains
         & success)
   #:else
     call poiss_init_(env, input%poissonStruct, orb, input%hubbU, input%poissonInfo, success)
+  #:endif
+  #:if WITH_MPI
+    call this%commBinding_%bind(env%mpi%comm)
   #:endif
     this%isInitialised_ = .true.
 
@@ -383,13 +392,23 @@ contains
   !> whether the new lattice vectors are the ones used at the initialization and triggers
   !> an error, if it is not the case.
   !>
-  subroutine updateLatVecs(latVecs)
+  subroutine updateLatVecs(this, env, latVecs)
+
+    !> Instance.
+    class(TPoisson), intent(in) :: this
+
+    !> Environment
+    type(TGroupEnv), intent(in) :: env
 
     !> New lattice vectors. Shape: [3, 3]
     real(dp), intent(in) :: latVecs(:,:)
 
     real(dp) :: origLatVecs(3, 3)
     logical :: latticeChanged
+
+  #:if WITH_MPI
+    @:ASSERT(this%commBinding_%isBoundTo(env%mpi%comm))
+  #:endif
 
     ! Poisson solver stores init data only on the lead node
     if (active_id) then
@@ -426,7 +445,7 @@ contains
     class(TPoisson), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Orbital resolved charges. Shape: [mOrb, nAtom]
     real(dp), intent(in) :: qOrb(:,:)
@@ -434,7 +453,10 @@ contains
     !> Orbital resolved reference charges. Shape: [mOrb, nAtom].
     real(dp), intent(in), optional :: q0(:,:,:)
 
-    call poiss_updcharges_(env, qOrb, q0)
+  #:if WITH_MPI
+    @:ASSERT(this%commBinding_%isBoundTo(env%mpi%comm))
+  #:endif
+    call poiss_updcharges_(env%TLocalEnv, qOrb, q0)
     if (allocated(this%shellPotUpload_)) then
       this%shellPot_(:,:) = this%shellPotUpload_
     else
@@ -466,13 +488,16 @@ contains
     class(TPoisson), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Gradients
     real(dp), intent(out) :: gradients(:,:)
 
     real(dp), allocatable :: fakePotential(:,:)
 
+  #:if WITH_MPI
+    @:ASSERT(this%commBinding_%isBoundTo(env%mpi%comm))
+  #:endif
     allocate(fakePotential, mold=this%shellPot_)
     call poiss_getshift_(env, fakePotential, gradients)
 
@@ -480,11 +505,17 @@ contains
 
 
   !> Saves the internal potential of the Poisson solver.
-  subroutine savePotential(env)
+  subroutine savePotential(this, env)
+
+    !> Instance.
+    class(TPoisson), intent(in) :: this
 
     !> Environment
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
+  #:if WITH_MPI
+    @:ASSERT(this%commBinding_%isBoundTo(env%mpi%comm))
+  #:endif
     call poiss_savepotential(env)
 
   end subroutine savePotential
@@ -505,7 +536,7 @@ contains
 #:endif
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> initialisation choices for poisson solver
     Type(TPoissonStructure), intent(in) :: structure
@@ -535,9 +566,9 @@ contains
     initinfo = .true.
 
   #:if WITH_MPI
-    call poiss_mpi_init(env%mpi%globalComm)
-    call poiss_mpi_split(min(poissoninfo%maxNumNodes, env%mpi%globalComm%size))
-    call mpifx_barrier(env%mpi%globalComm, iErr)
+    call poiss_mpi_init(env%mpi%comm)
+    call poiss_mpi_split(min(poissoninfo%maxNumNodes, env%mpi%comm%size))
+    call mpifx_barrier(env%mpi%comm, iErr)
   #:endif
 
     write(env%stdOut,*)
@@ -649,7 +680,7 @@ contains
 
     #:if WITH_TRANSPORT
       if (ncont /= 0 .and. poissoninfo%cutoffcheck) then
-        call checkDensityCutoff_(env, deltaR_max, transpar%contacts(:)%length)
+        call checkDensityCutoff_(env%TLocalEnv, deltaR_max, transpar%contacts(:)%length)
       end if
     #:endif
 
@@ -772,7 +803,7 @@ contains
   subroutine poiss_getshift_(env, V_L_atm, grad_V)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Potential for each shell at atom sites
     real(dp), intent(inout) :: V_L_atm(:,:)
@@ -808,7 +839,7 @@ contains
           write(env%stdOut,*) '                       SOLVING POISSON EQUATION         '
           write(env%stdOut,'(80("="))')
         end if
-        call init_PoissBox(env, iErr)
+        call init_PoissBox(env%TLocalEnv, iErr)
         if (iErr /= 0) then
           call error("Failure during initialisation of the Poisson box")
         end if
@@ -844,7 +875,7 @@ contains
   subroutine poiss_updcharges_(env, q, q0)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> populations
     real(dp), intent(in) :: q(:,:)
@@ -933,7 +964,7 @@ contains
   subroutine checkDensityCutoff_(env, rr, pllens)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Density cutoff.
     real(dp), intent(in) :: rr

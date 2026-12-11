@@ -27,9 +27,8 @@
 
 module phonons_libnegfint
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TGroupEnv
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
-  use dftbp_common_globalenv, only : tIoProc
   use dftbp_extlibs_negf, only : associate_ldos, associate_lead_currents, associate_transmission,&
       & COMP_SGF, compute_phonon_current, convertHeatConductance, convertHeatCurrent, create,&
       & csr2dns, DELTA_MINGO, DELTA_SQ, DELTA_W, destroy, destroy_negf, dns2csr, get_params,&
@@ -82,7 +81,7 @@ contains
   subroutine negf_init(env, transpar, tundos, initinfo)
 
     !> Environment settings, suplying the global comm world
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Parameters for the transport calculation
     Type(TTranspar), intent(in) :: transpar
@@ -104,7 +103,7 @@ contains
     pNegf => negf
 
   #:if WITH_MPI
-    call negf_mpi_init(env%mpi%globalComm, tIOproc)
+    call negf_mpi_init(env%mpi%comm, env%isGlobalLead)
   #:endif
 
     if (transpar%defined) then
@@ -420,7 +419,7 @@ contains
                         & currLead, conductance, twriteTunn, twriteLDOS)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> The dynamical matrix of the system
     real(dp), intent(in) :: DynMat(:,:)
@@ -496,8 +495,8 @@ contains
        currLead(:) = currLead + currPVec
 
      #:if WITH_MPI
-       call add_partial_results(env%mpi%groupComm, tunnPMat, tunnMat, tunnSKRes, iK, nK)
-       call add_partial_results(env%mpi%groupComm, ldosPMat, ldosMat, ldosSKRes, iK, nK)
+       call add_partial_results(env%mpi%comm, tunnPMat, tunnMat, tunnSKRes, iK, nK)
+       call add_partial_results(env%mpi%comm, ldosPMat, ldosMat, ldosSKRes, iK, nK)
      #:else
        call add_partial_results(tunnPMat, tunnMat, tunnSKRes, iK, nK)
        call add_partial_results(ldosPMat, ldosMat, ldosSKRes, iK, nK)
@@ -506,18 +505,16 @@ contains
     end do
 
     ! MPI Reduce k-dependent stuff
+    ! (Phonons does not split into process groups, all ranks work on all k-points)
   #:if WITH_MPI
-    call mpifx_reduceip(env%mpi%groupComm, currLead, MPI_SUM)
-    call mpifx_reduceip(env%mpi%interGroupComm, currLead, MPI_SUM)
-    call add_k_results(env%mpi%interGroupComm, tunnMat, tunnSKRes )
-    call add_k_results(env%mpi%interGroupComm, ldosMat, ldosSKRes )
+    call mpifx_reduceip(env%mpi%comm, currLead, MPI_SUM)
   #:endif
 
     ! converts from internal atomic units into W
     currLead = currLead * convertHeatCurrent(HessianUnits, HeatCurrUnits)
 
 
-    if (tIOProc) then
+    if (env%isGlobalLead) then
       do ii= 1, size(currLead)
         write(*,'(1x,a,i3,i3,a,ES14.5,a,a)') &
              & ' contacts: ', params%ni(ii), params%nf(ii), &
@@ -541,7 +538,7 @@ contains
         end do
       end do
       ! Write Total tunneling on a separate file (optional)
-      if (tIOProc .and. twriteTunn) then
+      if (env%isGlobalLead .and. twriteTunn) then
         filename = 'transmission'
         call write_file(negf, tunnMat, tunnSKRes, filename, kpoints, kWeights)
 
@@ -569,7 +566,7 @@ contains
         ldosMat(ii,:) = ldosMat(ii,:) * 2.d0*(negf%emin + negf%estep*(ii-1))
       end do
       ! Write Total localDOS on a separate file (optional)
-      if (tIOProc .and. twriteLDOS) then
+      if (env%isGlobalLead .and. twriteLDOS) then
         filename = 'localdos'
         call write_file(negf, ldosMat, ldosSKRes, filename, kpoints, kWeights)
       end if
@@ -712,34 +709,6 @@ contains
     end if
 
   end subroutine add_partial_results
-
-
-
-#:if WITH_MPI
-
-  !> Utility to sum up partial results over K communicator
-  subroutine add_k_results(kcomm, mat, matSKRes)
-
-    !> MPI communicator
-    type(mpifx_comm), intent(in) :: kcomm
-
-    !> Sum total
-    real(dp), allocatable, intent(inout) :: mat(:,:)
-
-    !> Sum resolved by k
-    real(dp), allocatable, intent(inout)  :: matSKRes(:,:,:)
-
-    if (allocated(mat)) then
-      call mpifx_reduceip(kcomm, mat, MPI_SUM)
-    endif
-
-    if (allocated(matSKRes)) then
-      call mpifx_reduceip(kcomm, matSKRes, MPI_SUM)
-    endif
-
-  end subroutine add_k_results
-
-#:endif
 
 
   !----------------------------------------------------------------------------

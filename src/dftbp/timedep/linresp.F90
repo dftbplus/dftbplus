@@ -16,9 +16,8 @@
 !! * Only for closed shell or colinear spin polarization (excitation energies only in that
 !!   case).
 module dftbp_timedep_linresp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv, TGroupEnv
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
   use dftbp_common_file, only : TFileDescr
   use dftbp_dftb_hybridxc, only : THybridXcFunc
   use dftbp_dftb_nonscc, only : TNonSccDiff
@@ -155,7 +154,7 @@ contains
     type(TLinResp), intent(out) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Initial values for setting parameters
     type(TLinrespini), intent(inout) :: ini
@@ -314,12 +313,15 @@ contains
 
 
   !> Wrapper to call the actual linear response routine for excitation energies
-  subroutine linResp_calcExcitations(env, this, denseDesc, eigVec, eigVal, SSqrReal,&
-      & filling, coords0, sccCalc, dqAt, species0, iNeighbour, img2CentCell, orb,&
+  subroutine linResp_calcExcitations(env, groupEnv, this, denseDesc, eigVec, eigVal,&
+      & SSqrReal, filling, coords0, sccCalc, dqAt, species0, iNeighbour, img2CentCell, orb,&
       & fdAutotest, fdResults, taggedWriter, hybridXc, excEnergy, allExcEnergies)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> data structure with additional linear response values
     type(TLinresp), intent(inout) :: this
@@ -380,9 +382,9 @@ contains
 
     if (this%tInit) then
       @:ASSERT(size(orb%nOrbAtom) == this%nAtom)
-      call LinRespGrad_old(env, this, denseDesc, eigVec, eigVal, sccCalc, dqAt, coords0,&
-          & SSqrReal, filling, species0, iNeighbour, img2CentCell, orb, fdAutotest, fdResults,&
-          & taggedWriter, hybridXc, excEnergy, allExcEnergies)
+      call LinRespGrad_old(env, groupEnv, this, denseDesc, eigVec, eigVal, sccCalc, dqAt,&
+          & coords0, SSqrReal, filling, species0, iNeighbour, img2CentCell, orb, fdAutotest,&
+          & fdResults, taggedWriter, hybridXc, excEnergy, allExcEnergies)
     else
       call error('Internal error: Illegal routine call to LinResp_calcExcitations.')
     end if
@@ -391,13 +393,16 @@ contains
 
 
   !> Wrapper to call linear response calculations of excitations and forces in excited states
-  subroutine LinResp_addGradients(env, this, denseDesc, eigVec, eigVal, SSqrReal, filling,&
-      & coords0, sccCalc, dqAt, species0, iNeighbour, img2CentCell, orb, skHamCont, skOverCont,&
-      & fdAutotest, fdResults, taggedWriter, hybridXc, excEnergy, allExcEnergies, excgradient,&
-      & nacv, derivator, rhoSqr, deltaRho, occNatural, naturalOrbs)
+  subroutine LinResp_addGradients(env, groupEnv, this, denseDesc, eigVec, eigVal, SSqrReal,&
+      & filling, coords0, sccCalc, dqAt, species0, iNeighbour, img2CentCell, orb, skHamCont,&
+      & skOverCont, fdAutotest, fdResults, taggedWriter, hybridXc, excEnergy, allExcEnergies,&
+      & excgradient, nacv, derivator, rhoSqr, deltaRho, occNatural, naturalOrbs)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Data for the actual calculation
     type(TLinResp), intent(inout) :: this
@@ -497,16 +502,16 @@ contains
       shiftPerAtom = shiftPerAtom + shiftPerL(1,:)
 
       if (allocated(occNatural)) then
-        call LinRespGrad_old(env, this, denseDesc, eigVec, eigVal, sccCalc, dqAt, coords0,&
-            & SSqrReal, filling, species0, iNeighbour, img2CentCell, orb, fdAutotest, fdResults,&
-            & taggedWriter, hybridXc, excEnergy, allExcEnergies, deltaRho=deltaRho,&
+        call LinRespGrad_old(env, groupEnv, this, denseDesc, eigVec, eigVal, sccCalc, dqAt,&
+            & coords0, SSqrReal, filling, species0, iNeighbour, img2CentCell, orb, fdAutotest,&
+            & fdResults, taggedWriter, hybridXc, excEnergy, allExcEnergies, deltaRho=deltaRho,&
             & shift=shiftPerAtom, skHamCont=skHamCont, skOverCont=skOverCont, excgrad=excgradient,&
             & nacv=nacv, derivator=derivator, rhoSqr=rhoSqr, occNatural=occNatural,&
             & naturalOrbs=naturalOrbs)
       else
-        call LinRespGrad_old(env, this, denseDesc, eigVec, eigVal, sccCalc, dqAt, coords0,&
-            & SSqrReal, filling, species0, iNeighbour, img2CentCell, orb, fdAutotest, fdResults,&
-            & taggedWriter, hybridXc, excEnergy, allExcEnergies, deltaRho=deltaRho,&
+        call LinRespGrad_old(env, groupEnv, this, denseDesc, eigVec, eigVal, sccCalc, dqAt,&
+            & coords0, SSqrReal, filling, species0, iNeighbour, img2CentCell, orb, fdAutotest,&
+            & fdResults, taggedWriter, hybridXc, excEnergy, allExcEnergies, deltaRho=deltaRho,&
             & shift=shiftPerAtom, skHamCont=skHamCont, skOverCont=skOverCont, excgrad=excgradient,&
             & nacv=nacv, derivator=derivator, rhoSqr=rhoSqr)
       end if

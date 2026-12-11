@@ -9,12 +9,11 @@
 
 !> Fills the derived type with the input parameters from an HSD or an XML file.
 module transporttools_parser
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use transporttools_helpsetupgeom, only : setupGeometry
   use transporttools_inputdata, only : TInputData
   use dftbp_common_accuracy, only : distFudge, distFudgeOld, dp, lc, mc
   use dftbp_common_constants, only : Bohr__AA
-  use dftbp_common_globalenv, only : tIoProc
   use dftbp_common_unitconversion, only : lengthUnits
   use dftbp_dftb_slakoeqgrid, only : skEqGridNew, skEqGridOld
   use dftbp_dftbplus_oldcompat, only : convertOldHsd
@@ -88,7 +87,7 @@ contains
   subroutine parseHsdInput(env, input)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Returns initialised input variables on exit
     type(TInputData), intent(out) :: input
@@ -137,7 +136,7 @@ contains
     call warnUnprocessedNodes(env%stdOut, root, parserFlags%tIgnoreUnprocessed)
 
     ! Dump processed tree in HSD and XML format
-    if (tIoProc .and. parserFlags%tWriteHSD) then
+    if (env%isGlobalLead .and. parserFlags%tWriteHSD) then
       call dumpHSD(hsdTree, hsdProcInputName)
       write(env%stdOut, '(/,/,A)') "Processed input in HSD format written to '" &
           &// hsdProcInputName // "'"
@@ -159,7 +158,7 @@ contains
   subroutine readParserOptions(env, node, root, flags)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to get the information from
     type(fnode), pointer :: node
@@ -213,7 +212,7 @@ contains
   subroutine readGeometry(env, node, input)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to get the information from
     type(fnode), pointer :: node
@@ -241,7 +240,7 @@ contains
   subroutine readTransportGeometry(env, root, geom, transpar)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Root node containing the current block
     type(fnode), pointer :: root
@@ -307,7 +306,7 @@ contains
   subroutine readContacts(env, pNodeList, contacts, geom, task, iAtInRegion, nPLs)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     type(fnodeList), pointer :: pNodeList
     type(ContactInfo), allocatable, dimension(:), intent(inout) :: contacts
@@ -403,7 +402,7 @@ contains
   subroutine getSKcutoff(env, node, geo, mSKCutoff)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to get the information from
     type(fnode), pointer :: node
@@ -449,7 +448,7 @@ contains
   subroutine readSKFiles(env, node, nSpecies, speciesNames, maxSKcutoff)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to get the information from
     type(fnode), pointer :: node

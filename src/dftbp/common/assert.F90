@@ -9,8 +9,7 @@
 
 !> Auxiliary subroutines for the ASSERT command
 module dftbp_common_assert
-  use dftbp_common_globalenv, only : stdOut0
-  use dftbp_common_globalenv, only : abortProgram
+  use dftbp_common_process, only : abortProgram, stdOut0
   implicit none (type, external)
 
   private

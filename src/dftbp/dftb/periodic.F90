@@ -12,15 +12,17 @@
 module dftbp_dftb_periodic
   use dftbp_common_accuracy, only : dp, minNeighDist2, tolSameDist, tolSameDist2
   use dftbp_common_constants, only : pi
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TGroupEnv
   use dftbp_common_memman, only : incrmntOfArray, TAlignedArray
   use dftbp_common_schedule, only : assembleChunks, distributeRangeInChunks, getChunkRanges
   use dftbp_common_status, only : TStatus
   use dftbp_geometry_boundarycond, only : zAxis, TBoundaryConds
   use dftbp_geometry_simplegeometry, only : volume
 #:if WITH_MPI
-  use dftbp_extlibs_mpifx, only : MPI_LOR, MPI_MAX, mpifx_allgather, mpifx_allreduceip,&
-      & MPIFX_SIZE_T, mpifx_win
+  use dftbp_common_commbinding, only : TCommBinding
+  use dftbp_common_ownedcomm, only : TOwnedComm, TOwnedComm_init
+  use dftbp_extlibs_mpifx, only : MPI_COMM_TYPE_SHARED, MPI_LOR, MPI_MAX, mpifx_allgather,&
+      & mpifx_allreduceip, mpifx_comm, MPIFX_SIZE_T, mpifx_win
 #:endif
   use dftbp_io_message, only : error, warning
   use dftbp_math_binarysearch, only : search_asc_real_geq
@@ -82,6 +84,12 @@ module dftbp_dftb_periodic
     real(dp), pointer, private :: neighDist2Mem_(:) => null()
 
   #:if WITH_MPI
+
+    !> Binding to the communicator the node communicator was created from
+    type(TCommBinding), private :: commBinding_
+
+    !> Communicator of the ranks on the current node (allocated on first use with an environment)
+    type(TOwnedComm), allocatable, private :: nodeComm_
 
     !> MPI shared memory window handler for iNeighbour
     type(mpifx_win), private :: iNeighbourWin_
@@ -186,7 +194,11 @@ contains
   end subroutine TAuxNeighbourList_init
 
 
-  !> Deallocates MPI shared memory if required
+  !> Deallocates MPI shared memory and the node communicator if required
+  !!
+  !! Note: collective finalizer (frees MPI windows and communicators) if the neighbour list had been
+  !! used with an environment. All ranks of the environment's level must finalize it together.
+  !!
   subroutine TNeighbourList_final(this)
 
     !> TNeighbourList instance.
@@ -201,6 +213,10 @@ contains
       if (associated(this%iNeighbourMem_)) deallocate(this%iNeighbourMem_)
       if (associated(this%neighDist2Mem_)) deallocate(this%neighDist2Mem_)
     end if
+  #:if WITH_MPI
+    ! Must be freed after the windows allocated on it (finalizer frees the communicator)
+    if (allocated(this%nodeComm_)) deallocate(this%nodeComm_)
+  #:endif
 
   end subroutine TNeighbourList_final
 
@@ -382,7 +398,7 @@ contains
       & nAllAtom, coord0, species0, cutoff, rCellVec, errStatus, symmetric, helicalBoundConds)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Coordinates of all interacting atoms on exit
     real(dp), allocatable, intent(inout) :: coord(:,:)
@@ -477,7 +493,7 @@ contains
     type(TStatus), intent(out) :: errStatus
 
     !> Environment settings
-    type(TEnvironment), intent(in), optional :: env
+    type(TGroupEnv), intent(in), optional :: env
 
     !> Optional, whether the map should be symmetric (dftb default = .false.)
     logical, intent(in), optional :: symmetric
@@ -537,8 +553,9 @@ contains
     isParallel = .false.
   #:if WITH_MPI
     if (present(env)) then
-      call distributeAtoms(env%stdOut, env%mpi%nodeComm%rank, env%mpi%nodeComm%size, nAtom,&
-          & startAtom, endAtom, isParallelSetupError)
+      call initNodeComm_(neigh, env%mpi%comm)
+      call distributeAtoms(env%stdOut, neigh%nodeComm_%comm%rank, neigh%nodeComm_%comm%size,&
+          & nAtom, startAtom, endAtom, isParallelSetupError)
       isParallel = .not. isParallelSetupError
     end if
 
@@ -647,11 +664,11 @@ contains
   #:if WITH_MPI
     if (neigh%useMpiWindows_) then
       ! find if any of the processes in the node comm are in error state
-      call mpifx_allreduceip(env%mpi%nodeComm, isSetupError, MPI_LOR)
+      call mpifx_allreduceip(neigh%nodeComm_%comm, isSetupError, MPI_LOR)
       if (isSetupError) then
         ! synchronize over node and choose highest atom in erroneous pair
-        allocate(buffer(2,env%mpi%nodeComm%size))
-        call mpifx_allgather(env%mpi%nodeComm, pairError, buffer)
+        allocate(buffer(2,neigh%nodeComm_%comm%size))
+        call mpifx_allgather(neigh%nodeComm_%comm, pairError, buffer)
         pairError(:) = reshape(buffer(:,maxloc(buffer(1,:))),[2])
       end if
     end if
@@ -666,7 +683,7 @@ contains
 
     #:if WITH_MPI
     if (neigh%useMpiWindows_) then
-      call mpifx_allreduceip(env%mpi%nodeComm, neigh%nNeighbour, MPI_MAX)
+      call mpifx_allreduceip(neigh%nodeComm_%comm, neigh%nNeighbour, MPI_MAX)
     end if
     #:endif
 
@@ -704,7 +721,7 @@ contains
     type(TNeighbourList), intent(inout) :: neigh
 
     !> Environment
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Number of neighbours of an atom in the central cell
     integer, intent(in) :: nNeighbour(:)
@@ -761,6 +778,7 @@ contains
 
     neigh%setExternally = .true.
   #:if WITH_MPI
+    call initNodeComm_(neigh, env%mpi%comm)
     neigh%useMpiWindows_ = .true.
   #:endif
 
@@ -824,7 +842,7 @@ contains
     if (neigh%useMpiWindows_) then
       call neigh%iNeighbourWin_%lock_all()
       call neigh%neighDist2Win_%lock_all()
-      copyData = env%mpi%nodeComm%lead
+      copyData = neigh%nodeComm_%comm%lead
     end if
   #:endif
 
@@ -891,7 +909,7 @@ contains
     integer, intent(in) :: nAtom
 
     !> Environment settings
-    type(TEnvironment), intent(in), optional :: env
+    type(TGroupEnv), intent(in), optional :: env
 
     integer :: dataLength
     #:if WITH_MPI
@@ -902,12 +920,14 @@ contains
 
     if (neigh%useMpiWindows_) then
     #:if WITH_MPI
+      @:ASSERT(allocated(neigh%nodeComm_))
+      @:ASSERT(neigh%commBinding_%isBoundTo(env%mpi%comm))
       longDataLength = int(dataLength, kind=MPIFX_SIZE_T)
       if (associated(neigh%iNeighbourMem_)) call neigh%iNeighbourWin_%free()
-      call neigh%iNeighbourWin_%allocate_shared(env%mpi%nodeComm, longDataLength,&
+      call neigh%iNeighbourWin_%allocate_shared(neigh%nodeComm_%comm, longDataLength,&
           & neigh%iNeighbourMem_)
       if (associated(neigh%neighDist2Mem_)) call neigh%neighDist2Win_%free()
-      call neigh%neighDist2Win_%allocate_shared(env%mpi%nodeComm, longDataLength,&
+      call neigh%neighDist2Win_%allocate_shared(neigh%nodeComm_%comm, longDataLength,&
           & neigh%neighDist2Mem_)
     #:endif
     else
@@ -921,6 +941,40 @@ contains
     neigh%neighDist2(0:maxNeighbour, 1:nAtom) => neigh%neighDist2Mem_(1:dataLength)
 
   end subroutine allocateNeighbourArrays
+
+
+#:if WITH_MPI
+
+  !> Creates the node communicator on first use and binds the neighbour list to the communicator.
+  !!
+  !! Collective over the passed communicator. Later calls only check that the neighbour list is used
+  !! with the same communicator.
+  !!
+  subroutine initNodeComm_(neigh, comm)
+
+    !> Neighbour list
+    type(TNeighbourList), intent(inout) :: neigh
+
+    !> Communicator of the level the neighbour list is used at
+    type(mpifx_comm), intent(in) :: comm
+
+    ! Non-owning copy of the handle, as mpifx_comm%split_type() declares its parent intent(inout)
+    type(mpifx_comm) :: parentComm
+    type(mpifx_comm) :: nodeComm
+
+    if (allocated(neigh%nodeComm_)) then
+      @:ASSERT(neigh%commBinding_%isBoundTo(comm))
+      return
+    end if
+    parentComm = comm
+    call parentComm%split_type(MPI_COMM_TYPE_SHARED, parentComm%rank, nodeComm)
+    allocate(neigh%nodeComm_)
+    call TOwnedComm_init(neigh%nodeComm_, nodeComm)
+    call neigh%commBinding_%bind(comm)
+
+  end subroutine initNodeComm_
+
+#:endif
 
 
   !> Collect all neighbour data and copy to neighbour arrays

@@ -10,7 +10,7 @@
 
 !> Implements interface for the repulsive (force-field like) potential
 module dftbp_dftb_repulsive_repulsivecont
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_accuracy, only : dp
   use dftbp_dftb_periodic, only : TNeighbourList
   use dftbp_dftb_repulsive_repulsive, only : TRepulsive
@@ -99,7 +99,7 @@ contains
     class(TRepulsiveCont), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> New coordinates (including those in repeated cells). Shape: [3, nAllAtom]
     real(dp), intent(in) :: coords(:,:)

@@ -16,7 +16,7 @@
 #:include "error.fypp"
 
 module dftbp_poisson_bulkpot
- use dftbp_common_environment, only : TEnvironment
+ use dftbp_common_environment, only : TLocalEnv
  use dftbp_common_accuracy, only : dp
  use dftbp_common_constants, only : Bohr__AA
  use dftbp_common_file, only : closeFile, fileExists, openFile, TFileDescr
@@ -330,7 +330,7 @@ end subroutine destroy_phi_bulk
 Subroutine readbulk_pot(env, phi_bulk, iErr)
 
   !> Environment
-  type(TEnvironment), intent(in) :: env
+  type(TLocalEnv), intent(in) :: env
 
   type(super_array) :: phi_bulk(:)
 
@@ -390,7 +390,7 @@ end subroutine  readbulk_pot
 subroutine compbulk_pot(env, phi_bulk,iparm,fparm)
 
   !> Environment
-  type(TEnvironment), intent(in) :: env
+  type(TLocalEnv), intent(in) :: env
 
   type(super_array) :: phi_bulk(:)
   integer :: iparm(23)
@@ -404,7 +404,7 @@ end subroutine compbulk_pot
 Subroutine compbulk_pot_ewald(env, phi_bulk, m)
 
   !> Environment
-  type(TEnvironment), intent(in) :: env
+  type(TLocalEnv), intent(in) :: env
 
   type(super_array) :: phi_bulk(:)
   integer :: m
@@ -581,7 +581,7 @@ end subroutine save_bulkpot
 Subroutine compbulk_pot_mud(env, phi_bulk,iparm,fparm, iErr)
 
   !> Environment
-  type(TEnvironment), intent(in) :: env
+  type(TLocalEnv), intent(in) :: env
 
   type(super_array) :: phi_bulk(:)
   integer :: iparm(23)

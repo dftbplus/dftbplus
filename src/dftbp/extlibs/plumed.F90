@@ -15,7 +15,12 @@
 module dftbp_extlibs_plumed
   use, intrinsic :: iso_c_binding, only : c_char, c_int, c_loc, c_ptr
   use dftbp_common_accuracy, only : dp
+  use dftbp_common_environment, only : TGroupEnv
   use dftbp_io_message, only : error
+#:if WITH_MPI
+  use dftbp_common_commbinding, only : TCommBinding
+  use dftbp_extlibs_mpifx, only : mpifx_comm
+#:endif
   implicit none (type, external)
   private
 
@@ -32,6 +37,10 @@ module dftbp_extlibs_plumed
   type :: TPlumedCalc
     private
     type(c_plumed) :: desc
+  #:if WITH_MPI
+    !> Binding to the communicator passed to PLUMED
+    type(TCommBinding) :: commBinding
+  #:endif
   contains
     private
     #:for _, SUFFIX in PLUMED_CMD_TYPES
@@ -44,6 +53,9 @@ module dftbp_extlibs_plumed
     #:endfor
     procedure :: sendCmdValChar
     generic, public :: sendCmdVal => sendCmdValChar
+  #:if WITH_MPI
+    procedure, public :: isBoundTo
+  #:endif
   end type TPlumedCalc
 
 
@@ -84,16 +96,44 @@ contains
 
   !> Initializes plumed.
   !>
-  subroutine TPlumedCalc_init(this)
+  subroutine TPlumedCalc_init(this, env)
+
+    !> Instance
     type(TPlumedCalc), intent(out) :: this
+
+    !> Environment (PLUMED uses its communicator)
+    type(TGroupEnv), intent(in) :: env
 
     #:if WITH_PLUMED
       this%desc = plumed_create()
+      #:if WITH_MPI
+        call this%sendCmdVal("setMPIFComm", env%mpi%comm%id)
+        call this%commBinding%bind(env%mpi%comm)
+      #:endif
     #:else
       call stubError("TPlumedCalc_init")
     #:endif
 
   end subroutine TPlumedCalc_init
+
+
+#:if WITH_MPI
+  !> Whether the instance is bound to the given communicator.
+  function isBoundTo(this, comm)
+
+    !> Instance
+    class(TPlumedCalc), intent(in) :: this
+
+    !> Communicator to check
+    type(mpifx_comm), intent(in) :: comm
+
+    !> Whether PLUMED was initialised with the communicator
+    logical :: isBoundTo
+
+    isBoundTo = this%commBinding%isBoundTo(comm)
+
+  end function isBoundTo
+#:endif
 
 
   !> Destroys the PLUMED instance.

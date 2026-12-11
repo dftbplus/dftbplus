@@ -26,7 +26,7 @@
 !> in the standard sorting, *i.e.* [-l, ..., 0, ..., l].
 module dftbp_extlibs_tblite
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv, TGroupEnv
   use dftbp_common_schedule, only : assembleChunks, distributeRangeInChunks
   use dftbp_dftb_charges, only : getSummedCharges
   use dftbp_dftb_energytypes, only : TEnergies
@@ -545,7 +545,7 @@ contains
     class(TTBLite), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> List of neighbours to atoms
     type(TNeighbourList), intent(in) :: neighList
@@ -654,7 +654,7 @@ contains
     class(TTBLite), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Neighbour list.
     type(TNeighbourList), intent(in) :: neighList
@@ -734,7 +734,7 @@ contains
     class(TTBLite), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Species, shape: [nAtom]
     integer, intent(in) :: species(:)
@@ -1149,7 +1149,7 @@ contains
     class(TTBLite), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Returns the non-self-consistent Hamiltonian
     real(dp), intent(out) :: hamiltonian(:)
@@ -1546,7 +1546,7 @@ contains
     class(TTBLite), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> density matrix in packed format
     real(dp), intent(in) :: DM(:,:)
@@ -1880,7 +1880,7 @@ contains
     class(TTBLite), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Nonadiabatic coupling matrix elements
     complex(dp), intent(out) :: RdotSprime(:,:)

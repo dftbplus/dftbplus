@@ -11,7 +11,7 @@
 !> To do: extend to other populations than Mulliken
 module dftbp_dftb_populations
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : globalTimers, TEnvironment
+  use dftbp_common_environment, only : globalTimers, TLocalEnv, TGroupEnv
   use dftbp_common_schedule, only : assembleChunks, distributeRangeWithWorkload
   use dftbp_dftb_hybridxc, only : THybridXcFunc
   use dftbp_dftb_periodic, only : TNeighbourList
@@ -68,7 +68,7 @@ contains
   subroutine mullikenPerAtom(env, qq, over, rho, orb, iNeighbour, nNeighbourSK, img2CentCell, iPair)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> The charge per atom
     real(dp), intent(inout) :: qq(:)
@@ -121,7 +121,7 @@ contains
       & iPair)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> The charge per orbital
     real(dp), intent(inout) :: qq(:,:)
@@ -307,7 +307,7 @@ contains
       & iPair)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> The charge per atom block
     real(dp), intent(inout) :: qq(:,:,:)
@@ -383,7 +383,7 @@ contains
       & iPair)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> The charge per atom block
     real(dp), intent(inout) :: qq(:,:,:)
@@ -454,10 +454,13 @@ contains
 #:if WITH_SCALAPACK
 
   !> Mulliken analysis with distributed, dense, square, real-space matrices.
-  subroutine denseMullikenRealBlacs(env, parallelKS, denseDesc, rhoSqr, overSqr, qq)
+  subroutine denseMullikenRealBlacs(env, groupEnv, parallelKS, denseDesc, rhoSqr, overSqr, qq)
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -481,8 +484,8 @@ contains
     integer :: desc(DLEN_), nn
 
     nn = denseDesc%fullSize
-    call scalafx_getdescriptor(env%blacs%orbitalGrid, nn, nn, env%blacs%rowBlockSize,&
-        & env%blacs%columnBlockSize, desc)
+    call scalafx_getdescriptor(groupEnv%blacs%orbitalGrid, nn, nn, groupEnv%blacs%rowBlockSize,&
+        & groupEnv%blacs%columnBlockSize, desc)
 
     qq(:,:,:) = 0.0_dp
 
@@ -492,8 +495,8 @@ contains
     do iKS = 1, nLocalKS
       iS = parallelKS%localKS(2, iKS)
       do iLocCol = 1, nLocalCols
-        iGlob = scalafx_indxl2g(iLocCol, desc(NB_), env%blacs%orbitalGrid%mycol, desc(CSRC_),&
-            & env%blacs%orbitalGrid%ncol)
+        iGlob = scalafx_indxl2g(iLocCol, desc(NB_), groupEnv%blacs%orbitalGrid%mycol, desc(CSRC_),&
+            & groupEnv%blacs%orbitalGrid%ncol)
         ! search atom index that corresponds to the global matrix index
         call search_int(iAt, denseDesc%iAtomStart, iGlob)
         qq(iGlob - denseDesc%iAtomStart(iAt) + 1, iAt, iS)&
@@ -502,7 +505,7 @@ contains
     end do
 
     ! distribute all charges to all nodes via a global summation
-    call mpifx_allreduceip(env%mpi%globalComm, qq, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, qq, MPI_SUM)
 
   end subroutine denseMullikenRealBlacs
 
@@ -782,7 +785,7 @@ contains
       & neighbourList, kPoint, nNeighbourSK, iCellVec, cellVec, iSparseStart, img2CentCell, q0, rho)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Integral container
     type(TIntegral), intent(in) :: ints
@@ -863,7 +866,7 @@ contains
       & rho)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Integral container
     type(TIntegral), intent(in) :: ints
@@ -1008,8 +1011,8 @@ contains
   !! For spin-polarized calculations, q0 is distributed equally to alpha and beta density matrices.
   subroutine denseSubtractDensityOfAtomsRealNonperiodicBlacs(env, parallelKS, q0, denseDesc, rho)
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: env
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -1054,7 +1057,7 @@ contains
   subroutine denseSubtractDensityOfAtomsCmplxNonperiodicBlacs(env, parallelKS, q0, denseDesc, rho)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -1097,8 +1100,8 @@ contains
   subroutine denseSubtractDensityOfAtomsRealPeriodicBlacs(env, parallelKS, q0, denseDesc, overSqr,&
       & rho)
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: env
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -1130,7 +1133,7 @@ contains
         tmpSqr(:,:) = 0.0_dp
         call scalafx_addg2l(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, iOrbStart, iOrbStart,&
             & overSqr, tmpSqr(1:nOrb, 1:nOrb))
-        call mpifx_allreduceip(env%mpi%groupComm, tmpSqr, MPI_SUM)
+        call mpifx_allreduceip(env%mpi%comm, tmpSqr, MPI_SUM)
         tmp(:,:) = 0.0_dp
         do iOrb = 1, nOrb
           tmp(iOrb, iOrb) = -scale * q0(iOrb, iAt, 1) / tmpSqr(iOrb, iOrb)

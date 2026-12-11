@@ -14,7 +14,7 @@ module dftbp_timedep_linrespgrad
   use, intrinsic :: iso_fortran_env, only : int64
   use dftbp_common_accuracy, only : dp, elecTolMax, lc, rsp
   use dftbp_common_constants, only : au__Debye, cExchange, Hartree__eV
-  use dftbp_common_environment, only : globalTimers, TEnvironment
+  use dftbp_common_environment, only : globalTimers, TLocalEnv, TGroupEnv
   use dftbp_common_file, only : clearFile, closeFile, openFile, TFileDescr
   use dftbp_common_schedule, only : assembleChunks, distributeRangeInChunks
   use dftbp_dftb_hybridxc, only : getDirectionalCamGammaPrimeValue, THybridXcFunc
@@ -87,13 +87,16 @@ contains
 
   !> This subroutine analytically calculates excitations and gradients of excited state energies
   !! based on Time Dependent DFRT
-  subroutine LinRespGrad_old(env, this, denseDesc, grndEigVecs, grndEigVal, sccCalc, dq, coord0,&
-      & SSqr, filling, species0, iNeighbour, img2CentCell, orb, fdAutoTest, fdResults,&
-      & taggedWriter, hybridXc, omega, allOmega, deltaRho, shift, skHamCont, skOverCont, excgrad,&
-      & nacv, derivator, rhoSqr, occNatural, naturalOrbs)
+  subroutine LinRespGrad_old(env, groupEnv, this, denseDesc, grndEigVecs, grndEigVal,&
+      & sccCalc, dq, coord0, SSqr, filling, species0, iNeighbour, img2CentCell, orb, fdAutoTest,&
+      & fdResults, taggedWriter, hybridXc, omega, allOmega, deltaRho, shift, skHamCont,&
+      & skOverCont, excgrad, nacv, derivator, rhoSqr, occNatural, naturalOrbs)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     type(TLinResp), intent(inout) :: this
 
@@ -443,7 +446,7 @@ contains
     end do
 
     call env%globalTimer%startTimer(globalTimers%lrCoulomb)
-    call sccCalc%getAtomicGammaMatrixBlacs(gammaMat, iNeighbour, img2CentCell, env)
+    call sccCalc%getAtomicGammaMatrixBlacs(gammaMat, iNeighbour, img2CentCell, groupEnv)
     call env%globalTimer%stopTimer(globalTimers%lrCoulomb)
 
   #:else
@@ -483,13 +486,13 @@ contains
     call env%globalTimer%startTimer(globalTimers%lrTransCharges)
 
     ! First call to initialize charges for all occ-vir transitions
-    call TTransCharges_init(transChrg, env, denseDesc, ovrXev, grndEigVecs, norb, nxov,&
+    call TTransCharges_init(transChrg, groupEnv, denseDesc, ovrXev, grndEigVecs, norb, nxov,&
         & nxov_ud(1), nxoo_ud, nxvv_ud, getIA, getIJ, getAB, win, this%tCacheChargesOccVir,&
         & this%tCacheChargesSame, .true.)
 
     ! dipole strength of transitions between K-S states
-    call calcTransitionDipoles(coord0, win, getIA, transChrg, env, denseDesc, ovrXev, grndEigVecs,&
-        & snglPartTransDip)
+    call calcTransitionDipoles(coord0, win, getIA, transChrg, env%TLocalEnv, denseDesc,&
+        & ovrXev, grndEigVecs, snglPartTransDip)
 
     call env%globalTimer%stopTimer(globalTimers%lrTransCharges)
 
@@ -547,7 +550,7 @@ contains
     ! Recompute occ-vir transition charges, since win/wij and number has changed
     if (nxov_rd /= nxov .or. this%tOscillatorWindow .or. this%tEnergyWindow) then
       call env%globalTimer%startTimer(globalTimers%lrTransCharges)
-      call TTransCharges_init(transChrg, env, denseDesc, ovrXev, grndEigVecs, norb, nxov_rd,&
+      call TTransCharges_init(transChrg, groupEnv, denseDesc, ovrXev, grndEigVecs, norb, nxov_rd,&
         & nxov_ud(1), nxoo_ud, nxvv_ud, getIA, getIJ, getAB, win, this%tCacheChargesOccVir,&
         & this%tCacheChargesSame, .false.)
       call env%globalTimer%stopTimer(globalTimers%lrTransCharges)
@@ -620,12 +623,13 @@ contains
       call env%globalTimer%startTimer(globalTimers%lrSolver)
       select case (this%iLinRespSolver)
       case (linrespSolverTypes%arpack)
-        call buildAndDiagExcMatrixArpack(iGlobal, fGlobal, env, orb, this, rpa, transChrg,&
-            & denseDesc, ovrXev, grndEigVecs, gammaMat, lrGamma, species0, eval, sym, xpy, xmy,&
-            & this%isSpectrumFolded, this%shiftSpace)
+        call buildAndDiagExcMatrixArpack(iGlobal, fGlobal, env, groupEnv, orb, this, rpa,&
+            & transChrg, denseDesc, ovrXev, grndEigVecs, gammaMat, lrGamma, species0, eval, sym,&
+            & xpy, xmy, this%isSpectrumFolded, this%shiftSpace)
       case (linrespSolverTypes%stratmann)
-        call buildAndDiagExcMatrixStratmann(iGlobal, fGlobal, env, orb, this, rpa, transChrg,&
-            & denseDesc, ovrXev, grndEigVecs, gammaMat, lrGamma, species0, eval, sym, xpy, xmy)
+        call buildAndDiagExcMatrixStratmann(iGlobal, fGlobal, env, groupEnv, orb, this, rpa,&
+            & transChrg, denseDesc, ovrXev, grndEigVecs, gammaMat, lrGamma, species0, eval, sym,&
+            & xpy, xmy)
       end select
       call env%globalTimer%stopTimer(globalTimers%lrSolver)
 
@@ -635,13 +639,13 @@ contains
 
       ! Transition charges for state nstat
       if (this%writeTransQ) then
-        call getAndWriteTransitionCharges(env, this, rpa, transChrg, sym, denseDesc, ovrXev,&
-            & grndEigVecs, xpy, fdTransQ, fdAutoTest, fdResults, taggedWriter)
+        call getAndWriteTransitionCharges(env%TLocalEnv, this, rpa, transChrg, sym,&
+            & denseDesc, ovrXev, grndEigVecs, xpy, fdTransQ, fdAutoTest, fdResults, taggedWriter)
       end if
 
       if (this%tSpin) then
 
-        call getExcSpin(env, orb, rpa, denseDesc, Ssq, xpy, filling, ovrXev, grndEigVecs)
+        call getExcSpin(groupEnv, orb, rpa, denseDesc, Ssq, xpy, filling, ovrXev, grndEigVecs)
 
         call writeExcitations(this, rpa, sym, osz, eval, xpy, fdXPlusY, this%writeXplusYAscii,&
             & fdTrans, fdTransDip, transitionDipoles, fdAutoTest, fdResults, taggedWriter, fdExc,&
@@ -750,8 +754,8 @@ contains
               & grndEigVal, ovrXev, grndEigVecs, gammaMat, lrGamma, omega, xpy(:,iLev),&
               & xmy(:,iLev), rhs, t, wov, woo, wvv)
 
-          call solveZVectorPrecond(env, orb, this, rpa, transChrg, denseDesc, species0, ovrXev,&
-              & grndEigVecs, gammaMat, lrGamma, rhs)
+          call solveZVectorPrecond(env, groupEnv, orb, this, rpa, transChrg, denseDesc,&
+              & species0, ovrXev, grndEigVecs, gammaMat, lrGamma, rhs)
 
           call calcWVectorZ(env, orb, this, rpa, transChrg, denseDesc, species0, ovrXev,&
               & grndEigVecs, grndEigVal, gammaMat, lrGamma, rhs, wov, woo, wvv)
@@ -765,12 +769,12 @@ contains
             ! Make MO to AO transformation of the excited density matrix
           #:if WITH_SCALAPACK
             allocate(VecGlb(norb,norb))
-            call distrib2replicated(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr,&
+            call distrib2replicated(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr,&
                 & grndEigVecs(:,:,iSpin), VecGlb)
 
             call makeSimilarityTrans(pc(:,:,iSpin), VecGlb)
 
-            call distrib2replicated(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, SSqr, VecGlb)
+            call distrib2replicated(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr, SSqr, VecGlb)
 
             call getExcMulliken(denseDesc, pc(:,:,iSpin), VecGlb, dqex(:,iSpin))
             deallocate(VecGlb)
@@ -791,10 +795,10 @@ contains
 
           if (tForces) then
             iSav = iLev - nStartLev + 1
-            call addGradients(env, orb, this, rpa, transChrg, hybridXc, denseDesc, sym, species0,&
-                & ovrXev, grndEigVecs, gammaMat, lrGamma, coord0, dq, dqex, shift, xpy(:,iLev),&
-                & xmy(:,iLev), woo, wov, wvv, skHamCont, skOverCont, derivator, rhoSqr, pc,&
-                & excgrad(:,:,iSav), deltaRho=deltaRho)
+            call addGradients(env, groupEnv, orb, this, rpa, transChrg, hybridXc, denseDesc,&
+                & sym, species0, ovrXev, grndEigVecs, gammaMat, lrGamma, coord0, dq, dqex, shift,&
+                & xpy(:,iLev), xmy(:,iLev), woo, wov, wvv, skHamCont, skOverCont, derivator,&
+                & rhoSqr, pc, excgrad(:,:,iSav), deltaRho=deltaRho)
           end if
         end do
         call env%globalTimer%stopTimer(globalTimers%lrGradients)
@@ -837,12 +841,13 @@ contains
                 ! Make MO to AO transformation of the excited density matrix
               #:if WITH_SCALAPACK
                 allocate(VecGlb(norb,norb))
-                call distrib2replicated(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr,&
+                call distrib2replicated(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr,&
                     & grndEigVecs(:,:,iSpin), VecGlb(:,:))
 
                 call makeSimilarityTrans(pc(:,:,iSpin), VecGlb(:,:))
 
-                call distrib2replicated(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, SSqr, VecGlb)
+                call distrib2replicated(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr, SSqr,&
+                    & VecGlb)
 
                 call getExcMulliken(denseDesc, pc(:,:,iSpin), VecGlb, dqex(:,iSpin))
                 deallocate(VecGlb)
@@ -860,10 +865,10 @@ contains
               xpyn(:) = 0.0_dp
               xmyn(:) = 0.0_dp
 
-              call addGradients(env, orb, this, rpa, transChrg, hybridXc, denseDesc, sym, species0,&
-                  & ovrXev, grndEigVecs, gammaMat, lrGamma, coord0, dq, dqex, shift, xpym, xmym,&
-                  & woo, wov, wvv, skHamCont, skOverCont, derivator, rhoSqr, pc, nacv(:,:,iNac),&
-                  & deltaRho=deltaRho)
+              call addGradients(env, groupEnv, orb, this, rpa, transChrg, hybridXc,&
+                  & denseDesc, sym, species0, ovrXev, grndEigVecs, gammaMat, lrGamma, coord0, dq,&
+                  & dqex, shift, xpym, xmym, woo, wov, wvv, skHamCont, skOverCont, derivator,&
+                  & rhoSqr, pc, nacv(:,:,iNac), deltaRho=deltaRho)
 
             else
 
@@ -880,8 +885,8 @@ contains
                   & grndEigVal, ovrXev, grndEigVecs, gammaMat, lrGamma, omegaAvg, xpy(:,nCoupLev),&
                   & xmy(:,nCoupLev), xpy(:,mCoupLev), xmy(:,mCoupLev), rhs, t, wov, woo, wvv)
 
-              call solveZVectorPrecond(env, orb, this, rpa, transChrg, denseDesc, species0, ovrXev,&
-                  & grndEigVecs, gammaMat, lrGamma, rhs)
+              call solveZVectorPrecond(env, groupEnv, orb, this, rpa, transChrg, denseDesc,&
+                  & species0, ovrXev, grndEigVecs, gammaMat, lrGamma, rhs)
 
               call calcWVectorZ(env, orb, this, rpa, transChrg, denseDesc, species0, ovrXev,&
                   & grndEigVecs, grndEigVal, gammaMat, lrGamma, rhs, wov, woo, wvv)
@@ -892,12 +897,13 @@ contains
                 ! Make MO to AO transformation of the excited density matrix
               #:if WITH_SCALAPACK
                 allocate(VecGlb(norb,norb))
-                call distrib2replicated(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr,&
+                call distrib2replicated(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr,&
                     & grndEigVecs(:,:,iSpin), VecGlb(:,:))
 
                 call makeSimilarityTrans(pc(:,:,iSpin), VecGlb(:,:))
 
-                call distrib2replicated(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, SSqr, VecGlb)
+                call distrib2replicated(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr, SSqr,&
+                    & VecGlb)
 
                 call getExcMulliken(denseDesc, pc(:,:,iSpin), VecGlb, dqex(:,iSpin))
                 deallocate(VecGlb)
@@ -907,10 +913,10 @@ contains
               #:endif
               end do
 
-              call addNadiaGradients(env, orb, this, rpa, transChrg, hybridXc, denseDesc, sym,&
-                  & species0, ovrXev, grndEigVecs, gammaMat, lrGamma, coord0, dq, dqex, shift,&
-                  & xpyn, xmyn, xpym, xmym, woo, wov, wvv, skHamCont, skOverCont, derivator,&
-                  & rhoSqr, pc, nacv(:,:,iNac), deltaRho)
+              call addNadiaGradients(env, groupEnv, orb, this, rpa, transChrg, hybridXc,&
+                  & denseDesc, sym, species0, ovrXev, grndEigVecs, gammaMat, lrGamma, coord0, dq,&
+                  & dqex, shift, xpyn, xmyn, xpym, xmym, woo, wov, wvv, skHamCont, skOverCont,&
+                  & derivator, rhoSqr, pc, nacv(:,:,iNac), deltaRho)
 
             end if
 
@@ -967,9 +973,9 @@ contains
   !!
   !! Under TDA, the code diagonalises A without a Hermitian transformation. Its eigenvector is
   !! already X = X+Y = X-Y, so no F -> (X+Y) conversion is needed. All modes return w^2.
-  subroutine buildAndDiagExcMatrixArpack(iGlobal, fGlobal, env, orb, lr, rpa, transChrg,&
-      & denseDesc, ovrXev, grndEigVecs, gammaMat, lrGamma, species0, eval, sym, xpy, xmy, isSpectrumFolded,&
-      & shiftSpace)
+  subroutine buildAndDiagExcMatrixArpack(iGlobal, fGlobal, env, groupEnv, orb, lr, rpa,&
+      & transChrg, denseDesc, ovrXev, grndEigVecs, gammaMat, lrGamma, species0, eval, sym, xpy,&
+      & xmy, isSpectrumFolded, shiftSpace)
 
     !> Starting index of current rank in global RPA vectors
     integer, intent(in) :: iGlobal
@@ -977,8 +983,11 @@ contains
     !> End index of current rank in global RPA vectors
     integer, intent(in) :: fGlobal
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -1176,7 +1185,7 @@ contains
     #:if WITH_PARPACK
       integer :: comm
 
-      comm = env%mpi%globalComm%id
+      comm = env%mpi%comm%id
     #:endif
 
       ! The nonsymmetric interface requires two extra Arnoldi vectors.
@@ -1307,8 +1316,9 @@ contains
       real(dp), intent(out) :: vout(:)
 
       nPlus = nPlus + 1
-      call actionAplusB(iGlobal, fGlobal, env, orb, lr, rpa, transChrg, sym, denseDesc, species0,&
-          & ovrXev, grndEigVecs, gammaMat, .true., vin, vout, lr%isTDA, lrGamma)
+      call actionAplusB(iGlobal, fGlobal, env, groupEnv, orb, lr, rpa, transChrg, sym,&
+          & denseDesc, species0, ovrXev, grndEigVecs, gammaMat, .true., vin, vout, lr%isTDA,&
+          & lrGamma)
     end subroutine applyPlus
 
     !> Apply A-B.
@@ -1332,8 +1342,8 @@ contains
       else if (lr%isTDA) then
         call applyPlus(vin, vout)
       else
-        call actionAplusB(iGlobal, fGlobal, env, orb, lr, rpa, transChrg, sym, denseDesc, species0,&
-            & ovrXev, grndEigVecs, gammaMat, .false., vin, vout, .false.)
+        call actionAplusB(iGlobal, fGlobal, env, groupEnv, orb, lr, rpa, transChrg, sym,&
+            & denseDesc, species0, ovrXev, grndEigVecs, gammaMat, .false., vin, vout, .false.)
       end if
     end subroutine applyOperator
 
@@ -1372,8 +1382,8 @@ contains
   !!
   !! Returns w^2 and (X+Y) (to be consistent with ARPACK diagonaliser)
   !!
-  subroutine buildAndDiagExcMatrixStratmann(iGlobal, fGlobal, env, orb, lr, rpa, transChrg,&
-    & denseDesc, ovrXev, grndEigVecs, gammaMat, lrGamma, species0, eval, sym, xpy, xmy)
+  subroutine buildAndDiagExcMatrixStratmann(iGlobal, fGlobal, env, groupEnv, orb, lr, rpa,&
+      & transChrg, denseDesc, ovrXev, grndEigVecs, gammaMat, lrGamma, species0, eval, sym, xpy, xmy)
 
     !> Starting index of current rank in global RPA vectors
     integer, intent(in) :: iGlobal
@@ -1381,8 +1391,11 @@ contains
     !> End index of current rank in global RPA vectors
     integer, intent(in) :: fGlobal
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -1516,8 +1529,8 @@ contains
         ! Extend subspace matrices:
         do ii = prevSubSpaceDim + 1, subSpaceDim
 
-          call actionAplusB(iGlobal, fGlobal, env, orb, lr, rpa, transChrg, sym, denseDesc,&
-              & species0, ovrXev, grndEigVecs, gammaMat, .true., vecB(:,ii), vP(:,ii),&
+          call actionAplusB(iGlobal, fGlobal, env, groupEnv, orb, lr, rpa, transChrg, sym,&
+              & denseDesc, species0, ovrXev, grndEigVecs, gammaMat, .true., vecB(:,ii), vP(:,ii),&
               & lr%isTDA, lrGamma)
 
           if (lr%isTDA) then
@@ -1565,7 +1578,7 @@ contains
     #:if WITH_SCALAPACK
       ! required for coherence between processors, as slices of eigenvectors are processed on
       ! separate ranks, so need the same global phase convention:
-      call mpifx_bcast(env%mpi%globalComm, mH)
+      call mpifx_bcast(env%mpi%comm, mH)
     #:endif
 
       if (info /= 0) then
@@ -1831,7 +1844,7 @@ contains
       & ovrXev, grndEigVecs, gammaMat, lrGamma, omega, xpy, xmy, rhs, t, wov, woo, wvv)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -2299,11 +2312,14 @@ contains
 
 
   !> Solving the (A+B) Z = -R equation via diagonally preconditioned conjugate gradient.
-  subroutine solveZVectorPrecond(env, orb, lr, rpa, transChrg, denseDesc, species0, ovrXev,&
-       & grndEigVecs, gammaMat, lrGamma, rhs)
+  subroutine solveZVectorPrecond(env, groupEnv, orb, lr, rpa, transChrg, denseDesc, species0,&
+      & ovrXev, grndEigVecs, gammaMat, lrGamma, rhs)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -2394,9 +2410,9 @@ contains
 
     ! action of matrix on vector
     ! we need the singlet action even for triplet excitations!
-    call actionAplusB(iGlobal, fGlobal, env, orb, lr, rpa, transChrg, 'S', denseDesc, species0,&
-        & ovrXev, grndEigVecs, gammaMat, .true., rhs2(iGlobal:fGlobal), rkm1(iGlobal:fGlobal),&
-        & .false., lrGamma)
+    call actionAplusB(iGlobal, fGlobal, env, groupEnv, orb, lr, rpa, transChrg, 'S',&
+        & denseDesc, species0, ovrXev, grndEigVecs, gammaMat, .true., rhs2(iGlobal:fGlobal),&
+        & rkm1(iGlobal:fGlobal), .false., lrGamma)
 
     call assembleChunks(env, rkm1)
 
@@ -2409,9 +2425,9 @@ contains
 
       ! action of matrix on vector
       apk = 0.0_dp
-      call actionAplusB(iGlobal, fGlobal, env, orb, lr, rpa, transChrg, 'S', denseDesc, species0,&
-          & ovrXev, grndEigVecs, gammaMat, .true., pkm1(iGlobal:fGlobal), apk(iGlobal:fGlobal),&
-          & .false., lrGamma)
+      call actionAplusB(iGlobal, fGlobal, env, groupEnv, orb, lr, rpa, transChrg, 'S',&
+          & denseDesc, species0, ovrXev, grndEigVecs, gammaMat, .true., pkm1(iGlobal:fGlobal),&
+          & apk(iGlobal:fGlobal), .false., lrGamma)
 
       call assembleChunks(env, apk)
 
@@ -2456,7 +2472,7 @@ contains
       & grndEigVal, gammaMat, lrGamma, zz, wov, woo, wvv)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -2706,12 +2722,15 @@ contains
   !! 2. we need P,(T,Z),W, X + Y from linear response
   !! 3. calculate dsmndr, dhmndr (dS/dR, dh/dR), dgabda (dGamma_{IAt1,IAt2}/dR_{IAt1}),
   !! dgext (dGamma-EXT_{IAt1,k}/dR_{IAt1})
-  subroutine addGradients(env, orb, lr, rpa, transChrg, hybridXc, denseDesc, sym, species0, ovrXev,&
-      & grndEigVecs, gammaMat, lrGamma, coord0, dq_ud, dqex, shift, xpy, xmy, woo, wov, wvv,&
-      & skHamCont, skOverCont, derivator, rhoSqr, pc, excgrad, deltaRho)
+  subroutine addGradients(env, groupEnv, orb, lr, rpa, transChrg, hybridXc, denseDesc, sym,&
+      & species0, ovrXev, grndEigVecs, gammaMat, lrGamma, coord0, dq_ud, dqex, shift, xpy, xmy,&
+      & woo, wov, wvv, skHamCont, skOverCont, derivator, rhoSqr, pc, excgrad, deltaRho)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -2864,7 +2883,7 @@ contains
   #:if WITH_SCALAPACK
 
     do iSpin = 1, nSpin
-      call distrib2replicated(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, &
+      call distrib2replicated(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr, &
                            &  grndEigVecs(:,:,iSpin), grndEigVecsGlobal(:,:,iSpin))
     enddo
   #:else
@@ -2895,7 +2914,7 @@ contains
     #:if WITH_SCALAPACK
 
       do iSpin = 1, nSpin
-        call distrib2replicated(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, &
+        call distrib2replicated(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr, &
                              &  deltaRho(:,:,iSpin), deltaRhoGlobal(:,:,iSpin))
       enddo
     #:else
@@ -3661,7 +3680,7 @@ contains
   subroutine calcPMatrix(env, rpa, t, rhs, pc)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Run time parameters of the Casida routine
     type(TCasidaParameter), intent(in) :: rpa
@@ -3703,7 +3722,7 @@ contains
       & XorY, vecHvv)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -3797,7 +3816,7 @@ contains
       & XorY, vecHoo)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -3892,7 +3911,7 @@ contains
       & vecHovT)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -4016,7 +4035,7 @@ contains
       & vecHooT)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -4289,7 +4308,7 @@ contains
       & ovrXev, grndEigVecs, grndEigVal, frGamma, lrGamma, omega, pc, xpy, xmy, wov, woo)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -4438,7 +4457,7 @@ contains
       & t, wov, woo, wvv)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -4866,12 +4885,16 @@ contains
 
 
   !> Calculation of nacv using gradient routine
-  subroutine addNadiaGradients(env, orb, lr, rpa, transChrg, hybridXc, denseDesc, sym, species0,&
-      & ovrXev, grndEigVecs, gammaMat, lrGamma, coord0, dq_ud, dqex, shift, xpyn, xmyn, xpym, xmym,&
-      & woo, wov, wvv, skHamCont, skOverCont, derivator, rhoSqr, pc, nacv, deltaRho)
+  subroutine addNadiaGradients(env, groupEnv, orb, lr, rpa, transChrg, hybridXc, denseDesc,&
+      & sym, species0, ovrXev, grndEigVecs, gammaMat, lrGamma, coord0, dq_ud, dqex, shift, xpyn,&
+      & xmyn, xpym, xmym, woo, wov, wvv, skHamCont, skOverCont, derivator, rhoSqr, pc, nacv,&
+      & deltaRho)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -5037,7 +5060,7 @@ contains
   #:if WITH_SCALAPACK
 
     do iSpin = 1, nSpin
-      call distrib2replicated(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, &
+      call distrib2replicated(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr, &
                            &  grndEigVecs(:,:,iSpin), grndEigVecsGlobal(:,:,iSpin))
     enddo
   #:else
@@ -5068,7 +5091,7 @@ contains
 
       ! Convert local arrays to global
       do iSpin = 1, nSpin
-        call distrib2replicated(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, &
+        call distrib2replicated(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr, &
                              &  deltaRho(:,:,iSpin), deltaRhoGlobal(:,:,iSpin))
       enddo
     #:else
@@ -5516,7 +5539,7 @@ contains
       & frGamma, XorY, vecHoo, vecHvv)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Data structure for linear response
     type(TLinResp), intent(in) :: lr
@@ -5672,7 +5695,7 @@ contains
       & frGamma, iMode, matM, vecH)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Data structure for linear response
     type(TLinResp), intent(in) :: lr
@@ -5979,7 +6002,7 @@ contains
       & grndEigVecs, xpy, fdTransQ, fdAutoTest, fdResults, taggedWriter)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Data structure for linear response
     type(TLinResp), intent(in) :: lr

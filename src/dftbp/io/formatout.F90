@@ -10,10 +10,10 @@
 !> Contains subroutines for formatted output of data
 module dftbp_io_formatout
   use dftbp_common_accuracy, only : dp, mc
+  use dftbp_common_buildconfig, only : withMpi
   use dftbp_common_constants, only : au__fs, Bohr__AA, Hartree__eV, pi
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
-  use dftbp_common_globalenv, only : tIoProc, withMpi
   use dftbp_dftb_sparse2dense, only : unpackHS
   use dftbp_io_message, only : error
   use dftbp_math_matrixops, only : adjointLowerTriangle
@@ -425,7 +425,7 @@ contains
       & iPair, img2CentCell)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Name of the file to write the matrix to.
     character(len=*), intent(in) :: fname
@@ -482,7 +482,7 @@ contains
       & iAtomStart, iPair, img2CentCell, iCellVec, cellVec)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Name of the file to write the matrix into.
     character(len=*), intent(in) :: fname
@@ -548,8 +548,11 @@ contains
 
 
   !> Writes a sparse matrix to a file.
-  subroutine writeSparse(fname, sparse, iNeighbour, nNeighbourSK, iAtomStart, iPair, img2CentCell,&
-      & iCellVec, cellVec)
+  subroutine writeSparse(env, fname, sparse, iNeighbour, nNeighbourSK, iAtomStart, iPair,&
+      & img2CentCell, iCellVec, cellVec)
+
+    !> Environment settings
+    type(TLocalEnv), intent(in) :: env
 
     !> Name of the file to write the matrix to.
     character(len=*), intent(in) :: fname
@@ -583,7 +586,7 @@ contains
     integer :: iAt1, iAt2, iAt2f, iNeigh, iOrig, nOrb1, nOrb2
     character(mc) :: strForm
 
-    if (.not. tIoProc) then
+    if (.not. env%isGlobalLead) then
       return
     end if
 

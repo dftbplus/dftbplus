@@ -9,42 +9,50 @@
 !! and second derivatives.
 program integvalue
   use dftbp_common_accuracy, only : dp, lc
-  use dftbp_common_environment, only : TEnvironment, TEnvironment_init
-  use dftbp_common_globalenv, only : destructGlobalEnv, initGlobalEnv
+  use dftbp_common_environment, only : destructProgramEnv, ensureSerialRun, initProgramEnv,&
+      & TGroupEnv, TLocalEnv
   use dftbp_dftb_slakoeqgrid, only : getCutoff, getSKIntegrals, init, skEqGridNew, TSlakoEqGrid
   use dftbp_io_message, only : error
   use dftbp_type_oldskdata, only : readFromFile, TOldSKData
   implicit none (type, external)
 
-  type(TEnvironment) :: env
+  type(TGroupEnv) :: env
   integer, parameter :: nSKInter = 20
   integer, parameter :: nSKInterOld = 10
   integer, parameter :: iSKInterOld(nSKInterOld) &
       & = (/ 8, 9, 10, 13, 14, 15, 16, 18, 19, 20 /)
   real(dp), parameter :: deltaXDiff = epsilon(1.0_dp)**0.25_dp
 
-  type(TOldSKData) :: skdata
-  type(TSlakoEqGrid) :: skgrid
-  character(lc) :: fname
-  logical :: homo, extended
-  integer :: nPoint, col
-  real(dp), parameter :: rStart = 0.01_dp, dr = 0.001_dp
-  real(dp), pointer :: data(:,:)
-
-  call initGlobalEnv()
-  call TEnvironment_init(env)
-
-  call processArguments(env, fname, homo, extended, col)
-  call readFromFile(skdata, fname, homo)
-  call getSkColumnData(extended, skData, col, data)
-  call init(skgrid, skdata%dist, data, skEqGridNew)
-  nPoint = floor((getCutoff(skgrid) - rStart) / dr) + 1
-  call writeValues(env%stdOut, skgrid, rStart, dr, nPoint)
-
-  call env%destruct()
-  call destructGlobalEnv()
+  call initProgramEnv(env)
+  call ensureSerialRun(env)
+  call main_(env%TLocalEnv)
+  call destructProgramEnv(env)
 
 contains
+
+  !> Main driving routine
+  subroutine main_(env)
+
+    !> Environment
+    type(TLocalEnv), intent(in) :: env
+
+    type(TOldSKData) :: skdata
+    type(TSlakoEqGrid) :: skgrid
+    character(lc) :: fname
+    logical :: homo, extended
+    integer :: nPoint, col
+    real(dp), parameter :: rStart = 0.01_dp, dr = 0.001_dp
+    real(dp), pointer :: data(:,:)
+
+    call processArguments(env, fname, homo, extended, col)
+    call readFromFile(skdata, fname, homo)
+    call getSkColumnData(extended, skData, col, data)
+    call init(skgrid, skdata%dist, data, skEqGridNew)
+    nPoint = floor((getCutoff(skgrid) - rStart) / dr) + 1
+    call writeValues(env%stdOut, skgrid, rStart, dr, nPoint)
+
+  end subroutine main_
+
 
 
   !> Prints help and stops.
@@ -77,7 +85,7 @@ contains
   subroutine processArguments(env, fname, homo, extended, col)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> File name
     character(*), intent(out) :: fname

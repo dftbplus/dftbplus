@@ -19,9 +19,14 @@
     & ('integer', 1, 'I1')]
 
 !> Contains routines helpful for mpi-parallelisation.
+!!
+!! The routines distribute work over (and collect results from) the ranks of the level represented
+!! by the passed environment, i.e. over its communicator env%mpi%comm. They are collective on that
+!! communicator. Without MPI they work on the single rank.
+!!
 module dftbp_common_schedule
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TGroupEnv
 #:if WITH_MPI
   use dftbp_extlibs_mpifx, only : MPI_SUM, mpifx_allgatherv, mpifx_allreduceip
 #:endif
@@ -47,11 +52,11 @@ module dftbp_common_schedule
 contains
 
 
-  !> Distributes a range in chunks over processes within a process group.
+  !> Distributes a range in chunks over the ranks of the environment.
   subroutine distributeRangeInChunks(env, globalFirst, globalLast, localFirst, localLast)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> First element of the range
     integer, intent(in) :: globalFirst
@@ -66,7 +71,7 @@ contains
     integer, intent(out) :: localLast
 
   #:if WITH_MPI
-    call getChunkRanges(env%mpi%groupComm%size, env%mpi%groupComm%rank, globalFirst, globalLast,&
+    call getChunkRanges(env%mpi%comm%size, env%mpi%comm%rank, globalFirst, globalLast,&
         & localFirst, localLast)
   #:else
     localFirst = globalFirst
@@ -76,7 +81,7 @@ contains
   end subroutine distributeRangeInChunks
 
 
-  !> Distributes a ranges in a double loop in chunks over processes within a process group.
+  !> Distributes ranges in a double loop in chunks over the ranks of the environment.
   !!
   !! It will chop the loop with the wider range into chunks and leave the other intact.
   !!
@@ -84,7 +89,7 @@ contains
       & localFirst1, localLast1, localFirst2, localLast2)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> First element of the range for the outer loop
     integer, intent(in) :: globalFirst1
@@ -112,14 +117,14 @@ contains
 
   #:if WITH_MPI
     if (globalLast1 - globalFirst1 >= globalLast2 - globalFirst2) then
-      call getChunkRanges(env%mpi%groupComm%size, env%mpi%groupComm%rank, globalFirst1,&
+      call getChunkRanges(env%mpi%comm%size, env%mpi%comm%rank, globalFirst1,&
           & globalLast1, localFirst1, localLast1)
       localFirst2 = globalFirst2
       localLast2 = globalLast2
     else
       localFirst1 = globalFirst1
       localLast1 = globalLast1
-      call getChunkRanges(env%mpi%groupComm%size, env%mpi%groupComm%rank, globalFirst2,&
+      call getChunkRanges(env%mpi%comm%size, env%mpi%comm%rank, globalFirst2,&
           & globalLast2, localFirst2, localLast2)
     end if
   #:else
@@ -132,12 +137,12 @@ contains
   end subroutine distributeRangeInChunks2
 
 
-  !> Distributes a range among processes within a process group
+  !> Distributes a range over the ranks of the environment
   !! and take into account that each item may have a different workload
   subroutine distributeRangeWithWorkload(env, globalFirst, globalLast, workload, indices)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> First element of the range
     integer, intent(in) :: globalFirst
@@ -152,7 +157,7 @@ contains
     integer, allocatable, intent(out) :: indices(:)
 
   #:if WITH_MPI
-    call getIndicesWithWorkload(env%mpi%groupComm%size, env%mpi%groupComm%rank, globalFirst,&
+    call getIndicesWithWorkload(env%mpi%comm%size, env%mpi%comm%rank, globalFirst,&
         & globalLast, workload, indices)
   #:else
 
@@ -167,17 +172,17 @@ contains
 
 #:for DTYPE, RANK, NAME in CHUNK_TYPES_ASSEM
 
-  !> Assembles the chunks by summing up contributions within a process group.
+  !> Assembles the chunks by summing up the contributions of the ranks of the environment.
   subroutine assemble${NAME}$Chunks(env,chunks)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Array to assemble
     ${DTYPE}$, intent(inout) :: chunks${FORTRAN_ARG_DIM_SUFFIX(RANK)}$
 
   #:if WITH_MPI
-    call mpifx_allreduceip(env%mpi%groupComm, chunks, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, chunks, MPI_SUM)
   #:endif
 
   end subroutine assemble${NAME}$Chunks
@@ -186,11 +191,11 @@ contains
 
 #:for DTYPE, RANK, NAME in CHUNK_TYPES_GATHER
 
-  !> Gathers chunks within a process group in a global array.
+  !> Gathers the chunks of the ranks of the environment in a global array.
   subroutine gather${NAME}$Chunks(env, globalFirst, globalLast, chunks, composite)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> First element of the range
     integer, intent(in) :: globalFirst
@@ -208,16 +213,16 @@ contains
     integer :: localFirst, localLast, iProc
 
   #:if WITH_MPI
-    allocate(locSize(env%mpi%groupComm%size))
-    allocate(vOffSet(env%mpi%groupComm%size))
+    allocate(locSize(env%mpi%comm%size))
+    allocate(vOffSet(env%mpi%comm%size))
 
-    do iProc = 1, env%mpi%groupComm%size
-      call getChunkRanges(env%mpi%groupComm%size, iProc-1, globalFirst, globalLast, localFirst, &
+    do iProc = 1, env%mpi%comm%size
+      call getChunkRanges(env%mpi%comm%size, iProc-1, globalFirst, globalLast, localFirst, &
         & localLast)
       locSize(iProc) = localLast - localFirst + 1
       vOffSet(iProc) = localFirst - 1
     enddo
-    call mpifx_allgatherv(env%mpi%globalComm, chunks, composite, locSize, vOffset)
+    call mpifx_allgatherv(env%mpi%comm, chunks, composite, locSize, vOffset)
  #:else
     composite = chunks
   #:endif
@@ -312,7 +317,7 @@ contains
   subroutine getStartAndEndIndex(env, nElements, iStart, iEnd)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Array size to split
     integer, intent(in) :: nElements
@@ -331,19 +336,19 @@ contains
     @:ASSERT(nElements >= 0)
 
   #:if WITH_MPI
-    @:ASSERT(env%mpi%globalComm%rank < env%mpi%globalComm%size)
+    @:ASSERT(env%mpi%comm%rank < env%mpi%comm%size)
 
-    splitSize = nElements / env%mpi%globalComm%size
+    splitSize = nElements / env%mpi%comm%size
 
     ! start and end indices assuming equal split sizes
-    iStart = env%mpi%globalComm%rank * splitSize + 1
+    iStart = env%mpi%comm%rank * splitSize + 1
     iEnd = iStart + splitSize - 1
 
     ! distribute possible remainder to the ranges at the end
-    offset = env%mpi%globalComm%size - mod(nElements, env%mpi%globalComm%size)
-    if (env%mpi%globalComm%rank + 1 > offset) then
-      iStart = iStart + env%mpi%globalComm%rank - offset
-      iEnd = iEnd + env%mpi%globalComm%rank - offset + 1
+    offset = env%mpi%comm%size - mod(nElements, env%mpi%comm%size)
+    if (env%mpi%comm%rank + 1 > offset) then
+      iStart = iStart + env%mpi%comm%rank - offset
+      iEnd = iEnd + env%mpi%comm%rank - offset + 1
     end if
   #:else
     iStart = 1

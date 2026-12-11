@@ -10,7 +10,7 @@
 !> Helper routines for transition charges between levels.
 module dftbp_timedep_transcharges
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TGroupEnv
 #:if WITH_SCALAPACK
   use dftbp_common_schedule, only : distributeRangeInChunks
   use dftbp_extlibs_mpifx, only : MPI_SUM, mpifx_allreduceip
@@ -80,8 +80,8 @@ contains
     !> Instance
     type(TTransCharges), intent(out) :: this
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -190,8 +190,8 @@ contains
             scGlobal(iGlb,jGlb,iSpin) = sTimesGrndEigVecs(iLoc,jLoc,iSpin)
           end do
         end do
-        call mpifx_allreduceip(env%mpi%groupComm, cGlobal(:,:,iSpin), MPI_SUM)
-        call mpifx_allreduceip(env%mpi%groupComm, scGlobal(:,:,iSpin), MPI_SUM)
+        call mpifx_allreduceip(env%mpi%comm, cGlobal(:,:,iSpin), MPI_SUM)
+        call mpifx_allreduceip(env%mpi%comm, scGlobal(:,:,iSpin), MPI_SUM)
       end do
 
       ! Compute each charge column on one rank and leave it zero on the others.
@@ -202,7 +202,7 @@ contains
         kk = win(ia)
         call directCharge(getia(kk,:), this%qCacheOccVir(:,ia))
       end do
-      call mpifx_allreduceip(env%mpi%groupComm, this%qCacheOccVir, MPI_SUM)
+      call mpifx_allreduceip(env%mpi%comm, this%qCacheOccVir, MPI_SUM)
 
       if (tStoreSame .and. tFirstCall) then
         this%qCacheOccOcc(:,:) = 0.0_dp
@@ -210,14 +210,14 @@ contains
         do ij = first, last
           call directCharge(getij(ij,:), this%qCacheOccOcc(:,ij))
         end do
-        call mpifx_allreduceip(env%mpi%groupComm, this%qCacheOccOcc, MPI_SUM)
+        call mpifx_allreduceip(env%mpi%comm, this%qCacheOccOcc, MPI_SUM)
 
         this%qCacheVirVir(:,:) = 0.0_dp
         call distributeRangeInChunks(env, 1, sum(nXvvUD), first, last)
         do ab = first, last
           call directCharge(getab(ab,:), this%qCacheVirVir(:,ab))
         end do
-        call mpifx_allreduceip(env%mpi%groupComm, this%qCacheVirVir, MPI_SUM)
+        call mpifx_allreduceip(env%mpi%comm, this%qCacheVirVir, MPI_SUM)
       end if
 
       this%tCacheChargesOccVir = .true.

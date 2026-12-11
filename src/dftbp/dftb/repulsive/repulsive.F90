@@ -9,7 +9,7 @@
 
 !> Implements interface for the repulsive (force-field like) potential
 module dftbp_dftb_repulsive_repulsive
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_accuracy, only : dp
   use dftbp_dftb_periodic, only : TNeighbourList
   implicit none (type, external)
@@ -64,14 +64,14 @@ module dftbp_dftb_repulsive_repulsive
 
     !> Transmits the updated coordinates to enable for pre-calculations.
     subroutine updateCoords(this, env, coords, species, img2CentCell, neighbourList)
-      import :: TRepulsive, TNeighbourList, dp, TEnvironment
+      import :: TRepulsive, TNeighbourList, dp, TLocalEnv
       implicit none
 
       !> Instance
       class(TRepulsive), intent(inout) :: this
 
       !> Environment
-      type(TEnvironment), intent(in) :: env
+      type(TLocalEnv), intent(in) :: env
 
       !> New coordinates (including those in repeated cells). Shape: [3, nAllAtom]
       real(dp), intent(in) :: coords(:,:)

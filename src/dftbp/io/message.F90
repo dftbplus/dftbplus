@@ -10,7 +10,7 @@
 !> Provides routines to call with a string or array of strings if problems occur of a fatal (error)
 !> or recoverable (warning) nature.
 module dftbp_io_message
-  use dftbp_common_globalenv, only : abortProgram, stdOut0, synchronizeAll
+  use dftbp_common_process, only : abortProgram, stdOut0
   implicit none (type, external)
 
   private
@@ -31,13 +31,9 @@ module dftbp_io_message
 
 
   !> terminating the code with a message
-  interface cleanShutdown
-    module procedure shutdown_single
-    module procedure shutdown_array
-  end interface
 
 
-  public :: warning, error, cleanShutdown
+  public :: warning, error
 
 
 contains
@@ -108,42 +104,5 @@ contains
 
   end subroutine error_array
 
-
-  !> Prints a message and stops the code cleanly.
-  subroutine shutdown_single(output, message)
-
-    !> Output unit for human readable messages
-    integer, intent(in) :: output
-
-    !> Shutdown message to print to standard out.
-    character (len=*), intent(in) :: message
-
-    write(output, '(A)') trim(message)
-    flush(output)
-    call synchronizeAll()
-    call abortProgram()
-
-  end subroutine shutdown_single
-
-
-  !> Prints messages and stops the code cleanly.
-  subroutine shutdown_array(output, messages)
-
-    !> Output unit for human readable messages
-    integer, intent(in) :: output
-
-    !> Lines of the shutdown message to print to standard out.
-    character(len=*), intent(in) :: messages(:)
-
-    integer :: ii
-
-    do ii = 1, size(messages)
-      write(output, '(A)') trim(messages(ii))
-    end do
-    flush(output)
-    call synchronizeAll()
-    call abortProgram()
-
-  end subroutine shutdown_array
 
 end module dftbp_io_message
