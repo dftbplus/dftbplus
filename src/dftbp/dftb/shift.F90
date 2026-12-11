@@ -11,7 +11,7 @@
 !> generalisations of H_{mu,nu} = 0.5 * S_{mu,nu} * (V_mu + V_nu)
 module dftbp_dftb_shift
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_common_schedule, only : assembleChunks, distributeRangeWithWorkload
   use dftbp_type_commontypes, only : TOrbitals
 
@@ -42,7 +42,7 @@ contains
       & img2CentCell, shift, isInputZero)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> The resulting Hamiltonian contribution.
     real(dp), intent(inout) :: ham(:,:)
@@ -133,7 +133,7 @@ contains
       & img2CentCell, shift, isInputZero)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> The resulting Hamiltonian contribution.
     real(dp), intent(inout) :: ham(:,:)

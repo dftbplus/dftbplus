@@ -11,7 +11,7 @@
 module dftbp_dftb_spinorbit
   use dftbp_common_accuracy, only : dp
   use dftbp_common_constants, only : imag
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_math_angmomentum, only : getLOperators
   use dftbp_type_commontypes, only : TOrbitals
   use dftbp_type_densedescr, only : TDenseDescr
@@ -32,7 +32,7 @@ contains
   subroutine getOnsiteSpinOrbitEnergy(env, Eatom, rho, denseDesc, xi, orb, species)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Returned energy for each atom
     real(dp), intent(out) :: Eatom(:)
@@ -132,7 +132,7 @@ contains
   subroutine addOnsiteSpinOrbitHam(env, xi, species, orb, denseDesc, HSqrCplx)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Spin orbit constants for each species
     real(dp), intent(in) :: xi(:,:)

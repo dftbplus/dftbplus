@@ -10,7 +10,7 @@
 !> Helper routines for transition charges between levels.
 module dftbp_timedep_transcharges
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
 #:if WITH_SCALAPACK
   use dftbp_common_schedule, only : distributeRangeInChunks
   use dftbp_extlibs_mpifx, only : MPI_SUM, mpifx_allreduceip
@@ -81,7 +81,7 @@ contains
     type(TTransCharges), intent(out) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc

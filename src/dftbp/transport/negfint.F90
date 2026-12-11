@@ -12,7 +12,7 @@
 module dftbp_transport_negfint
   use dftbp_common_accuracy, only : dp, lc
   use dftbp_common_constants, only : Hartree__eV, pi
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_common_globalenv, only : tIOproc
   use dftbp_common_status, only : TStatus
@@ -115,7 +115,7 @@ contains
     Type(TTranspar), intent(in) :: transpar
 
     !> Environment settings, suplying the global comm world
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Parameters for the Green's function calculation
     Type(TNEGFGreenDensInfo), intent(in) :: greendens
@@ -1118,7 +1118,7 @@ contains
     integer, intent(in) :: iSCCIter
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> kpoint and spin descriptor
     integer, intent(in) :: groupKS(:,:)
@@ -1275,7 +1275,7 @@ contains
     integer, intent(in) :: iSCCIter
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> kpoint and spin descriptor
     integer, intent(in) :: groupKS(:,:)
@@ -1410,7 +1410,7 @@ contains
     class(TNegfInt), target, intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> kpoint and spin descriptor
     integer, intent(in) :: groupKS(:,:)
@@ -1939,7 +1939,7 @@ contains
     class(TNegfInt), target, intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> kpoint and spin descriptor
     integer, intent(in) :: groupKS(:,:)

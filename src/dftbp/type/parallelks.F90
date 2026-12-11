@@ -9,7 +9,7 @@
 
 !> Provides data structure for parallelising over k-points and spin.
 module dftbp_type_parallelks
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   implicit none (type, external)
 
   private
@@ -49,7 +49,7 @@ contains
     type(TParallelKS), intent(out) :: this
 
     !> Environenment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Number of k-points in calculation.
     integer, intent(in) :: nKpoint

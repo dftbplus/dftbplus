@@ -19,7 +19,7 @@
 module dftbp_dftb_dispuff
   use dftbp_common_accuracy, only : dp, tolDispersion
   use dftbp_common_constants, only : pi
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_common_schedule, only : assembleChunks, distributeRangeWithWorkload
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_dispcommon, only : addDispEGr_per_species, getMaxGDispersion, getMaxRDispersion,&
@@ -216,7 +216,7 @@ contains
     type(TNeighbourList), intent(in) :: neigh
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Updated mapping to central cell.
     integer, intent(in) :: img2CentCell(:)
@@ -309,7 +309,7 @@ contains
     class(TDispUff), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> List of neighbours to atoms
     type(TNeighbourList), intent(in) :: neigh
@@ -375,7 +375,7 @@ contains
       & neighDist2, img2CentCell, c6, c12, cPoly, r0, energies, gradients, removeR6, stress, vol)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Nr. of atoms (without periodic images)
     integer, intent(in) :: nAtom

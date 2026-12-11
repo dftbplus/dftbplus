@@ -11,7 +11,7 @@
 module dftbp_elecsolvers_elsicsc
   use dftbp_common_accuracy, only : dp
   use dftbp_common_constants, only : imag, pi
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_dftb_periodic, only : TNeighbourList
   use dftbp_io_message, only : error
   use dftbp_math_angmomentum, only : rotateZ
@@ -112,7 +112,7 @@ contains
     type(TElsiCsc), intent(out) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Number of basis functions
     integer, intent(in) :: nBasis

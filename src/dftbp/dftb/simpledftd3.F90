@@ -12,7 +12,7 @@
 module dftbp_dftb_simpledftd3
   use, intrinsic :: ieee_arithmetic, only : ieee_is_nan, ieee_is_finite
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_common_schedule, only : assembleChunks, distributeRangeInChunks
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_coordnumber, only : init, TCNCont, TCNInput
@@ -194,7 +194,7 @@ contains
     class(TSimpleDftD3), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Updated neighbour list.
     type(TNeighbourList), intent(in) :: neigh
@@ -224,7 +224,7 @@ contains
     this%gradients(:, :) = 0.0_dp
     this%sigma(:, :) = 0.0_dp
 
-    call this%cnCont%updateCoords(env, neigh, img2CentCell, coords, species0)
+    call this%cnCont%updateCoords(env%TLocalEnv, neigh, img2CentCell, coords, species0)
 
     call getNrOfNeighboursForAll(env%stdOut, nNeighbour, neigh, this%cutoffInter)
     call dispersionGradient(env, this%ref, this%param, nNeighbour, coords, &
@@ -284,7 +284,7 @@ contains
     class(TSimpleDftD3), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> List of neighbours to atoms
     type(TNeighbourList), intent(in) :: neigh
@@ -352,7 +352,7 @@ contains
   subroutine weightReferences(env, calc, param, nAtom, species, cn, gwVec, gwdcn)
 
     !> Computation environment
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> DFT-D dispersion model.
     type(TDftD3Ref), intent(in) :: calc
@@ -434,7 +434,7 @@ contains
       & neigh, img2CentCell, cn, dcndr, dcndL, energies, gradients, sigma)
 
     !> Computation environment
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> DFT-D dispersion model.
     type(TDftD3Ref), intent(in) :: calc
@@ -590,7 +590,7 @@ contains
   subroutine getAtomicC6(env, calc, nAtom, species, gwVec, gwdcn, c6, dc6dcn)
 
     !> Computation environment
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> DFT-D dispersion model.
     type(TDftD3Ref), intent(in) :: calc

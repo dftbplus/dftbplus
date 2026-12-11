@@ -10,7 +10,7 @@
 !> Provides DFTB+ API
 module dftbp_api
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment, TEnvironment_init
+  use dftbp_common_environment, only : TCollectiveEnv, TCollectiveEnv_init
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_common_globalenv, only : destructGlobalEnv, initGlobalEnv, instanceSafeBuild, withMpi
   use dftbp_dftbplus_hsdhelpers, only : doPostParseJobs
@@ -76,7 +76,7 @@ module dftbp_api
   type :: TDftbPlus
     private
     !> Computational environment
-    type(TEnvironment), allocatable :: env
+    type(TCollectiveEnv), allocatable :: env
     !> Calculation instance
     type(TDftbPlusMain), allocatable :: main
     !> Has this been initialised and ready to use
@@ -377,8 +377,8 @@ contains
     call initGlobalEnv(outputUnit=outputUnit, mpiComm=mpiComm, devNull=devNull, stdOut=stdOut)
     allocate(this%env)
     allocate(this%main)
-    call TEnvironment_init(this%env, stdOut=stdOut)
-    this%env%tAPICalculation = .true.
+    call TCollectiveEnv_init(this%env, stdOut=stdOut)
+    this%env%isApiCalculation = .true.
     this%isInitialised = .true.
 
   end subroutine TDftbPlus_init
@@ -470,7 +470,7 @@ contains
 
     call this%checkInit()
 
-    call parseHsdTree(this%env, input%hsdTree, inpData, parserFlags)
+    call parseHsdTree(this%env%TLocalEnv, input%hsdTree, inpData, parserFlags)
     call doPostParseJobs(this%env%stdOut, input%hsdTree, parserFlags)
     call this%main%initProgramVariables(inpData, this%env)
 
@@ -1344,7 +1344,7 @@ contains
     !> Instance
     class(TDftbPlus), intent(inout) :: this
 
-    call finalizeTimeProp(this%env, this%main)
+    call finalizeTimeProp(this%env%TLocalEnv, this%main)
 
   end subroutine TDftbPlus_finalizeTimeProp
 

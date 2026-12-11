@@ -13,7 +13,7 @@
 !>
 !> This implementation is general enough to be used outside of DFT-D4.
 module dftbp_dftb_encharges
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_accuracy, only : dp
   use dftbp_common_constants, only : pi
   use dftbp_common_status, only : TStatus
@@ -248,7 +248,7 @@ contains
     class(TEeqCont), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Updated neighbour list.
     type(TNeighbourList), intent(in) :: neigh

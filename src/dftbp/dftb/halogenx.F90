@@ -10,7 +10,7 @@
 !> Contains subroutines to add addition to repulsive pair contributions involving halogens
 !> from doi: 10.1021/ct5009137
 module dftbp_dftb_halogenx
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_accuracy, only : dp, mc
   use dftbp_common_constants, only : AA__Bohr, Bohr__AA, kcal_mol__Hartree
   use dftbp_dftb_periodic, only : getNrOfNeighboursForAll, TNeighbourList
@@ -161,7 +161,7 @@ contains
     class(THalogenX), intent(in) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Resulting  energy contributions
     real(dp), intent(out) :: atomE(:)
@@ -224,7 +224,7 @@ contains
     class(THalogenX), intent(in) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Derivatives to add contribution to to
     real(dp), intent(inout) :: derivs(:,:)
@@ -311,7 +311,7 @@ contains
     class(THalogenX), intent(in) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Stress tensor
     real(dp), intent(out) :: st(:,:)

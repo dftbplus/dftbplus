@@ -11,7 +11,7 @@
 !> Module for linear response calculations
 module dftbp_derivs_linearresponse
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_common_status, only : TStatus
   use dftbp_derivs_fermihelper, only : deltamn, invDiff, theta
   use dftbp_derivs_rotatedegen, only : TRotateDegen
@@ -57,7 +57,7 @@ contains
       & dEi, dPsi, coord, errStatus, omega, isHelical, eta, maxFill)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Derivative of the hamiltonian
     real(dp), intent(in) :: dHam(:,:)
@@ -424,7 +424,7 @@ contains
       end if
       call unpackHS(workLocal, over, neighbourList%iNeighbour, nNeighbourSK,&
           & denseDesc%iAtomStart, iSparseStart, img2CentCell)
-      call hybridXc%addCamHamiltonian_real(env, dRhoSqr(:,:,iS), workLocal, over,&
+      call hybridXc%addCamHamiltonian_real(env%TLocalEnv, dRhoSqr(:,:,iS), workLocal, over,&
           & neighbourList%iNeighbour, nNeighbourCam, denseDesc%iAtomStart, iSparseStart, orb,&
           & img2CentCell, .false., dRho, errStatus)
       @:PROPAGATE_ERROR(errStatus)
@@ -603,7 +603,7 @@ contains
     real(dp), intent(inout) :: dRhoExtra(:)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Maximum allowed number of electrons in a single particle state
     real(dp), intent(in) :: maxFill
@@ -761,7 +761,7 @@ contains
       & dPsi, errStatus, omega, isHelical, eta)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Derivative of the hamiltonian
     real(dp), intent(in) :: dHam(:,:)
@@ -1161,7 +1161,7 @@ contains
     real(dp), intent(inout) :: dRhoExtra(:,:)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Maximum allowed number of electrons in a single particle state
     real(dp), intent(in) :: maxFill
@@ -1329,7 +1329,7 @@ contains
       & species, coord, dEi, dPsi, errStatus, omega, isHelical, eta)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Derivative of the hamiltonian
     real(dp), intent(in) :: dHam(:,:)
@@ -1734,7 +1734,7 @@ contains
     real(dp), intent(inout), allocatable :: idRhoExtra(:,:)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -1906,7 +1906,7 @@ contains
       & beta, iS, iK, Ef)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> BLACS matrix descriptor
     integer, intent(in) :: desc(DLEN_)
@@ -1978,7 +1978,7 @@ contains
       & beta, iS, iK, Ef, eta)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> BLACS matrix descriptor
     integer, intent(in) :: desc(DLEN_)

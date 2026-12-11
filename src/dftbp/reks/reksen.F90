@@ -15,7 +15,7 @@
 !> * Onsite corrections are not included in this version
 module dftbp_reks_reksen
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : globalTimers, TEnvironment
+  use dftbp_common_environment, only : globalTimers, TLocalEnv
   use dftbp_dftb_energytypes, only : TEnergies
   use dftbp_dftb_periodic, only : TNeighbourList
   use dftbp_dftb_sparse2dense, only : unpackHS
@@ -174,7 +174,7 @@ module dftbp_reks_reksen
       & electronicSolver, eigen, this)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -292,7 +292,7 @@ module dftbp_reks_reksen
       & eigenvecs, this)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -661,7 +661,7 @@ module dftbp_reks_reksen
       & Nc, Na, Lpaired, isHybridXc, orbFON, Fc, Fa)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -1006,7 +1006,7 @@ module dftbp_reks_reksen
       & fillingL, Nc, Na, Lpaired, isHybridXc, Wab)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc

@@ -11,7 +11,7 @@ module test_type_typegeometryhsd
   use fortuno_serial, only : suite => serial_suite_item, test_list
   use dftbp_common_accuracy, only : dp
   use dftbp_common_constants, only : AA__Bohr
-  use dftbp_common_environment, only : TEnvironment, TEnvironment_init
+  use dftbp_common_environment, only : TLocalEnv, TLocalEnv_init
   use dftbp_common_globalenv, only : destructGlobalEnv, initGlobalEnv
   use dftbp_extlibs_xmlf90, only : createDocumentNode, createTextNode, destroyNode, fnode
   use dftbp_io_hsdutils, only : setChildValue
@@ -23,7 +23,7 @@ module test_type_typegeometryhsd
   public :: tests
 
   type :: test_env
-    type(TEnvironment) :: env
+    type(TLocalEnv) :: env
   contains
     final :: final_test_env
   end type test_env
@@ -51,7 +51,7 @@ contains
     integer :: stdOut
 
     call initGlobalEnv(stdOut=stdOut)
-    call TEnvironment_init(this%env, stdOut=stdOut)
+    call TLocalEnv_init(this%env, stdOut=stdOut)
 
   end subroutine init_test_env
 

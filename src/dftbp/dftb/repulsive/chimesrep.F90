@@ -9,12 +9,14 @@
 
 !> Implements a repulsive correction using the ChIMES force field
 module dftbp_dftb_repulsive_chimesrep
-  use dftbp_common_environment, only : TEnvironment
   use dftbp_common_accuracy, only : dp
   use dftbp_common_constants, only : AA__Bohr, Bohr__AA, kcal_mol__Hartree
   use dftbp_dftb_periodic, only : TNeighbourList
   use dftbp_dftb_repulsive_repulsive, only : TRepulsive
   use dftbp_extlibs_chimes, only : TChimesCalc, TChimesCalc_init
+#:if WITH_CHIMES
+  use dftbp_common_environment, only : TLocalEnv
+#:endif
   implicit none (type, external)
 
   private
@@ -156,7 +158,7 @@ contains
     class(TChimesRep), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> New coordinates (including those in repeated cells). Shape: [3, nAllAtom]
     real(dp), intent(in) :: coords(:,:)

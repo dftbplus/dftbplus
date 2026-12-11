@@ -11,7 +11,7 @@ module phonons_initphonons
   use dftbp_common_accuracy, only : dp, lc, mc
   use dftbp_common_atomicmass, only : getAtomicMass
   use dftbp_common_constants, only : amu__au
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv, TCollectiveEnv
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_common_filesystem, only : findFile, getParamSearchPaths, joinPathsPrettyErr
   use dftbp_common_globalenv, only : tIoProc
@@ -192,7 +192,7 @@ contains
   subroutine initProgramVariables(env)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     ! locals
     type(fnode), pointer :: hsdTree, root, node, tmp
@@ -228,7 +228,7 @@ contains
     call readOptions(child, parserFlags)
 
     call getChild(root, "Geometry", tmp)
-    call readGeometry(env, tmp, geo)
+    call readGeometry(env%TLocalEnv, tmp, geo)
 
     ! Read Transport block
     ! This defines system partitioning
@@ -236,7 +236,7 @@ contains
     call getChild(root, "Transport", child, requested=.false.)
     if (associated(child)) then
       tTransport = .true.
-      call readTransportGeometry(env, child, geo, transpar)
+      call readTransportGeometry(env%TLocalEnv, child, geo, transpar)
     end if
 
     call getChildValue(root, "Atoms", buffer2, "1:-1", child=child)
@@ -346,7 +346,7 @@ contains
       end select
     end if
 
-    call buildNeighbourList(env)
+    call buildNeighbourList(env%TLocalEnv)
 
     call getChildValue(root, "Analysis", tmp, "", child=child, list=.true., &
         &allowEmptyValue=.true., dontMarkProcessed=.true.)
@@ -355,7 +355,7 @@ contains
       if (tPhonDispersion) then
          call detailedError(root, "Analysis and PhononDispersion cannot coexist")
       end if
-      call readAnalysis(env, child, geo, tundos, transpar)
+      call readAnalysis(env%TLocalEnv, child, geo, tundos, transpar)
     endif
 
     !! Issue warning about unprocessed nodes
@@ -431,7 +431,7 @@ contains
   subroutine readGeometry(env, geonode, geo)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node containing the geometry
     type(fnode), pointer :: geonode
@@ -466,7 +466,7 @@ contains
   subroutine readTransportGeometry(env, root, geom, tp)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     type(fnode), pointer :: root
     type(TGeometry), intent(inout) :: geom
@@ -548,7 +548,7 @@ contains
   subroutine readContacts(env, pNodeList, contacts, geom, upload)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     type(fnodeList), pointer :: pNodeList
     type(ContactInfo), allocatable, dimension(:), intent(inout) :: contacts
@@ -1141,7 +1141,7 @@ contains
   subroutine readAnalysis(env, node, geo, tundos, transpar)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     type(fnode), pointer :: node
     type(TGeometry), intent(in) :: geo
@@ -1188,7 +1188,7 @@ contains
   subroutine readPDOSRegions(env, children, geo, iAtInregion, regionLabels)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     type(fnodeList), pointer :: children
     type(TGeometry), intent(in) :: geo
@@ -1223,7 +1223,7 @@ contains
   subroutine readTunAndDos(env, root, geo, tundos, transpar, temperature)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     type(fnode), pointer :: root
     type(TGeometry), intent(in) :: geo
@@ -1449,7 +1449,7 @@ contains
   subroutine buildNeighbourList(env)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     integer ::  iAtom, jAtom, jj, PL1, PL2
     !* First guess for nr. of neighbors.
