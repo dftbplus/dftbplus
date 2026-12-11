@@ -11,10 +11,10 @@
 !> Routines for the restart of the time propagation of the density matrix/atoms
 module dftbp_timedep_dynamicsrestart
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
   use dftbp_common_file, only : closeFile, openFile, TFileDescr, TOpenOptions
   use dftbp_common_status, only : TStatus
 #:if WITH_SCALAPACK
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_extlibs_scalapackfx, only : linecomm, DLEN_, M_, N_, scalafx_getdescriptor
   use dftbp_type_densedescr, only: TDenseDescr
   use dftbp_type_commontypes, only : TParallelKS
@@ -301,7 +301,7 @@ contains
     character(len=*), intent(in) :: fileNamePrefix
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -320,7 +320,7 @@ contains
     @:ASSERT(env%mpi%nGroup == 1)
     nOrb = denseDesc%fullSize
     nSpin = parallelKS%nLocalKS
-    if (env%mpi%tGlobalLead) then
+    if (env%mpi%isGlobalLead) then
       call openFile(fd, trim(fileNamePrefix) // '.bin',&
           & options=TOpenOptions(form='unformatted', access='stream', action='write'))
       write(fd%unit) iDumpFormat
@@ -334,7 +334,7 @@ contains
     call collector%init(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, "c")
     do iKS = 1, parallelKS%nLocalKS
       do icol = 1, nOrb
-        if (env%mpi%tGlobalLead) then
+        if (env%mpi%isGlobalLead) then
           call collector%getline_lead(env%blacs%orbitalGrid, icol, rho(:,:,iKS), localRhoCol)
           write(fd%unit) localRhoCol
         else
@@ -345,7 +345,7 @@ contains
 
     do iKS = 1, parallelKS%nLocalKS
       do icol = 1, nOrb
-        if (env%mpi%tGlobalLead) then
+        if (env%mpi%isGlobalLead) then
           call collector%getline_lead(env%blacs%orbitalGrid, icol, rhoOld(:,:,iKS), localRhoCol)
           write(fd%unit) localRhoCol
         else
@@ -354,7 +354,7 @@ contains
       end do
     end do
 
-    if (env%mpi%tGlobalLead) then
+    if (env%mpi%isGlobalLead) then
       call closeFile(fd)
     end if
 
@@ -387,7 +387,7 @@ contains
     real(dp), intent(out) :: veloc(:,:)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -407,7 +407,7 @@ contains
 
     ! The following reading routine is very fragile and still missing checks
     ! on nOrb, nSpin, nAtom and so on. This should be improved in the future.
-    if (env%mpi%tGlobalLead) then
+    if (env%mpi%isGlobalLead) then
       call openFile(fd, file=trim(fileNamePrefix)//'.bin',&
           & options=TOpenOptions(form='unformatted', access='stream', action='read',&
           & position="rewind"))
@@ -423,7 +423,7 @@ contains
     call distributor%init(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, "c")
     do iKS = 1, parallelKS%nLocalKS
       do icol = 1, nOrb
-        if (env%mpi%tGlobalLead) then
+        if (env%mpi%isGlobalLead) then
           read(fd%unit) localRhoCol
           call distributor%setline_lead(env%blacs%orbitalGrid, icol, localRhoCol(:), rho(:,:,iKS))
         else
@@ -434,7 +434,7 @@ contains
 
     do iKS = 1, parallelKS%nLocalKS
       do icol = 1, nOrb
-        if (env%mpi%tGlobalLead) then
+        if (env%mpi%isGlobalLead) then
           read(fd%unit) localRhoCol
           call distributor%setline_lead(env%blacs%orbitalGrid, icol, localRhoCol(:),&
               & rhoOld(:,:,iKS))
@@ -444,7 +444,7 @@ contains
       end do
     end do
 
-    if (env%mpi%tGlobalLead) then
+    if (env%mpi%isGlobalLead) then
       call closeFile(fd)
     end if
 

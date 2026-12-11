@@ -13,7 +13,7 @@
 !> Matrix operations for which LAPACK/ScaLAPACK does not have a direct call
 module dftbp_math_matrixops
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_common_schedule, only : assembleChunks
   use dftbp_common_status, only : TStatus
   use dftbp_io_message, only : error
@@ -198,7 +198,7 @@ contains
   subroutine orthonormalizeVectors(env, iStart, iEnd, vecs)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Starting place in vectors to work from
     integer, intent(in) :: iStart

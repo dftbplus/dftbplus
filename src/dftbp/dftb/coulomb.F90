@@ -11,7 +11,7 @@
 module dftbp_dftb_coulomb
   use dftbp_common_accuracy, only : dp, nSearchIter, tolSameDist, tolSameDist2
   use dftbp_common_constants, only : pi
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv, TCollectiveEnv
   use dftbp_common_schedule, only : assembleChunks, distributeRangeInChunks,&
       & distributeRangeInChunks2
   use dftbp_geometry_boundarycond, only : boundaryCondsEnum
@@ -233,7 +233,7 @@ contains
     class(TCoulombInput), intent(in) :: input
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Nr. of atoms in the system
     integer, intent(in) :: nAtom
@@ -294,7 +294,7 @@ contains
     class(TCoulomb), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> List of neighbours to atoms
     type(TNeighbourList), intent(in) :: neighList
@@ -414,7 +414,7 @@ contains
     class(TCoulomb), intent(in) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Atomic coordinates
     real(dp), intent(in) :: coords(:,:)
@@ -473,7 +473,7 @@ contains
     class(TCoulomb), intent(in) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Atomic coordinates
     real(dp), intent(in) :: coords(:,:)
@@ -513,7 +513,7 @@ contains
     class(TCoulomb), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Contains information about the atomic orbitals in the system
     type(TOrbitals), intent(in) :: orb
@@ -540,7 +540,7 @@ contains
     class(TCoulomb), intent(inout), target :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Contains information about the atomic orbitals in the system
     type(TOrbitals), intent(in) :: orb
@@ -623,7 +623,7 @@ contains
   subroutine invRCluster(env, nAtom, coord, invRMat)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Number of atoms
     integer, intent(in) :: nAtom
@@ -737,7 +737,7 @@ contains
       & blurWidths1, epsSoften)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Number of atoms in the first group
     integer, intent(in) :: nAtom0
@@ -815,7 +815,7 @@ contains
   subroutine invRPeriodic(env, nAtom, coord, neighList, recPoint, alpha, volume, invRMat)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Number of atoms
     integer, intent(in) :: nAtom
@@ -1058,7 +1058,7 @@ contains
       & volume, invRVec, blurwidths1, epsSoften)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Number of atoms in the first group
     integer, intent(in) :: nAtom0
@@ -1140,7 +1140,7 @@ contains
   subroutine addInvRPrimeCluster(env, nAtom, coord, deltaQAtom, deriv)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Number of atoms
     integer, intent(in) :: nAtom
@@ -1189,7 +1189,7 @@ contains
   subroutine addInvRPrimeXlbomdCluster(env, nAtom, coord, dQInAtom, dQOutAtom, deriv)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Number of atoms
     integer, intent(in) :: nAtom
@@ -1245,7 +1245,7 @@ contains
       & deriv0, deriv1, tHamDeriv, blurWidths1)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Number of atoms in the first group
     integer, intent(in) :: nAtom0
@@ -1381,7 +1381,7 @@ contains
       & deltaQAtom, deriv)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Number of atoms
     integer, intent(in) :: nAtom
@@ -1548,7 +1548,7 @@ contains
       & dQInAtom, dQOutAtom, deriv)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Number of atoms
     integer, intent(in) :: nAtom
@@ -1661,7 +1661,7 @@ contains
       & gVec, alpha, vol, deriv0, deriv1, tHamDeriv, blurWidths1)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Number of atoms in the first group
     integer, intent(in) :: nAtom0
@@ -2519,7 +2519,7 @@ contains
   subroutine invRStress(env, nAtom, coord, neighList, recPoint, alpha, volume, q, stress)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Number of atoms
     integer, intent(in) :: nAtom
@@ -2655,7 +2655,7 @@ contains
     class(TCoulomb), intent(in) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> List of atomic coordinates
     real(dp), intent(in) :: coord(:,:)
@@ -2725,7 +2725,7 @@ contains
     class(TCoulomb), target, intent(in) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> List of atomic coordinates (all atoms)
     real(dp), intent(in) :: coord(:,:)
@@ -2772,7 +2772,7 @@ contains
     class(TCoulomb), target, intent(in) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Cartesian component of derivative
     integer, intent(in) :: iCart
@@ -2875,7 +2875,7 @@ contains
     class(TCoulomb), intent(in) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Coordinates where the potential should be calculated
     real(dp), intent(in) :: coords(:,:)
@@ -2915,7 +2915,7 @@ contains
     class(TCoulomb), intent(in) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Coordinates where the potential should be calculated
     real(dp), intent(in) :: coords(:,:)
@@ -2958,7 +2958,7 @@ contains
     class(TCoulomb), intent(in) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> List of atomic coordinates
     real(dp), intent(in) :: atomCoords(:,:)

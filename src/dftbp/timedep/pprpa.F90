@@ -11,10 +11,10 @@
 !> Excitations energies according to the particle-particle Random Phase Approximation
 !! (doi:10.1063/1.4977928).
 module dftbp_timedep_pprpa
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_accuracy, only : dp
   use dftbp_common_constants, only : Hartree__eV
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_dftb_scc, only : TScc
   use dftbp_io_message, only : error
@@ -70,7 +70,7 @@ contains
     type(TppRPAcal), allocatable, intent(in) :: RPA
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Index vector for S and H matrices
     type(TDenseDescr), intent(in) :: denseDesc
@@ -285,7 +285,7 @@ contains
     integer, intent(in)  :: nxoo
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc

@@ -13,7 +13,7 @@ program waveplot
   use waveplot_initwaveplot, only : TProgramVariables, TProgramVariables_init
   use waveplot_molorb, only : getValue
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment, TEnvironment_init
+  use dftbp_common_environment, only : TCollectiveEnv, TCollectiveEnv_init
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_common_globalenv, only : destructGlobalEnv, initGlobalEnv
   use dftbp_dftb_periodic, only : getCellTranslations
@@ -32,7 +32,7 @@ program waveplot
   type(TProgramVariables), target :: wp
 
   !> Environment settings
-  type(TEnvironment) :: env
+  type(TCollectiveEnv) :: env
 
   !> Pointer to real-valued grid
   real(dp), pointer :: gridValReal(:,:,:)
@@ -75,7 +75,7 @@ program waveplot
   real(dp), allocatable :: cellVec(:,:), rCellVec(:,:)
 
   call initGlobalEnv()
-  call TEnvironment_init(env)
+  call TCollectiveEnv_init(env)
 
   ! Allocate resources
   call TProgramVariables_init(wp, env)
@@ -142,7 +142,7 @@ program waveplot
   if (wp%opt%tCalcAtomDens) then
     allocate(atomicChrg(wp%opt%nPoints(1), wp%opt%nPoints(2), wp%opt%nPoints(3), 1))
     allocate(orbitalOcc(wp%input%nOrb, 1))
-    if (env%tGlobalLead) then
+    if (env%isGlobalLead) then
       ind = 1
       do iAtom = 1, wp%input%geo%nAtom
         iSpecies = wp%input%geo%species(iAtom)
@@ -248,9 +248,9 @@ program waveplot
   lpStates: do while (.not. tFinished)
     ! Get the next grid and its parameters
     if (wp%input%tRealHam) then
-      call next(env, wp%loc%grid, gridValReal, levelIndex, tFinished)
+      call next(env%TLocalEnv, wp%loc%grid, gridValReal, levelIndex, tFinished)
     else
-      call next(env, wp%loc%grid, gridValCmpl, levelIndex, tFinished)
+      call next(env%TLocalEnv, wp%loc%grid, gridValCmpl, levelIndex, tFinished)
     end if
     iLevel = levelIndex(1)
     iKPoint = levelIndex(2)
@@ -341,7 +341,7 @@ program waveplot
   call mpifx_allreduceip(env%mpi%globalComm, hasIoError, MPI_LOR)
 #:endif
 
-  if (env%tGlobalLead .and. hasIoError) then
+  if (env%isGlobalLead .and. hasIoError) then
     call error("At least one of the processes encountered an I/O error.")
   end if
 
@@ -352,7 +352,7 @@ program waveplot
   #:endif
     sumTotChrg = sum(totChrg) * wp%loc%gridVol
   end if
-  if (env%tGlobalLead .and. wp%opt%tPlotTotChrg) then
+  if (env%isGlobalLead .and. wp%opt%tPlotTotChrg) then
     write(comments(2), 9993) wp%input%identity
 9993 format('Calc-Id:',I11,', abs2')
     fileName = "wp-abs2.cube"
@@ -370,7 +370,7 @@ program waveplot
   end if
 
   ! Dump total charge difference
-  if (env%tGlobalLead .and. wp%opt%tPlotTotDiff) then
+  if (env%isGlobalLead .and. wp%opt%tPlotTotDiff) then
     buffer(:,:,:) = totChrg - (sumTotChrg / sumAtomicChrg) * atomicChrg(:,:,:,1)
     write(comments(2), 9994) wp%input%identity
 9994 format('Calc-Id:',I11,', abs2diff')
@@ -392,7 +392,7 @@ program waveplot
   end if
 #:endif
 
-  if (env%tGlobalLead .and. wp%opt%tPlotTotSpin) then
+  if (env%isGlobalLead .and. wp%opt%tPlotTotSpin) then
     buffer(:,:,:) = 2.0_dp * spinUp - totChrg
     write(comments(2), 9996) wp%input%identity
 9996 format('Calc-Id:',I11,', spinpol')

@@ -21,7 +21,7 @@
 !> Contains routines helpful for mpi-parallelisation.
 module dftbp_common_schedule
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
 #:if WITH_MPI
   use dftbp_extlibs_mpifx, only : MPI_SUM, mpifx_allgatherv, mpifx_allreduceip
 #:endif
@@ -51,7 +51,7 @@ contains
   subroutine distributeRangeInChunks(env, globalFirst, globalLast, localFirst, localLast)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> First element of the range
     integer, intent(in) :: globalFirst
@@ -84,7 +84,7 @@ contains
       & localFirst1, localLast1, localFirst2, localLast2)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> First element of the range for the outer loop
     integer, intent(in) :: globalFirst1
@@ -137,7 +137,7 @@ contains
   subroutine distributeRangeWithWorkload(env, globalFirst, globalLast, workload, indices)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> First element of the range
     integer, intent(in) :: globalFirst
@@ -171,7 +171,7 @@ contains
   subroutine assemble${NAME}$Chunks(env,chunks)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Array to assemble
     ${DTYPE}$, intent(inout) :: chunks${FORTRAN_ARG_DIM_SUFFIX(RANK)}$
@@ -190,7 +190,7 @@ contains
   subroutine gather${NAME}$Chunks(env, globalFirst, globalLast, chunks, composite)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> First element of the range
     integer, intent(in) :: globalFirst
@@ -312,7 +312,7 @@ contains
   subroutine getStartAndEndIndex(env, nElements, iStart, iEnd)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Array size to split
     integer, intent(in) :: nElements

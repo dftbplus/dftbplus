@@ -11,7 +11,7 @@
 !> To do: extend to other populations than Mulliken
 module dftbp_dftb_populations
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : globalTimers, TEnvironment
+  use dftbp_common_environment, only : globalTimers, TLocalEnv, TCollectiveEnv
   use dftbp_common_schedule, only : assembleChunks, distributeRangeWithWorkload
   use dftbp_dftb_hybridxc, only : THybridXcFunc
   use dftbp_dftb_periodic, only : TNeighbourList
@@ -68,7 +68,7 @@ contains
   subroutine mullikenPerAtom(env, qq, over, rho, orb, iNeighbour, nNeighbourSK, img2CentCell, iPair)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> The charge per atom
     real(dp), intent(inout) :: qq(:)
@@ -121,7 +121,7 @@ contains
       & iPair)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> The charge per orbital
     real(dp), intent(inout) :: qq(:,:)
@@ -307,7 +307,7 @@ contains
       & iPair)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> The charge per atom block
     real(dp), intent(inout) :: qq(:,:,:)
@@ -383,7 +383,7 @@ contains
       & iPair)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> The charge per atom block
     real(dp), intent(inout) :: qq(:,:,:)
@@ -457,7 +457,7 @@ contains
   subroutine denseMullikenRealBlacs(env, parallelKS, denseDesc, rhoSqr, overSqr, qq)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -782,7 +782,7 @@ contains
       & neighbourList, kPoint, nNeighbourSK, iCellVec, cellVec, iSparseStart, img2CentCell, q0, rho)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Integral container
     type(TIntegral), intent(in) :: ints
@@ -863,7 +863,7 @@ contains
       & rho)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Integral container
     type(TIntegral), intent(in) :: ints
@@ -1009,7 +1009,7 @@ contains
   subroutine denseSubtractDensityOfAtomsRealNonperiodicBlacs(env, parallelKS, q0, denseDesc, rho)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -1054,7 +1054,7 @@ contains
   subroutine denseSubtractDensityOfAtomsCmplxNonperiodicBlacs(env, parallelKS, q0, denseDesc, rho)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -1098,7 +1098,7 @@ contains
       & rho)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS

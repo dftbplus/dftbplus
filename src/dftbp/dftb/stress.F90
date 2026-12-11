@@ -10,7 +10,7 @@
 !> Routines to calculate contributions to the stress tensor
 module dftbp_dftb_stress
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_common_schedule, only : assembleChunks, distributeRangeWithWorkload
   use dftbp_dftb_nonscc, only : TNonSccDiff
   use dftbp_dftb_slakocont, only : TSlakoCont
@@ -71,7 +71,7 @@ contains
       & iNeighbour, nNeighbourSK, img2CentCell, iPair, orb, cellVol)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Stress tensor
     real(dp), intent(out) :: st(:,:)
@@ -189,7 +189,7 @@ contains
       & iNeighbour, nNeighbourSK, img2CentCell, iPair, orb, shift, cellVol)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Stress tensor
     real(dp), intent(out) :: st(:,:)
@@ -331,7 +331,7 @@ contains
       & species, iNeighbour, nNeighbourSK, img2CentCell, iPair, orb, shift, iShift, cellVol)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Stress tensor
     real(dp), intent(out) :: st(:,:)

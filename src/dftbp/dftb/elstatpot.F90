@@ -11,7 +11,7 @@
 !> Provides data structure for evaluated electrostatic potentials
 module dftbp_dftb_elstatpot
   use dftbp_common_accuracy, only : dp, lc
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_common_hamiltoniantypes, only : hamiltonianTypes
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_extfields, only : TEField
@@ -145,7 +145,7 @@ contains
     class(TElStatPotentials), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Module variables for SCC
     type(TScc), allocatable, intent(inout) :: sccCalc

@@ -9,7 +9,7 @@
 
 !> HSD-parsing related helper routines.
 module dftbp_dftbplus_hsdhelpers
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_globalenv, only : tIoProc
   use dftbp_dftbplus_inputdata, only : TInputData
   use dftbp_dftbplus_parser, only : parseHsdTree, readHsdFile, rootTag, TParserFlags
@@ -36,7 +36,7 @@ contains
   subroutine parseHsdInput(env, input)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Input data parsed from the input file
     type(TInputData), intent(out) :: input

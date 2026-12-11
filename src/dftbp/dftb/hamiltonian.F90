@@ -11,7 +11,7 @@
 !> Update the SCC hamiltonian
 module dftbp_dftb_hamiltonian
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_dftbplusu, only : TDftbU
   use dftbp_dftb_dispersions, only : TDispersionIface
@@ -150,7 +150,7 @@ contains
       & dispersion, potential, errStatus)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> SCC module internal variables
     type(TScc), allocatable, intent(inout) :: sccCalc
@@ -251,7 +251,7 @@ contains
     potential%intShell(:,:,1) = potential%intShell(:,:,1) + shellPot(:,:,1)
 
     if (allocated(tblite)) then
-      call tblite%updateCharges(env, species, neighbourList, qInput, q0, &
+      call tblite%updateCharges(env%TLocalEnv, species, neighbourList, qInput, q0, &
           & multipole%dipoleAtom, multipole%quadrupoleAtom, img2CentCell, orb)
       call tblite%getShifts(atomPot(:,1), shellPot(:,:,1), dipPot, quadPot)
       potential%intAtom(:,1) = potential%intAtom(:,1) + atomPot(:,1)
@@ -272,8 +272,8 @@ contains
     end if
 
     if (allocated(solvation)) then
-      call solvation%updateCharges(env, pSpecies0, neighbourList, qInput, q0, img2CentCell, orb,&
-          & errStatus)
+      call solvation%updateCharges(env%TLocalEnv, pSpecies0, neighbourList, qInput, q0,&
+          & img2CentCell, orb, errStatus)
       @:PROPAGATE_ERROR(errStatus)
       call solvation%getShifts(atomPot(:,1), shellPot(:,:,1))
       potential%intAtom(:,1) = potential%intAtom(:,1) + atomPot(:,1)
@@ -334,7 +334,7 @@ contains
       & iSparseStart, img2CentCell, potential, mDftb, isREKS, ham, iHam)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Non-SCC hamiltonian (sparse)
     real(dp), intent(in) :: H0(:)
@@ -456,7 +456,7 @@ contains
       & iSparseStart, img2CentCell, constrShift)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Integral container
     type(TIntegral), intent(inout) :: ints

@@ -9,14 +9,14 @@
 !! and second derivatives.
 program integvalue
   use dftbp_common_accuracy, only : dp, lc
-  use dftbp_common_environment, only : TEnvironment, TEnvironment_init
+  use dftbp_common_environment, only : TLocalEnv, TLocalEnv_init
   use dftbp_common_globalenv, only : destructGlobalEnv, initGlobalEnv
   use dftbp_dftb_slakoeqgrid, only : getCutoff, getSKIntegrals, init, skEqGridNew, TSlakoEqGrid
   use dftbp_io_message, only : error
   use dftbp_type_oldskdata, only : readFromFile, TOldSKData
   implicit none (type, external)
 
-  type(TEnvironment) :: env
+  type(TLocalEnv) :: env
   integer, parameter :: nSKInter = 20
   integer, parameter :: nSKInterOld = 10
   integer, parameter :: iSKInterOld(nSKInterOld) &
@@ -32,7 +32,7 @@ program integvalue
   real(dp), pointer :: data(:,:)
 
   call initGlobalEnv()
-  call TEnvironment_init(env)
+  call TLocalEnv_init(env)
 
   call processArguments(env, fname, homo, extended, col)
   call readFromFile(skdata, fname, homo)
@@ -77,7 +77,7 @@ contains
   subroutine processArguments(env, fname, homo, extended, col)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> File name
     character(*), intent(out) :: fname

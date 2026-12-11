@@ -10,7 +10,7 @@
 !> Reads a spline repulsive from an SK-table and returns its value and its first
 !! and second derivatives.
 program splvalue
-  use dftbp_common_environment, only : TEnvironment, TEnvironment_init
+  use dftbp_common_environment, only : TLocalEnv, TLocalEnv_init
   use dftbp_common_accuracy, only : dp, lc
   use dftbp_common_globalenv, only : destructGlobalEnv, ensureSerialRun, initGlobalEnv
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
@@ -19,7 +19,7 @@ program splvalue
   use dftbp_type_oldskdata, only : readsplinerep
   implicit none (type, external)
 
-  type(TEnvironment) :: env
+  type(TLocalEnv) :: env
   character(*), parameter :: fname = "test.skf"
   character(lc) :: arg
   type(TSplineRepInp) :: splineRepInp
@@ -31,7 +31,7 @@ program splvalue
 
   call initGlobalEnv()
   call ensureSerialRun()
-  call TEnvironment_init(env)
+  call TLocalEnv_init(env)
 
   if (command_argument_count() /= 1) then
     call error("Wrong number of arguments. Use 'splvalue -h' to obtain help.")

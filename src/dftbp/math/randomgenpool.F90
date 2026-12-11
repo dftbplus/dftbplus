@@ -12,7 +12,7 @@
 !> uniquely determined by the seed value used to initialise the random generator pool itself.
 module dftbp_math_randomgenpool
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_math_ranlux, only : getRandom, init, TRanlux
 #:if WITH_MPI
   use dftbp_extlibs_mpifx, only : mpifx_bcast
@@ -65,7 +65,7 @@ contains
     class(TRandomGenPool), intent(out) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Seed to use for initialisation of the random generator pool.
     !> If value is less than one, a random seed will be chosen (and passed back to the calling
@@ -84,7 +84,7 @@ contains
     !> real temporary
     real(dp) :: rTmp
 
-    if (env%tGlobalLead) then
+    if (env%isGlobalLead) then
       if (seed < 1) then
         call system_clock(seed)
       end if
@@ -126,7 +126,7 @@ contains
     class(TRandomGenPool), intent(inout) :: this
 
     !> Environment settings.
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Initialised random generator.
     type(TRanlux), allocatable, intent(out) :: randomGenerator

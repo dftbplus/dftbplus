@@ -8,7 +8,7 @@
 !> Module to read input from HSD tree
 module dftbp_dftbplus_input_geoopt
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_unitconversion, only : energyUnits, forceUnits, lengthUnits, timeUnits
   use dftbp_extlibs_xmlf90, only : char, fnode, getNodeName, string
   use dftbp_geoopt_package, only : TFilterInput, TFireInput, TLbfgsInput, TOptimizerInput,&
@@ -51,7 +51,7 @@ contains
   subroutine readGeoOptInput(env, node, geom, input, atomsRange)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to get the information from
     type(fnode), pointer, intent(in) :: node
@@ -133,7 +133,7 @@ contains
   subroutine readFilterInput(env, node, geom, input, atomsRange)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to get the information from
     type(fnode), pointer, intent(in) :: node

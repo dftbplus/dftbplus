@@ -17,7 +17,7 @@
 !>
 module dftbp_geoopt_lbfgs
   use, intrinsic :: ieee_arithmetic, only : ieee_is_nan
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_accuracy, only : dp
   use dftbp_geoopt_linemin, only : TLineMin, TLineMin_init
   use dftbp_io_message, only : error, warning
@@ -284,7 +284,7 @@ contains
     class(TLbfgs), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Function value in the last point
     real(dp), intent(in)  :: fx
@@ -597,7 +597,7 @@ contains
     class(TLineSearch), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Function value for the last returned point
     real(dp), intent(in) :: fx

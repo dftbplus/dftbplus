@@ -13,17 +13,17 @@
 module dftbp_dftb_sparse2dense
   use dftbp_common_accuracy, only : dp
   use dftbp_common_constants, only : imag, pi
-  use dftbp_common_environment, only : TEnvironment
   use dftbp_dftb_dense, only : getDescriptor
   use dftbp_dftb_nonscc, only : TNonSccDiff
   use dftbp_dftb_periodic, only : TAuxNeighbourList
   use dftbp_dftb_slakocont, only : TSlakoCont
   use dftbp_math_angmomentum, only : rotateZ
   use dftbp_type_commontypes, only : TOrbitals
-  use dftbp_type_densedescr, only : TDenseDescr
 #:if WITH_SCALAPACK
   use dftbp_common_blacsenv, only : TBlacsEnv
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_extlibs_scalapackfx, only : scalafx_addl2g, scalafx_cpg2l
+  use dftbp_type_densedescr, only : TDenseDescr
 #:endif
   implicit none (type, external)
 
@@ -3375,7 +3375,7 @@ contains
       & symNeighbourList, nNeighbourCamSym, iSquare, rCoords, overSqrPrime)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc

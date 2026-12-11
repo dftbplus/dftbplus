@@ -15,7 +15,7 @@
 !> * Onsite corrections are not included in this version
 module dftbp_reks_rekscpeqn
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_dftb_periodic, only : TNeighbourList
   use dftbp_io_message, only : error
   use dftbp_math_blasroutines, only : gemm, gemv
@@ -40,7 +40,7 @@ module dftbp_reks_rekscpeqn
       & reksAlg, tSaveMem, isHybridXc, ZT, RmatL, ZmatL, Q2mat)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -484,7 +484,7 @@ module dftbp_reks_rekscpeqn
       & Nc, Na, Glevel, reksAlg, shift1ePre)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> trial vector for soulution
     real(dp), intent(in) :: Y(:)

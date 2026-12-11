@@ -16,9 +16,8 @@
 !! * Only for closed shell or colinear spin polarization (excitation energies only in that
 !!   case).
 module dftbp_timedep_linresp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv, TCollectiveEnv
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
   use dftbp_common_file, only : TFileDescr
   use dftbp_dftb_hybridxc, only : THybridXcFunc
   use dftbp_dftb_nonscc, only : TNonSccDiff
@@ -155,7 +154,7 @@ contains
     type(TLinResp), intent(out) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Initial values for setting parameters
     type(TLinrespini), intent(inout) :: ini
@@ -319,7 +318,7 @@ contains
       & fdAutotest, fdResults, taggedWriter, hybridXc, excEnergy, allExcEnergies)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> data structure with additional linear response values
     type(TLinresp), intent(inout) :: this
@@ -397,7 +396,7 @@ contains
       & nacv, derivator, rhoSqr, deltaRho, occNatural, naturalOrbs)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Data for the actual calculation
     type(TLinResp), intent(inout) :: this

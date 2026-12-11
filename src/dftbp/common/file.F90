@@ -337,10 +337,6 @@ contains
 
     if (this%unit /= -1 .and. this%needsClosing_) then
       close(this%unit)
-    #:block DEBUG_CODE
-      write(stdOut0, "(3a)") "[Debug] File '", trim(this%file), "' closed"
-      flush(stdOut0)
-    #:endblock DEBUG_CODE
     end if
     this%unit = -1
     if (allocated(this%file)) then

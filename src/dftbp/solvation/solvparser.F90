@@ -10,7 +10,7 @@
 !> Fills the derived type with the input parameters from an HSD or an XML file.
 module dftbp_solvation_solvparser
   use, intrinsic :: ieee_arithmetic, only : ieee_positive_inf, ieee_support_inf, ieee_value
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_accuracy, only : dp, lc
   use dftbp_common_atomicrad, only : getAtomicRad
   use dftbp_common_constants, only : AA__Bohr, amu__au, Boltzmann, kg__au
@@ -51,7 +51,7 @@ contains
   subroutine readSolvation(env, node, geo, input)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to parse
     type(fnode), pointer :: node
@@ -89,7 +89,7 @@ contains
   subroutine readSolvGB(env, node, geo, input)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to process
     type(fnode), pointer :: node
@@ -265,7 +265,7 @@ contains
   subroutine readSolvCosmo(env, node, geo, input)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to process
     type(fnode), pointer :: node
@@ -357,7 +357,7 @@ contains
   subroutine readSolvSASA(env, node, geo, input, probeRadDefault, surfaceTensionDefault)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to process
     type(fnode), pointer :: node
@@ -607,7 +607,7 @@ contains
   subroutine readAngularGrid(env, node, angGrid, default)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to process
     type(fnode), pointer :: node

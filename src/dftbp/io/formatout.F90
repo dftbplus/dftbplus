@@ -11,7 +11,7 @@
 module dftbp_io_formatout
   use dftbp_common_accuracy, only : dp, mc
   use dftbp_common_constants, only : au__fs, Bohr__AA, Hartree__eV, pi
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_common_globalenv, only : tIoProc, withMpi
   use dftbp_dftb_sparse2dense, only : unpackHS
@@ -425,7 +425,7 @@ contains
       & iPair, img2CentCell)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Name of the file to write the matrix to.
     character(len=*), intent(in) :: fname
@@ -482,7 +482,7 @@ contains
       & iAtomStart, iPair, img2CentCell, iCellVec, cellVec)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Name of the file to write the matrix into.
     character(len=*), intent(in) :: fname

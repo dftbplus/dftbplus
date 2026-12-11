@@ -9,7 +9,7 @@
 
 !> Program for calculating system normal modes from a Hessian.
 program modes
-  use dftbp_common_environment, only : TEnvironment, TEnvironment_init
+  use dftbp_common_environment, only : TLocalEnv, TLocalEnv_init
   use dftbp_common_accuracy, only : dp, lc
   use dftbp_common_constants, only : Hartree__cm, pi
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
@@ -31,7 +31,7 @@ program modes
   use modes_modeprojection, only : project
   implicit none (type, external)
 
-  type(TEnvironment) :: env
+  type(TLocalEnv) :: env
   type(TTaggedWriter) :: taggedWriter
 
   integer :: ii, jj, kk, ll, iMode, iAt, iAtMoved, nAtom, nTrans
@@ -47,7 +47,7 @@ program modes
 
   call initGlobalEnv()
   call ensureSerialRun()
-  call TEnvironment_init(env)
+  call TLocalEnv_init(env)
 
   ! Allocate resources
   call initProgramVariables(env)

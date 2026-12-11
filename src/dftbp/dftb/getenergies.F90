@@ -11,7 +11,7 @@
 !> Evaluate energies
 module dftbp_dftb_getenergies
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv, TCollectiveEnv
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_densitymatrix, only : TDensityMatrix
   use dftbp_dftb_dftbplusu, only : TDftbU
@@ -52,7 +52,7 @@ contains
       & vOnSiteAtomInt, vOnSiteAtomExt, densityMatrix, kWeights, localKS)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> SCC module internal variables
     type(TScc), allocatable, intent(in) :: sccCalc
@@ -335,7 +335,7 @@ contains
   subroutine calcDispersionEnergy(env, dispersion, Eatom, Etotal, iAtInCentralRegion)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Dispersion interactions
     class(TDispersionIface), intent(inout) :: dispersion

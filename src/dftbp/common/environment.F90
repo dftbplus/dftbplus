@@ -27,16 +27,26 @@ module dftbp_common_environment
   implicit none (type, external)
 
   private
-  public :: TEnvironment, TEnvironment_init
+  public :: TLocalEnv, TLocalEnv_init
+  public :: TCollectiveEnv, TCollectiveEnv_init
   public :: globalTimers
 
 
-  !> Contains environment settings.
-  type :: TEnvironment
+  !> Contains the rank-local environment settings.
+  !!
+  !! "Local" means that the environment only allows rank-local operations (no communication). It
+  !! may still contain information about the position of the current rank within the parallel
+  !! layout (e.g. isGlobalLead, myGroup).
+  !!
+  !! Routines, which do not carry out any parallel communication, should receive this type (as
+  !! type(TLocalEnv), so that a TCollectiveEnv instance can only be passed via its
+  !! TLocalEnv component).
+  !!
+  type :: TLocalEnv
     private
 
     !> Whether this process is the lead?
-    logical, public :: tGlobalLead = .true.
+    logical, public :: isGlobalLead = .true.
 
     !> Nr. of groups in the system
     integer, public :: nGroup = 1
@@ -47,54 +57,73 @@ module dftbp_common_environment
     !> Global timers
     type(TTimerArray), public, allocatable :: globalTimer
 
-  #:if WITH_MPI
-
-    !> Global mpi settings
-    type(TMpiEnv), public :: mpi
-
-    !> Whether MPI environment had been initialised
-    logical :: mpiInitialised = .false.
-
-  #:endif
-
-  #:if WITH_SCALAPACK
-
-    !> Global scalapack settings
-    type(TBlacsEnv), public :: blacs
-
-    !> Whether BLACS environment had been initialised
-    logical :: blacsInitialised = .false.
-  #:endif
-
   #:if WITH_MAGMA
     !> Global GPU settings
     type(TGpuEnv), public :: gpu
   #:endif
 
     !> Is this calculation called by the API?
-    logical, public :: tAPICalculation = .false.
+    logical, public :: isApiCalculation = .false.
 
     !> Standard output unit
     integer, public :: stdOut = -1
 
   contains
-    procedure :: destruct => TEnvironment_destruct
-    procedure :: shutdown => TEnvironment_shutdown
-    procedure :: initGlobalTimer => TEnvironment_initGlobalTimer
+    procedure :: destruct => TLocalEnv_destruct
+    procedure :: initGlobalTimer => TLocalEnv_initGlobalTimer
+
+  #:if WITH_MAGMA
+    procedure :: initGpu => TLocalEnv_initGpu
+  #:endif
+
+  end type TLocalEnv
+
+
+  !> Contains the environment settings for collective routines.
+  !!
+  !! A routine receiving this type is collective: all processes of the communicator(s) it uses
+  !! (global, group or inter-group, as documented by the routine) must call it in the same order,
+  !! even if it internally only uses point-to-point communication (e.g. lead/follower patterns).
+  !!
+  !! Extends the rank-local environment with the parallel (MPI and BLACS) settings. In builds
+  !! without MPI it contains the rank-local settings only, so that code compiled both with and
+  !! without MPI can use it unconditionally.
+  !!
+  type, extends(TLocalEnv) :: TCollectiveEnv
 
   #:if WITH_MPI
-    procedure :: initMpi => TEnvironment_initMpi
+
+    !> Global mpi settings
+    type(TMpiEnv) :: mpi
+
+    !> Whether MPI environment had been initialised
+    logical, private :: mpiInitialised = .false.
+
   #:endif
 
   #:if WITH_SCALAPACK
-    procedure :: initBlacs => TEnvironment_initBlacs
+
+    !> Global scalapack settings
+    type(TBlacsEnv) :: blacs
+
+    !> Whether BLACS environment had been initialised
+    logical, private :: blacsInitialised = .false.
+
   #:endif
 
-  #:if WITH_MAGMA
-    procedure :: initGpu => TEnvironment_initGpu
+  contains
+    procedure :: destruct => TCollectiveEnv_destruct
+    procedure :: shutdown => TCollectiveEnv_shutdown
+
+  #:if WITH_MPI
+    procedure :: initMpi => TCollectiveEnv_initMpi
   #:endif
 
-  end type TEnvironment
+  #:if WITH_SCALAPACK
+    procedure :: initBlacs => TCollectiveEnv_initBlacs
+  #:endif
+
+  end type TCollectiveEnv
 
   !> Timers and their required verbosity levels. Order must match the helper index type
   type(TTimerItem), parameter :: globalTimerItems(37) = [&
@@ -187,10 +216,10 @@ module dftbp_common_environment
 contains
 
   !> Returns an initialized instance.
-  subroutine TEnvironment_init(this, stdOut)
+  subroutine TLocalEnv_init(this, stdOut)
 
     !> Instance
-    type(TEnvironment), intent(out) :: this
+    type(TLocalEnv), intent(out) :: this
 
     !> Standard output unit
     integer, intent(in), optional :: stdOut
@@ -201,18 +230,47 @@ contains
       this%stdOut = globalStdOut
     end if
 
-  end subroutine TEnvironment_init
+  end subroutine TLocalEnv_init
 
 
   !> Finalizes the environment.
-  subroutine TEnvironment_destruct(this)
+  subroutine TLocalEnv_destruct(this)
 
     !> Instance
-    class(TEnvironment), intent(inout) :: this
+    class(TLocalEnv), intent(inout) :: this
 
     if (allocated(this%globalTimer)) then
       call this%globalTimer%writeTimings()
     end if
+
+    if (this%stdOut > 0) then
+      flush(this%stdOut)
+    end if
+
+  end subroutine TLocalEnv_destruct
+
+
+  !> Returns an initialized instance.
+  subroutine TCollectiveEnv_init(this, stdOut)
+
+    !> Instance
+    type(TCollectiveEnv), intent(out) :: this
+
+    !> Standard output unit
+    integer, intent(in), optional :: stdOut
+
+    call TLocalEnv_init(this%TLocalEnv, stdOut=stdOut)
+
+  end subroutine TCollectiveEnv_init
+
+
+  !> Finalizes the environment.
+  subroutine TCollectiveEnv_destruct(this)
+
+    !> Instance
+    class(TCollectiveEnv), intent(inout) :: this
+
+    call this%TLocalEnv%destruct()
 
     #:if WITH_SCALAPACK
       if (this%blacsInitialised) then
@@ -228,33 +286,29 @@ contains
       end if
     #:endif
 
-    if (this%stdOut > 0) then
-      flush(this%stdOut)
-    end if
-
-  end subroutine TEnvironment_destruct
+  end subroutine TCollectiveEnv_destruct
 
 
   !> Gracefully cleans up and shuts down.
   !>
   !> Note: This routine must be collectively called by all processes.
   !>
-  subroutine TEnvironment_shutdown(this)
+  subroutine TCollectiveEnv_shutdown(this)
 
     !> Instance
-    class(TEnvironment), intent(inout) :: this
+    class(TCollectiveEnv), intent(inout) :: this
 
     call this%destruct()
     call shutdown()
 
-  end subroutine TEnvironment_shutdown
+  end subroutine TCollectiveEnv_shutdown
 
 
   !> Initlaizes the global timer of the environment.
-  subroutine TEnvironment_initGlobalTimer(this, timingLevel, header, unit)
+  subroutine TLocalEnv_initGlobalTimer(this, timingLevel, header, unit)
 
     !> Instance
-    class(TEnvironment), intent(inout) :: this
+    class(TLocalEnv), intent(inout) :: this
 
     !> Timing level up to which timings should be printed (-1 for all)
     integer, intent(in) :: timingLevel
@@ -269,29 +323,29 @@ contains
     call TTimerArray_init(this%globalTimer, globalTimerItems, unit, maxLevel=timingLevel,&
         & header=header)
 
-  end subroutine TEnvironment_initGlobalTimer
+  end subroutine TLocalEnv_initGlobalTimer
 
 
 
 #:if WITH_MPI
 
   !> Initializes MPI environment.
-  subroutine TEnvironment_initMpi(this, nGroup)
+  subroutine TCollectiveEnv_initMpi(this, nGroup)
 
     !> Instance
-    class(TEnvironment), intent(inout) :: this
+    class(TCollectiveEnv), intent(inout) :: this
 
     !> Number of process groups to create
     integer, intent(in) :: nGroup
 
     ! MPI settings
     call TMpiEnv_init(this%mpi, globalMpiComm=globalMpiComm, nGroup=nGroup)
-    this%tGlobalLead = this%mpi%tGlobalLead
+    this%isGlobalLead = this%mpi%isGlobalLead
     this%nGroup = this%mpi%nGroup
     this%myGroup = this%mpi%myGroup
     this%mpiInitialised = .true.
 
-  end subroutine TEnvironment_initMpi
+  end subroutine TCollectiveEnv_initMpi
 
 #:endif
 
@@ -299,10 +353,10 @@ contains
 #:if WITH_SCALAPACK
 
   !> Initializes BLACS environment
-  subroutine TEnvironment_initBlacs(this, rowBlock, colBlock, nOrb, nAtom, errStatus)
+  subroutine TCollectiveEnv_initBlacs(this, rowBlock, colBlock, nOrb, nAtom, errStatus)
 
     !> Instance
-    class(TEnvironment), intent(inout) :: this
+    class(TCollectiveEnv), intent(inout) :: this
 
     !> Row block size
     integer, intent(in) :: rowBlock
@@ -323,7 +377,7 @@ contains
     @:PROPAGATE_ERROR(errStatus)
     this%blacsInitialised = .true.
 
-  end subroutine TEnvironment_initBlacs
+  end subroutine TCollectiveEnv_initBlacs
 
 #:endif
 
@@ -331,17 +385,17 @@ contains
 #:if WITH_MAGMA
 
   !> Initialize GPU environment
-  subroutine TEnvironment_initGpu(this, output)
+  subroutine TLocalEnv_initGpu(this, output)
 
     !> Instance
-    class(TEnvironment), intent(inout) :: this
+    class(TLocalEnv), intent(inout) :: this
 
     !> Output unit for human readable messages
     integer, intent(in) :: output
 
     call TGpuEnv_init(this%gpu, output)
 
-  end subroutine TEnvironment_initGpu
+  end subroutine TLocalEnv_initGpu
 
 #:endif
 
