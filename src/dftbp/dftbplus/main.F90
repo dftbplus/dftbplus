@@ -75,7 +75,7 @@ module dftbp_dftbplus_main
       & writebandout, writeBornChargesOut, writeBornDerivs, writeCharges, writeCosmoFile,&
       & writeCplxEigVecs, writeCurrentGeometry, writeExtendedGeometry, writeDerivBandOut,&
       & writeDetailedOut1, writeDetailedOut10, writeDetailedOut2, writeDetailedOut2dets,&
-      & writeDetailedOut3, writeDetailedOut4, writeDetailedOut5, writeDetailedOut6,&
+      & writeDetailedOut3, writeDetailedOut4, writeDetailedOut5md, writeDetailedOut6,&
       & writeDetailedOut7, writeDetailedOut8, writeDetailedOut9, writeDetailedXml,&
       & writeEigenVectors, writeEsp, writeFinalDriverstatus, writeHessianout, writehsandstop,&
       & writeMdOut1, writeMdOut2, writeProjectedEigenvectors, writeRealEigvecs,&
@@ -259,13 +259,22 @@ contains
 
       call this%deltaDftb%postProcessDets(this%dftbEnergy, this%qOutput, this%qDets,&
           & this%qBlockOut, this%qBlockDets, this%dipoleMoment, this%totalStress,&
-          & this%tripletStress, this%mixedStress, this%derivs, this%tripletderivs, this%mixedderivs)
+          & this%tripletStress, this%mixedStress, this%derivs, this%tripletDerivs, this%mixedDerivs)
+
+      if (this%tStress) then
+        if (this%deltaDftb%isSpinPurify) then
+          this%intPressure = (this%totalStress(1,1) + this%totalStress(2,2)&
+              & + this%totalStress(3,3)) / 3.0_dp
+          this%totalLatDeriv(:,:) = -this%cellVol * matmul(this%totalStress, this%invLatVec)
+        end if
+      end if
 
       if (this%tWriteDetailedOut .and. this%deltaDftb%nDeterminant() > 1) then
         call writeDetailedOut2Dets(env, this%fdDetailedOut, userOut, tAppendDetailedOut,&
             & this%dftbEnergy, this%electronicSolver, this%deltaDftb, this%q0, this%orb,&
             & this%qOutput, this%qDets, this%qBlockDets, this%species, this%iAtInCentralRegion,&
-            & this%tPrintMulliken, this%cm5Cont)
+            & this%tPrintMulliken, this%cm5Cont, this%tPrintForces, this%tStress,&
+            & this%totalStress, this%totalLatDeriv, this%derivs)
       end if
 
       if (.not.this%tRestartNoSC .and.&
@@ -274,11 +283,10 @@ contains
       end if
 
       if (this%tStress) then
-
         ! MD case includes the atomic kinetic energy contribution, so print that later
         if (.not. (this%geometryChanges%tMd .or. this%tHelical)) then
           call printPressureAndFreeEnergy(env%stdOut, this%extPressure, this%intPressure,&
-              & this%dftbEnergy(this%deltaDftb%iDeterminant)%EGibbs)
+              & this%dftbEnergy(this%deltaDftb%iFinal)%EGibbs)
         end if
       end if
 
@@ -1821,7 +1829,7 @@ contains
             call writeExcitedStateForces(env, excFrcOut, this%derivs, this%excitedDerivs, &
                 & this%linearResponse%indNACouplings)
           else
-            this%derivs(:,:) = this%derivs + this%excitedDerivs(:,:,1)        
+            this%derivs(:,:) = this%derivs + this%excitedDerivs(:,:,1)
           end if
         end if
       end if
@@ -2227,7 +2235,7 @@ contains
       end if
       this%coord0(:,:) = this%newCoords
       if (this%tWriteDetailedOut  .and. this%deltaDftb%nDeterminant() == 1) then
-        call writeDetailedOut5(this%fdDetailedOut%unit, this%tPrintForces, this%tSetFillingTemp,&
+        call writeDetailedOut5md(this%fdDetailedOut%unit, this%tPrintForces, this%tSetFillingTemp,&
             & this%tPeriodic, this%tStress, this%totalStress, this%totalLatDeriv,&
             & this%dftbEnergy(this%deltaDftb%iFinal), this%tempElec, this%extPressure,&
             & this%intPressure, tempIon)

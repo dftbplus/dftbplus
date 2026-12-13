@@ -1,0 +1,35 @@
+# Workaround: TBLITE v0.8.0 (https://github.com/tblite/tblite/issues/452)
+# Shift atoms away from the cell boundaries because tblite's periodic Klopman-Ohno sum
+# in src/tblite/coulomb/charge/effective.f90 does not apply minimum-image reduction.
+Geometry = GenFormat {
+  5 S
+  C N H
+  1 1  2.500000000000  3.100000000000  3.115000000000
+  2 2  3.773000000000  3.112300000000  3.115000000000
+  3 3  1.930476564500  4.029377779100  3.115000000000
+  4 3  1.930476564500  2.170622220900  3.115000000000
+  5 3  4.128892060300  4.056964911300  3.115000000000
+  0 0 0
+  6.23 0 0
+  0 6.23 0
+  0 0 6.23
+}
+Hamiltonian = xTB {
+  Method = "GFN2-xTB"
+  KPointsAndWeights = {
+    0.0 0.0 0.0 1.0
+  }
+  SCC = Yes
+  SCCTolerance = 1.0e-9
+  MaxSCCIterations = 500
+  Filling = Fermi { Temperature [Hartree] = 0.0 }
+  NonAufbau = {
+    SpinPurify = No
+    GroundGuess = Yes
+  }
+  SpinConstants = { FromParameters = Yes }
+}
+Analysis { PrintForces = Yes }
+Options { WriteAutotestTag = Yes }
+ParserOptions { ParserVersion = 16 }
+Parallel { UseOmpThreads = Yes }

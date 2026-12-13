@@ -87,7 +87,7 @@ module dftbp_dftbplus_mainio
   public :: writeDerivBandOut, writeHessianOut, writeBornChargesOut, writeBornDerivs
   public :: openOutputFile
   public :: writeDetailedOut1, writeDetailedOut2, writeDetailedOut2Dets, writeDetailedOut3
-  public :: writeDetailedOut4, writeDetailedOut5, writeDetailedOut6, writeDetailedOut7
+  public :: writeDetailedOut4, writeDetailedOut5md, writeDetailedOut6, writeDetailedOut7
   public :: writeDetailedOut8, writeDetailedOut9, writeDetailedOut10
   public :: permitivityPrint
   public :: writeMdOut1, writeMdOut2
@@ -3244,7 +3244,8 @@ contains
   !> currently only for two spin channels
   subroutine writeDetailedOut2Dets(env, fdDetailedOut, userOut, tAppendDetailedOut, dftbEnergy,&
       & electronicSolver, deltaDftb, q0, orb, qOutput, qDets, qBlockDets, species,&
-      & iAtInCentralRegion, tPrintMulliken, cm5Cont)
+      & iAtInCentralRegion, tPrintMulliken, cm5Cont, tPrintForces, tStress, totalStress,&
+      & totalLatDeriv, derivs)
 
     !> Environment
     type(TEnvironment), intent(in) :: env
@@ -3294,6 +3295,22 @@ contains
     !> Charge model 5 for correcting atomic gross charges
     type(TChargeModel5), allocatable, intent(in) :: cm5Cont
 
+    !> Should forces be printed out?
+    logical, intent(in) :: tPrintForces
+
+    !> Is the stress tensor to be printed?
+    logical, intent(in) :: tStress
+
+    !> Stress tensor
+    real(dp), intent(in) :: totalStress(:,:)
+
+    !> Derivative with respect to lattice vectors
+    real(dp), intent(in) :: totalLatDeriv(:,:)
+
+    !> Energy derivative with respect to atomic coordinates
+    real(dp), intent(in), allocatable :: derivs(:,:)
+
+    integer :: iAt, ii
     real(dp), allocatable :: blockTmp(:,:,:,:), orbitalL(:,:,:)
 
     @:ASSERT(size(q0,dim=3) == 2)
@@ -3336,6 +3353,39 @@ contains
         & cm5Cont)
 
     call printEnergies(fdDetailedOut%unit, dftbEnergy, electronicSolver, deltaDftb)
+
+    if (tPrintForces) then
+      if (deltaDftb%isSpinPurify) then
+        write(fdDetailedOut%unit, "(A)")'S1 state forces'
+      else
+        write(fdDetailedOut%unit, "(A)")'Mixed state forces'
+      end if
+      do ii = 1, size(iAtInCentralRegion)
+        iAt = iAtInCentralRegion(ii)
+        write(fdDetailedOut%unit, "(I5, 3F20.12)")iAt, -derivs(:, iAt)
+      end do
+      write(fdDetailedOut%unit, *)
+      if (tStress) then
+        if (deltaDftb%isSpinPurify) then
+          write(fdDetailedOut%unit, "(A)")'S1 state stress tensor'
+        else
+          write(fdDetailedOut%unit, "(A)")'Mixed state stress tensor'
+        end if
+        do ii = 1, 3
+          write(fdDetailedOut%unit, "(3F20.12)") totalStress(:, ii)
+        end do
+        write(fdDetailedOut%unit, *)
+        if (deltaDftb%isSpinPurify) then
+          write(fdDetailedOut%unit, "(A)")'S1 state lattice derivs'
+        else
+          write(fdDetailedOut%unit, "(A)")'Mixed state lattice derivs'
+        end if
+        do ii = 1, 3
+          write(fdDetailedOut%unit, "(3F20.12)") totalLatDeriv(:, ii)
+        end do
+        write(fdDetailedOut%unit, *)
+      end if
+    end if
 
   end subroutine writeDetailedOut2Dets
 
@@ -3749,13 +3799,13 @@ contains
 
 
   !> Fifth group of data for detailed.out
-  subroutine writeDetailedOut5(fd, tPrintForces, tSetFillingTemp, tPeriodic, tStress, totalStress,&
-      & totalLatDeriv, energy, tempElec, pressure, cellPressure, tempIon)
+  subroutine writeDetailedOut5md(fd, tPrintForces, tSetFillingTemp, tPeriodic, tStress,&
+      & totalStress, totalLatDeriv, energy, tempElec, pressure, cellPressure, tempIon)
 
     !> File ID
     integer, intent(in) :: fd
 
-    !> Print forces on atoms
+    !> Print energy derivatives
     logical, intent(in) :: tPrintForces
 
     !> If the electronic temperature is being set during the run
@@ -3818,7 +3868,7 @@ contains
     end if
     write(fd, format2U) "MD Temperature", tempIon, "H", tempIon / Boltzmann, "K"
 
-  end subroutine writeDetailedOut5
+  end subroutine writeDetailedOut5md
 
 
   !> Sixth group of data for detailed.out
