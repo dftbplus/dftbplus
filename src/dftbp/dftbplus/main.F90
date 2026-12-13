@@ -273,11 +273,16 @@ contains
       end if
 
       if (this%tStress) then
+        if (this%deltaDftb%isSpinPurify) then
+          this%intPressure = (this%totalStress(1,1) + this%totalStress(2,2)&
+              & + this%totalStress(3,3)) / 3.0_dp
+          this%totalLatDeriv(:,:) = -this%cellVol * matmul(this%totalStress, this%invLatVec)
+        end if
 
         ! MD case includes the atomic kinetic energy contribution, so print that later
         if (.not. (this%geometryChanges%tMd .or. this%tHelical)) then
           call printPressureAndFreeEnergy(env%stdOut, this%extPressure, this%intPressure,&
-              & this%dftbEnergy(this%deltaDftb%iDeterminant)%EGibbs)
+              & this%dftbEnergy(this%deltaDftb%iFinal)%EGibbs)
         end if
       end if
 

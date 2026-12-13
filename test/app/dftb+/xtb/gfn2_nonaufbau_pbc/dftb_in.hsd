@@ -1,0 +1,32 @@
+Geometry = GenFormat {
+  5 S
+  C N H
+  1 1  0.000000000000  0.000000000000  0.0
+  2 2  1.273000000000  0.0123000000000  0.0
+  3 3 -0.569523435500  0.929377779100  0.0
+  4 3 -0.569523435500 -0.929377779100  0.0
+  5 3  1.628892060300  0.956964911300  0.0
+  0 0 0
+  6.23 0 0
+  0 6.23 0
+  0 0 6.23
+}
+Hamiltonian = xTB {
+  Method = "GFN2-xTB"
+  KPointsAndWeights = {
+    0.0 0.0 0.0 1.0
+  }
+  SCC = Yes
+  SCCTolerance = 1.0e-9
+  MaxSCCIterations = 500
+  Filling = Fermi { Temperature [Hartree] = 0.0 }
+  NonAufbau = {
+    SpinPurify = No
+    GroundGuess = Yes
+  }
+  SpinConstants = { FromParameters = Yes }
+}
+Analysis { PrintForces = Yes }
+Options { WriteAutotestTag = Yes }
+ParserOptions { ParserVersion = 16 }
+Parallel { UseOmpThreads = Yes }
