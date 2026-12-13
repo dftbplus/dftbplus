@@ -100,3 +100,5 @@ contributed to DFTB+ :
 * Shan Yu
 
 * Victor Yu (Duke University, USA)
+
+* Ruiyi Zhou (ETH Zurich, Switzerland)
