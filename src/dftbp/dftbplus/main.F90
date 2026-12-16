@@ -526,7 +526,7 @@ contains
           & this%tStress, this%totalStress, pDynMatrix, this%dftbEnergy(this%deltaDftb%iFinal),&
           & this%extPressure, this%coord0, this%tLocalise, localisation, this%electrostatPot,&
           & this%taggedWriter, this%tunneling, this%ldos, this%lCurrArray, this%polarisability,&
-          & this%dEidE, this%dipoleMoment, this%eFieldScaling)
+          & this%dEidE, this%dipoleMoment, this%eFieldScaling, this%orbitalL)
     end if
     if (this%tWriteResultsTag) then
       call writeResultsTag(resultsTag, this%dftbEnergy(this%deltaDftb%iFinal), this%derivs,&
@@ -534,7 +534,7 @@ contains
           & this%tStress, this%totalStress, pDynMatrix, pDipDerivMatrix, this%tPeriodic,&
           & this%cellVol, this%tMulliken, this%qOutput, this%q0, this%taggedWriter, this%cm5Cont,&
           & this%polarisability, this%dEidE, this%dqOut, this%neFermi, this%dEfdE,&
-          & this%dipoleMoment, this%multipoleOut, this%eFieldScaling, this%reks)
+          & this%dipoleMoment, this%multipoleOut, this%eFieldScaling, this%reks, this%orbitalL)
     end if
     if (this%tWriteCosmoFile .and. allocated(this%solvation)) then
       call writeCosmoFile(env%stdOut, this%solvation, this%species0, this%speciesName, this%coord0,&
@@ -838,12 +838,8 @@ contains
       end if
     end if
 
-    ! For non-dual spin-orbit orbitalL is determined during getDensity() call above
-    if (this%tDualSpinOrbit) then
-      call getLDual(this%orbitalL, this%qiBlockOut, this%orb, this%species)
-    end if
-
     if (this%tMulliken .or. this%isHybridXc) then
+
       call getMullikenPopulation(env, this%rhoPrim, this%ints, this%orb, this%neighbourList,&
           & this%nNeighbourSk, this%img2CentCell, this%iSparseStart, this%qOutput,&
           & iRhoPrim=this%iRhoPrim, qBlock=this%qBlockOut, qiBlock=this%qiBlockOut,&
@@ -856,6 +852,11 @@ contains
         call qm2ud(this%nEl)
       end if
 
+    end if
+
+    ! For non-dual spin-orbit the orbitalL is determined during the getDensity() call instead
+    if (this%tDualSpinOrbit) then
+      call getLDual(this%orbitalL, this%qiBlockOut, this%orb, this%species)
     end if
 
   #:if WITH_TRANSPORT
