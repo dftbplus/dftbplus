@@ -73,7 +73,7 @@ module dftbp_dftbplus_parser
   use dftbp_md_tempprofile, only : identifyTempProfile, tempProfileTypes, TTempProfileInput
   use dftbp_md_thermostats, only : thermostatTypes, TThermostatInput
   use dftbp_md_xlbomd, only : TXlbomdInp
-#:if  WITH_POISSON
+#:if WITH_POISSON
   use dftbp_poisson_boundaryconditions, only : poissonBCsEnum, bcPoissonNames
 #:endif
   use dftbp_reks_reks, only : reksTypes
@@ -96,8 +96,9 @@ module dftbp_dftbplus_parser
   use dftbp_io_ipisocket, only : IPI_PROTOCOLS
 #:endif
 #:if WITH_TRANSPORT
-  use dftbp_transport_negfvars, only : ContactInfo, TElPh, TNEGFGreenDensInfo, TNEGFTunDos
+  use dftbp_transport_negfvars, only : ContactInfo, TElPh
 #:endif
+  use dftbp_transport_negfvars, only : TNEGFGreenDensInfo, TNEGFTunDos
   use dftbp_transport_negfvars, only : TTransPar
   implicit none (type, external)
 
@@ -204,34 +205,25 @@ contains
       call detailedError(child, "Please be patient... Dephasing feature will be available soon!")
     end if
 
-    ! electronic Hamiltonian
-    call getChildValue(root, "Hamiltonian", hamNode)
-    call readHamiltonian(env, hamNode, input%ctrl, input%geom, input%slako, input%transpar,&
-        & input%ginfo%greendens, input%poisson, errStatus)
-
   #:else
 
     if (associated(child)) then
       call detailedError(child, "Program has been compiled without transport enabled")
     end if
 
+  #:endif
+
     ! electronic Hamiltonian
     call getChildValue(root, "Hamiltonian", hamNode)
-    call readHamiltonian(env, hamNode, input%ctrl, input%geom, input%slako, input%poisson,&
-        & errStatus)
-
-  #:endif
+    call readHamiltonian(env, hamNode, input%ctrl, input%geom, input%slako, input%transpar,&
+        & input%ginfo%greendens, input%poisson, errStatus)
 
     if (errStatus%hasError()) then
       call error(errStatus%message)
     end if
 
     call getChildValue(root, "Driver", driverNode, "", child=child, allowEmptyValue=.true.)
-  #:if WITH_TRANSPORT
     call readDriver(env, driverNode, child, input%geom, input%ctrl, input%transpar)
-  #:else
-    call readDriver(env, driverNode, child, input%geom, input%ctrl)
-  #:endif
 
     tReadAnalysis = .true.
     call getChild(root, "ElectronDynamics", child=child, requested=.false.)
@@ -249,13 +241,11 @@ contains
       call getChildValue(root, "Analysis", placeholder, "", child=analysisNode, list=.true.,&
           & allowEmptyValue=.true., dontMarkProcessed=.true.)
 
-    #:if WITH_TRANSPORT
       call readAnalysis(env, analysisNode, input%ctrl, input%geom, input%slako%orb, input%transpar,&
           & input%ginfo%tundos)
 
+    #:if WITH_TRANSPORT
       call finalizeNegf(input)
-    #:else
-      call readAnalysis(env, analysisNode, input%ctrl, input%geom)
     #:endif
 
     end if
@@ -423,11 +413,7 @@ contains
 
 
   !> Read in driver properties
-#:if WITH_TRANSPORT
   subroutine readDriver(env, node, parent, geom, ctrl, transpar)
-#:else
-  subroutine readDriver(env, node, parent, geom, ctrl)
-#:endif
 
     !> Environment
     type(TEnvironment), intent(in) :: env
@@ -444,10 +430,8 @@ contains
     !> Control structure to be filled
     type(TControl), intent(inout) :: ctrl
 
-  #:if WITH_TRANSPORT
     !> Transport parameters
     type(TTransPar), intent(in) :: transpar
-  #:endif
 
     type(fnode), pointer :: child, child2, child3, value1, value2, field
 
@@ -471,11 +455,7 @@ contains
     ctrl%tForces = .false.
     ctrl%tSetFillingTemp = .false.
 
-    #:if WITH_TRANSPORT
-      atomsRange = atomicRange(transpar)
-    #:else
-      atomsRange = atomicRange()
-    #:endif
+    atomsRange = atomicRange(transpar)
 
     call localiseName(parent, "GeometryOptimization", "GeometryOptimisation")
     call getNodeName2(node, buffer)
@@ -784,14 +764,10 @@ contains
 
 
   !> Generates a string for the full range of atoms available for modifications
-#:if WITH_TRANSPORT
   function atomicRange(transpar)
 
     !> Transport parameters
     type(TTransPar), intent(in) :: transpar
-#:else
-  function atomicRange()
-#:endif
 
     !> Default range of atoms
     character(mc) :: atomicRange
@@ -1146,11 +1122,7 @@ contains
 
 
   !> Reads Hamiltonian
-#:if WITH_TRANSPORT
-  subroutine readHamiltonian(env, node, ctrl, geom, slako, tp, greendens, poisson, errStatus)
-#:else
-  subroutine readHamiltonian(env, node, ctrl, geom, slako, poisson, errStatus)
-#:endif
+  subroutine readHamiltonian(env, node, ctrl, geom, slako, transpar, greendens, poisson, errStatus)
 
     !> Environment
     type(TEnvironment), intent(in) :: env
@@ -1167,13 +1139,11 @@ contains
     !> Slater-Koster structure to be filled
     type(TSlater), intent(inout) :: slako
 
-  #:if WITH_TRANSPORT
     !> Transport parameters
-    type(TTransPar), intent(inout)  :: tp
+    type(TTransPar), intent(inout)  :: transpar
 
     !> Green's function paramenters
     type(TNEGFGreenDensInfo), intent(inout) :: greendens
-  #:endif
 
     !> Poisson solver paramenters
     type(TPoissonInfo), intent(inout) :: poisson
@@ -1187,18 +1157,10 @@ contains
     call getNodeName(node, buffer)
     select case (char(buffer))
     case ("dftb")
-  #:if WITH_TRANSPORT
-      call readDFTBHam(env, node, ctrl, geom, slako, tp, greendens, poisson, errStatus)
-  #:else
-      call readDFTBHam(env, node, ctrl, geom, slako, poisson, errStatus)
-  #:endif
+      call readDFTBHam(env, node, ctrl, geom, slako, transpar, greendens, poisson, errStatus)
       @:PROPAGATE_ERROR(errStatus)
     case ("xtb")
-  #:if WITH_TRANSPORT
-      call readXTBHam(env, node, ctrl, geom, tp, greendens, poisson, errStatus)
-  #:else
-      call readXTBHam(env, node, ctrl, geom, poisson, errStatus)
-  #:endif
+      call readXTBHam(env, node, ctrl, geom, transpar, greendens, poisson, errStatus)
       @:PROPAGATE_ERROR(errStatus)
     case default
       call detailedError(node, "Invalid Hamiltonian")
@@ -1217,11 +1179,7 @@ contains
 
 
   !> Reads DFTB-Hamiltonian
-#:if WITH_TRANSPORT
-  subroutine readDFTBHam(env, node, ctrl, geom, slako, tp, greendens, poisson, errStatus)
-#:else
-  subroutine readDFTBHam(env, node, ctrl, geom, slako, poisson, errStatus)
-#:endif
+  subroutine readDFTBHam(env, node, ctrl, geom, slako, transpar, greendens, poisson, errStatus)
 
     !> Environment
     type(TEnvironment), intent(in) :: env
@@ -1238,14 +1196,11 @@ contains
     !> Slater-Koster structure to be filled
     type(TSlater), intent(inout) :: slako
 
-  #:if WITH_TRANSPORT
     !> Transport parameters
-    type(TTransPar), intent(inout)  :: tp
+    type(TTransPar), intent(inout)  :: transpar
 
     !> Green's function paramenters
     type(TNEGFGreenDensInfo), intent(inout) :: greendens
-
-  #:endif
 
     !> Poisson solver paramenters
     type(TPoissonInfo), intent(inout) :: poisson
@@ -1505,21 +1460,22 @@ contains
     call readSpinOrbit(node, ctrl, geom, slako%orb)
 
     ! Electronic solver
+    call readSolver(node, ctrl, geom, transpar, greendens, poisson, env%stdOut)
   #:if WITH_TRANSPORT
-    call readSolver(node, ctrl, geom, tp, greendens, poisson, env%stdOut)
 
-    if (tp%taskUpload) then
+    if (transpar%taskUpload) then
       ! Initialise variable, but unused
       ctrl%nrChrg =  0.0_dp
     else
       ! Charge
       call getChildValue(node, "Charge", ctrl%nrChrg, 0.0_dp)
     end if
+
   #:else
-    call readSolver(node, ctrl, geom, poisson, env%stdOut)
 
     ! Charge
     call getChildValue(node, "Charge", ctrl%nrChrg, 0.0_dp)
+
   #:endif
 
     ! K-Points
@@ -1681,11 +1637,7 @@ contains
     end if
 
     if (ctrl%tSCC) then
-    #:if WITH_TRANSPORT
-      call readElectrostatics(node, ctrl, geom, tp, poisson)
-    #:else
-      call readElectrostatics(node, ctrl, geom, poisson)
-    #:endif
+      call readElectrostatics(node, ctrl, geom, transpar, poisson)
     end if
 
     ! Multipole expansion
@@ -1757,11 +1709,7 @@ contains
 
 
   !> Reads xTB-Hamiltonian
-#:if WITH_TRANSPORT
-  subroutine readXTBHam(env, node, ctrl, geom, tp, greendens, poisson, errStatus)
-#:else
-  subroutine readXTBHam(env, node, ctrl, geom, poisson, errStatus)
-#:endif
+  subroutine readXTBHam(env, node, ctrl, geom, transpar, greendens, poisson, errStatus)
 
     !> Environment
     type(TEnvironment), intent(in) :: env
@@ -1775,14 +1723,11 @@ contains
     !> Atomic geometry of the system, including atomic species information
     type(TGeometry), intent(in) :: geom
 
-  #:if WITH_TRANSPORT
     !> Transport parameters
-    type(TTransPar), intent(inout)  :: tp
+    type(TTransPar), intent(inout) :: transpar
 
     !> Green's function paramenters
     type(TNEGFGreenDensInfo), intent(inout) :: greendens
-
-  #:endif
 
     !> Poisson solver paramenters
     type(TPoissonInfo), intent(inout) :: poisson
@@ -1880,10 +1825,9 @@ contains
     call readSpinOrbit(node, ctrl, geom, orb)
 
     ! Electronic solver
+    call readSolver(node, ctrl, geom, transpar, greendens, poisson, env%stdOut)
   #:if WITH_TRANSPORT
-    call readSolver(node, ctrl, geom, tp, greendens, poisson, env%stdOut)
-
-    if (tp%taskUpload) then
+    if (transpar%taskUpload) then
       ! Initialise, but unused
       ctrl%nrChrg =  0.0_dp
     else
@@ -1891,8 +1835,6 @@ contains
       call getChildValue(node, "Charge", ctrl%nrChrg, 0.0_dp)
     end if
   #:else
-    call readSolver(node, ctrl, geom, poisson, env%stdOut)
-
     ! Charge
     call getChildValue(node, "Charge", ctrl%nrChrg, 0.0_dp)
   #:endif
@@ -1923,11 +1865,7 @@ contains
       call error("Lattice optimisation only applies for periodic structures.")
     end if
 
-  #:if WITH_TRANSPORT
-    call readElectrostatics(node, ctrl, geom, tp, poisson)
-  #:else
-    call readElectrostatics(node, ctrl, geom, poisson)
-  #:endif
+    call readElectrostatics(node, ctrl, geom, transpar, poisson)
 
     ! Third order stuff
     ctrl%t3rd = .true.
@@ -2152,11 +2090,8 @@ contains
   end subroutine setupOrbitals
 
 
-#:if WITH_TRANSPORT
-  subroutine readElectrostatics(node, ctrl, geom, tp, poisson)
-#:else
-  subroutine readElectrostatics(node, ctrl, geom, poisson)
-#:endif
+  !> Read setting for electrostatic boundary conditions
+  subroutine readElectrostatics(node, ctrl, geom, transpar, poisson)
 
     !> Node to get the information from
     type(fnode), pointer :: node
@@ -2167,10 +2102,8 @@ contains
     !> Atomic geometry of the system, including atomic species information
     type(TGeometry), intent(in) :: geom
 
-  #:if WITH_TRANSPORT
     !> Transport parameters
-    type(TTransPar), intent(inout)  :: tp
-  #:endif
+    type(TTransPar), intent(inout)  :: transpar
 
     !> Poisson solver paramenters
     type(TPoissonInfo), intent(inout) :: poisson
@@ -2188,7 +2121,7 @@ contains
 
     case ("gammafunctional")
     #:if WITH_TRANSPORT
-      if (tp%taskUpload .and. ctrl%tSCC) then
+      if (transpar%taskUpload .and. ctrl%tSCC) then
         call detailedError(value1, "GammaFunctional not available, if you upload contacts in an SCC&
             & calculation.")
       end if
@@ -2201,11 +2134,7 @@ contains
       end if
       #:block REQUIRES_COMPONENT('Poisson-solver', WITH_POISSON)
         ctrl%tPoisson = .true.
-        #:if WITH_TRANSPORT
-          call readPoisson(value1, poisson, geom%tPeriodic, tp, geom%latVecs)
-        #:else
-          call readPoisson(value1, poisson, geom%tPeriodic, geom%latVecs)
-        #:endif
+        call readPoisson(value1, poisson, geom%tPeriodic, transpar, geom%latVecs)
       #:endblock
 
     case default
@@ -2710,12 +2639,8 @@ contains
   end subroutine readFilling
 
 
-  !> Electronic Solver
-#:if WITH_TRANSPORT
-  subroutine readSolver(node, ctrl, geom, tp, greendens, poisson, output)
-#:else
-  subroutine readSolver(node, ctrl, geom, poisson, output)
-#:endif
+  !> Electronic Solver settings
+  subroutine readSolver(node, ctrl, geom, transpar, greendens, poisson, output)
 
     !> Relevant node in input tree
     type(fnode), pointer :: node
@@ -2726,14 +2651,11 @@ contains
     !> Atomic geometry of the system, including atomic species information
     type(TGeometry), intent(in) :: geom
 
-  #:if WITH_TRANSPORT
     !> Transport parameters
-    type(TTransPar), intent(inout)  :: tp
+    type(TTransPar), intent(inout) :: transpar
 
     !> Green's function paramenters
     type(TNEGFGreenDensInfo), intent(inout) :: greendens
-
-  #:endif
 
     !> Poisson solver paramenters
     type(TPoissonInfo), intent(inout) :: poisson
@@ -2890,18 +2812,18 @@ contains
       ctrl%solver%isolver = electronicSolverTypes%GF
       ! need electronic temperature to be read for this solver:
       call readElectronicFilling(node, ctrl, geom, output)
-      if (tp%defined .and. .not.tp%taskUpload) then
+      if (transpar%defined .and. .not.transpar%taskUpload) then
         call detailederror(node, "greensfunction solver cannot be used "// &
             &  "when task = contactHamiltonian")
       end if
-      call readGreensFunction(value1, greendens, tp, ctrl%tempElec)
+      call readGreensFunction(value1, greendens, transpar, ctrl%tempElec)
       ! fixEf also avoids checks of total charge later on in the run
       ctrl%tFixEf = .true.
     case ("transportonly")
-      if (tp%defined .and. .not.tp%taskUpload) then
+      if (transpar%defined .and. .not.transpar%taskUpload) then
         call detailederror(node, "transportonly cannot be used when task = contactHamiltonian")
       end if
-      call readGreensFunction(value1, greendens, tp, ctrl%tempElec)
+      call readGreensFunction(value1, greendens, transpar, ctrl%tempElec)
       ctrl%solver%isolver = electronicSolverTypes%OnlyTransport
       ctrl%tFixEf = .true.
   #:endif
@@ -2944,7 +2866,7 @@ contains
 
   #:if WITH_TRANSPORT
     if (all(ctrl%solver%isolver /= [electronicSolverTypes%GF,electronicSolverTypes%OnlyTransport])&
-        & .and. tp%taskUpload) then
+        & .and. transpar%taskUpload) then
       call detailedError(value1, "Eigensolver incompatible with transport calculation&
           & (GreensFunction or TransportOnly required)")
     end if
@@ -5361,11 +5283,7 @@ contains
 
 
   !> Reads the analysis block
-#:if WITH_TRANSPORT
   subroutine readAnalysis(env, node, ctrl, geom, orb, transpar, tundos)
-#:else
-  subroutine readAnalysis(env, node, ctrl, geom)
-#:endif
 
     !> Environment
     type(TEnvironment), intent(in) :: env
@@ -5379,7 +5297,6 @@ contains
     !> Atomic geometry of the system, including atomic species information
     type(TGeometry), intent(in) :: geom
 
-  #:if WITH_TRANSPORT
     !> Orbital
     type(TOrbitals), intent(in), allocatable :: orb
 
@@ -5388,7 +5305,6 @@ contains
 
     !> Tunneling and DOS parameters
     type(TNEGFTunDos), intent(inout) :: tundos
-  #:endif
 
     type(fnode), pointer :: val, child, child2, child3, child4
     type(fnodeList), pointer :: children
@@ -5405,11 +5321,7 @@ contains
     ! Default range of atoms to move (may be adjusted if contacts present)
     character(mc) :: atomsRange
 
-    #:if WITH_TRANSPORT
-      atomsRange = atomicRange(transpar)
-    #:else
-      atomsRange = atomicRange()
-    #:endif
+    atomsRange = atomicRange(transpar)
 
     tHaveEigenDecomposition = providesEigenvalues(ctrl%solver%isolver)
     tHaveDensityMatrix = ctrl%solver%isolver /= electronicSolverTypes%OnlyTransport
@@ -6552,6 +6464,7 @@ contains
 
 
 #:if WITH_TRANSPORT
+
   !> Read geometry information for transport calculation
   subroutine readTransportGeometry(env, root, geom, transpar)
 
@@ -6903,18 +6816,15 @@ contains
         greendens%nP(3) = defvalue
       end if
 
-  end subroutine readGreensFunction
+    end subroutine readGreensFunction
+
 #:endif
 
 
 #:if WITH_POISSON
 
-  !> Read in Poisson related data
-#:if WITH_TRANSPORT
-  subroutine readPoisson(pNode, poisson, tPeriodic, transpar, latVecs)
-#:else
-  subroutine readPoisson(pNode, poisson, tPeriodic, latVecs)
-#:endif
+    !> Read in Poisson related data
+    subroutine readPoisson(pNode, poisson, tPeriodic, transpar, latVecs)
 
     !> Input tree
     type(fnode), pointer :: pNode, pNode2
@@ -6925,10 +6835,8 @@ contains
     !> Is this a periodic calculation
     logical, intent(in) :: tPeriodic
 
-  #:if WITH_TRANSPORT
     !> Parameters of the transport calculation
     type(TTransPar), intent(inout) :: transpar
-  #:endif
 
     !> Lattice vectors if periodic
     real(dp), allocatable, intent(in) :: latVecs(:,:)
@@ -6937,10 +6845,7 @@ contains
     type(string) :: buffer, modifier
     real(dp) :: denstol, gatelength_l
     logical :: needsPoissonBox
-
-  #:if WITH_TRANSPORT
     integer :: ii
-  #:endif
 
     poisson%defined = .true.
     needsPoissonBox = .not. tPeriodic
@@ -7255,6 +7160,7 @@ contains
 
 
 #:if WITH_TRANSPORT
+
   !> Correctness checking of atom ranges and returning contact vector and direction.
   subroutine getContactVector(env, atomrange, geom, id, name, pContact, contactLayerTol,&
       & contactVec, contactDir)
