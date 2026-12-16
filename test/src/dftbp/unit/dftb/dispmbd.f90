@@ -75,7 +75,7 @@ contains
     referencePressure = -(energies(2) - energies(1)) / (lengths(2)**3 - lengths(1)**3)
     call check(abs(referencePressure) > 1.0e-12_dp,&
         & msg="Expected nonzero finite-difference pressure")
-    call check(is_close(pressure, referencePressure, rtol=1.0e-4_dp, atol=0.0_dp),&
+    call check(is_close(pressure, referencePressure, rtol=1.0e-6_dp, atol=0.0_dp),&
         & msg="MBD pressure after changing the cell volume")
 
   end subroutine testPressureAfterCellUpdate
