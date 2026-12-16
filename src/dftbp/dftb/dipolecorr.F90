@@ -13,7 +13,7 @@ module dftbp_dftb_dipolecorr
   use dftbp_common_accuracy, only : dp, elecTolMax
   use dftbp_common_constants, only : pi
   use dftbp_common_status, only : TStatus
-  use dftbp_math_simplealgebra, only : determinant33
+  use dftbp_geometry_simplegeometry, only : volume
   implicit none (type, external)
 
   private
@@ -127,7 +127,7 @@ contains
     call ensureCorrRequirements(this, errStatus, latvecs=latVecs)
     @:PROPAGATE_ERROR(errStatus)
     this%cellHeight_ = latVecs(this%iNormalComp, this%iNormalVec)
-    this%cellVol_ = abs(determinant33(latVecs))
+    this%cellVol_ = volume(latVecs)
 
   end subroutine TDipoleCorr_updateLatVecs
 

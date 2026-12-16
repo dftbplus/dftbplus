@@ -14,10 +14,11 @@ module test_dftb_coulomb
   use dftbp_common_environment, only : TEnvironment
   use dftbp_common_status, only : TStatus
   use dftbp_geometry_boundarycond, only : boundaryCondsEnum, TBoundaryConds
+  use dftbp_geometry_simplegeometry, only : volume
   use dftbp_dftb_coulomb, only : TCoulombInput, TCoulomb, TCoulomb_init
   use dftbp_dftb_periodic, only : getCellTranslations, TNeighbourList, TNeighbourlist_init,&
       & updateNeighbourListAndSpecies
-  use dftbp_math_simplealgebra, only : invert33, determinant33
+  use dftbp_math_simplealgebra, only : invert33
   use dftbp_type_commontypes, only : TOrbitals
   $:FORTUNO_SERIAL_IMPORTS()
   implicit none (type, external)
@@ -157,7 +158,7 @@ contains
     call invert33(invLatVecs)
     invLatVecs(:,:) = transpose(invLatVecs)
     recVecs(:,:) = 2.0_dp * pi * invLatVecs
-    vol = abs(determinant33(latVecs))
+    vol = volume(latVecs)
     write(*,*)'Volume', vol
 
     call TCoulomb_init(coulomb, input, env, nAtom)

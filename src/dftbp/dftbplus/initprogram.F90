@@ -105,7 +105,7 @@ module dftbp_dftbplus_initprogram
   use dftbp_math_duplicate, only : isRepeated
   use dftbp_math_randomgenpool, only : init, TRandomGenPool
   use dftbp_math_ranlux, only : getRandom, TRanlux
-  use dftbp_math_simplealgebra, only : determinant33, diagonal, invert33
+  use dftbp_math_simplealgebra, only : diagonal, invert33
   use dftbp_math_summation, only : kahanSum
   use dftbp_md_thermostats, only : createThermostat, thermostatTypes, TThermostat
   use dftbp_md_mdcommon, only : init, TMDCommon, TMDOutput

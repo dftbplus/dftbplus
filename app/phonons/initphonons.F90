@@ -21,6 +21,7 @@ module phonons_initphonons
       & TNeighbourList, TNeighbourlist_init, updateNeighbourList
   use dftbp_extlibs_xmlf90, only : assignment(=), char, destroyNodeList, fnode, fnodelist,&
       & getItem1, getLength, getNodeName, string, textNodeName
+  use dftbp_geometry_simplegeometry, only : volume
   use dftbp_io_charmanip, only : i2c, newline, tolower, unquote
   use dftbp_io_hsdparser, only : dumpHSD, parseHSD
   use dftbp_io_hsdutils, only : detailedError, getChild, getChildren, getChildValue,&
@@ -28,7 +29,6 @@ module phonons_initphonons
   use dftbp_io_hsdutils2, only : convertUnitHsd, setUnprocessed, warnUnprocessedNodes
   use dftbp_io_message, only : error
   use dftbp_io_tokenreader, only : getNextToken
-  use dftbp_math_simplealgebra, only : determinant33
   use dftbp_transport_negfvars, only : ContactInfo, TNEGFtundos, TTransPar
   use dftbp_type_linkedlist, only : append, asArray, asVector, destruct, get, init, len,&
       & TListCharLc, TListInt, TListIntR1, TListReal, TListRealR1, TListString
@@ -854,7 +854,7 @@ contains
               &SupercellFolding scheme is used.")
         end if
         call getChildValue(value1, "", coeffsAndShifts)
-        if (abs(determinant33(coeffsAndShifts(:,1:3))) - 1.0_dp < -1e-6_dp) then
+        if (volume(coeffsAndShifts(:,1:3)) - 1.0_dp < -1e-6_dp) then
           call detailedError(value1, "Determinant of the supercell matrix must &
               &be greater than 1")
         end if

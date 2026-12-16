@@ -32,7 +32,8 @@ module dftbp_dftb_dispslaterkirkw
       & getOptimalEta
   use dftbp_dftb_dispiface, only : TDispersionIface
   use dftbp_dftb_periodic, only : getLatticePoints, getNrOfNeighboursForAll, TNeighbourList
-  use dftbp_math_simplealgebra, only : determinant33, invert33
+  use dftbp_geometry_simplegeometry, only : volume
+  use dftbp_math_simplealgebra, only : invert33
   implicit none (type, external)
 
   private
@@ -191,7 +192,7 @@ contains
 
     this%tPeriodic = present(latVecs)
     if (this%tPeriodic) then
-      this%vol = abs(determinant33(latVecs))
+      this%vol = volume(latVecs)
       invRecVecs(:,:) = latVecs / (2.0_dp * pi)
       recVecs(:,:) = transpose(invRecVecs)
       call invert33(recVecs)
@@ -287,7 +288,7 @@ contains
     real(dp) :: recVecs(3, 3), invRecVecs(3, 3)
     real(dp) :: c6sum
 
-    this%vol = abs(determinant33(latVecs))
+    this%vol = volume(latVecs)
     invRecVecs(:,:) = latVecs / (2.0_dp * pi)
     recVecs(:,:) = transpose(invRecVecs)
     call invert33(recVecs)

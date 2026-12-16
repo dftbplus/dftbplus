@@ -42,7 +42,11 @@ contains
 
 
   !> Signed determinant of a 3x3 matrix
+#:if DEBUG > 0
   function determinant33(matrix)
+#:else
+  pure function determinant33(matrix)
+#:endif
 
     !> The matrix for which to calculate the determinant.
     real(dp), intent(in) :: matrix(:,:)
@@ -67,7 +71,11 @@ contains
 
 
   !> Derivative of determinant of a 3x3 matrix with respect to the values of the matrix elements
+#:if DEBUG > 0
   subroutine derivDeterminant33(deriv,matrix)
+#:else
+  pure subroutine derivDeterminant33(deriv,matrix)
+#:endif
 
     !> derivative of the determinant
     real(dp), intent(out) :: deriv(:, :)

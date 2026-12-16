@@ -18,6 +18,7 @@ module dftbp_solvation_born
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_charges, only : getSummedCharges
   use dftbp_dftb_periodic, only : getNrOfNeighboursForAll, TNeighbourList
+  use dftbp_geometry_simplegeometry, only : volume
   use dftbp_math_blasroutines, only : gemv, hemv
   use dftbp_math_simplealgebra, only : determinant33
   use dftbp_solvation_cm5, only : TChargeModel5, TChargeModel5_init, TCM5Input
@@ -434,7 +435,7 @@ contains
       call this%sasaCont%updateLatVecs(latVecs)
     end if
 
-    this%volume = abs(determinant33(latVecs))
+    this%volume = volume(latVecs)
     this%latVecs(:,:) = latVecs
 
     if (allocated(this%cm5)) then

@@ -13,11 +13,12 @@ module dftbp_geometry_boundarycond
   use dftbp_common_accuracy, only : dp
   use dftbp_common_constants, only : pi
   use dftbp_common_status, only : TStatus
+  use dftbp_geometry_simplegeometry, only : volume
   use dftbp_math_angmomentum, only : rotateZ
   use dftbp_math_lapackroutines, only : gesv
   use dftbp_math_matrixops, only : pseudoInv
   use dftbp_math_quaternions, only : rotate3
-  use dftbp_math_simplealgebra, only : invert33, determinant33
+  use dftbp_math_simplealgebra, only : invert33
   use dftbp_type_commontypes, only : TOrbitals
   implicit none (type, external)
 
@@ -429,8 +430,8 @@ contains
         call invert33(invLatVecs)
         invLatVecs(:,:) = transpose(invLatVecs)
         recVecs(:,:) = 2.0_dp * pi * invLatVecs
-        cellVol = abs(determinant33(latVecs))
-        recCellVol = abs(determinant33(recVecs))
+        cellVol = volume(latVecs)
+        recCellVol = volume(recVecs)
       end if
     end select
 

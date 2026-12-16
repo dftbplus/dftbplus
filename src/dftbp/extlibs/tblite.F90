@@ -32,8 +32,8 @@ module dftbp_extlibs_tblite
   use dftbp_dftb_energytypes, only : TEnergies
   use dftbp_dftb_periodic, only : TNeighbourList
   use dftbp_io_message, only : error
+  use dftbp_geometry_simplegeometry, only : volume
   use dftbp_math_blasroutines, only : gemv
-  use dftbp_math_simplealgebra, only : determinant33
   use dftbp_type_commontypes, only : TOrbitals
   use dftbp_type_integral, only : TIntegral
 #:if WITH_TBLITE
@@ -682,7 +682,7 @@ contains
     real(dp), intent(out) :: stress(:,:)
 
   #:if WITH_TBLITE
-    stress(:, :) = -this%sigma / abs(determinant33(this%mol%lattice))
+    stress(:, :) = -this%sigma / volume(this%mol%lattice)
   #:else
     call notImplementedError
   #:endif
