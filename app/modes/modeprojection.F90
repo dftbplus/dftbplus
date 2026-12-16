@@ -11,7 +11,7 @@
 module modes_modeprojection
   use dftbp_common_accuracy, only : dp
   use dftbp_io_message, only : warning
-  use dftbp_geometry_projectvectors, only : getCentreOfMass, getPrincipleAxes
+  use dftbp_geometry_simplegeometry, only : getCentreOfMass, getPrincipleAxes
   use dftbp_math_blasroutines, only : herk
   use dftbp_math_matrixops, only : adjointLowerTriangle, makeSimilarityTrans
   use dftbp_math_simplealgebra, only : cross3

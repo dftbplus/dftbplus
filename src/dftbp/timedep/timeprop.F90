@@ -51,13 +51,14 @@ module dftbp_timedep_timeprop
   use dftbp_elecsolvers_elecsolvers, only : TElectronicSolver
   use dftbp_extlibs_blas, only : zcopy
   use dftbp_extlibs_tblite, only : TTBLite
+  use dftbp_geometry_simplegeometry, only : volume
   use dftbp_io_message, only : warning
   use dftbp_io_taggedoutput, only : tagLabels, TTaggedWriter
   use dftbp_math_blasroutines, only : gemm, her2k
   use dftbp_math_lapackroutines, only : gesv
   use dftbp_math_matrixops, only : adjointLowerTriangle
   use dftbp_math_ranlux, only : TRanlux
-  use dftbp_math_simplealgebra, only : determinant33, invert33
+  use dftbp_math_simplealgebra, only : invert33
   use dftbp_md_notherm, only : TNoTherm, TNoTherm_init
   use dftbp_md_mdcommon, only : TMDCommon, init
   use dftbp_md_mdintegrator, only : init, next, reset, state, TMDIntegrator
@@ -4261,7 +4262,7 @@ contains
 
     real(dp) :: cellVol, recVecs(3,3), recVecs2p(3,3)
 
-    cellVol = abs(determinant33(this%latVec))
+    cellVol = volume(this%latVec)
     recVecs2p(:,:) = this%latVec
     call invert33(recVecs2p)
     recVecs2p = transpose(recVecs2p)

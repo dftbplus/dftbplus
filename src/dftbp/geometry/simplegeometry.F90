@@ -8,15 +8,16 @@
 #:include 'common.fypp'
 
 
-!> Contains routines for projecting out components of vectors attached to multiple atoms
-module dftbp_geometry_projectvectors
+!> Contains routines for geometric operations
+module dftbp_geometry_simplegeometry
   use dftbp_common_accuracy, only : dp
   use dftbp_math_eigensolver, only : heev
   use dftbp_math_matrixops, only : adjointLowerTriangle
+  use dftbp_math_simplealgebra, only : determinant33
   implicit none (type, external)
 
   private
-  public :: getCentreOfMass, getPrincipleAxes
+  public :: getCentreOfMass, getPrincipleAxes, volume
 
 
 contains
@@ -98,4 +99,22 @@ contains
 
   end subroutine getPrincipleAxes
 
-end module dftbp_geometry_projectvectors
+
+  !> Calculate the unsigned volume of a 3D cell
+#:if DEBUG > 0
+  function volume(vectors)
+#:else
+  pure function volume(vectors)
+#:endif
+
+    !> Cell vectors
+    real(dp), intent(in) :: vectors(:,:)
+
+    !> Volume
+    real(dp) :: volume
+
+    volume = abs(determinant33(vectors))
+
+  end function volume
+
+end module dftbp_geometry_simplegeometry

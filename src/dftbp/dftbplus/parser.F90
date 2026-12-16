@@ -50,6 +50,7 @@ module dftbp_dftbplus_parser
   use dftbp_math_duplicate, only : isRepeated
   use dftbp_dftbplus_oldcompat, only : convertOldHSD, minVersion, parserVersion, versionMaps
   use dftbp_dftbplus_specieslist, only : readSpeciesList
+  use dftbp_geometry_simplegeometry, only : volume
   use dftbp_elecsolvers_elecsolvers, only : electronicSolverTypes, providesEigenvalues
   use dftbp_extlibs_arpack, only : withArpack
   use dftbp_extlibs_elpa, only : withElpa
@@ -68,7 +69,7 @@ module dftbp_dftbplus_parser
   use dftbp_io_hsdutils2, only : convertUnitHsd, getNodeName2, localiseName, setUnprocessed,&
       & splitModifier
   use dftbp_io_message, only : error, warning
-  use dftbp_math_simplealgebra, only : cross3, determinant33, diagonal
+  use dftbp_math_simplealgebra, only : cross3, diagonal
   use dftbp_md_tempprofile, only : identifyTempProfile, tempProfileTypes, TTempProfileInput
   use dftbp_md_thermostats, only : thermostatTypes, TThermostatInput
   use dftbp_md_xlbomd, only : TXlbomdInp
@@ -3127,7 +3128,7 @@ contains
         call detailedError(child, "No modifier is allowed, if the SupercellFolding scheme is used.")
       end if
       call getChildValue(value1, "", coeffsAndShifts)
-      if (abs(determinant33(coeffsAndShifts(:,1:3))) - 1.0_dp < -1e-06_dp) then
+      if (volume(coeffsAndShifts(:,1:3)) - 1.0_dp < -1e-06_dp) then
         call detailedError(value1, "Determinant of the supercell matrix must be greater than 1")
       end if
       if (any(abs(modulo(coeffsAndShifts(:,1:3) + 0.5_dp, 1.0_dp) - 0.5_dp)&
@@ -8188,7 +8189,7 @@ contains
     if (.not.(char(modifier) == "F" .or. char(modifier) == "f") .or. .not.tPeriodic) then
       r33Tmp = reshape([1,0,0,0,1,0,0,0,1],[3,3])
       call getChildValue(node, "Directions", axes_, r33Tmp, child=child)
-      if (abs(determinant33(axes_)) < epsilon(1.0_dp)) then
+      if (volume(axes_) < epsilon(1.0_dp)) then
         call detailedError(child, "Dependent axis directions")
       end if
       do ii = 1, 3

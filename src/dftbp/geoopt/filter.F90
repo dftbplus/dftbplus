@@ -11,7 +11,8 @@
 !> a common gradient vector and the apply the resulting displacement to a geometry.
 module dftbp_geoopt_filter
   use dftbp_common_accuracy, only : dp
-  use dftbp_math_simplealgebra, only : determinant33, invert33
+  use dftbp_geometry_simplegeometry, only : volume
+  use dftbp_math_simplealgebra, only : invert33
   implicit none (type, external)
   private
   public :: TFilter, TFilterInput, TFilter_init
@@ -203,7 +204,7 @@ contains
     else
       deriv(:size(gradient)) = reshape(gradient, [size(gradient)])
       if (this%lattice) then
-        vol = abs(determinant33(latVec))
+        vol = volume(latVec)
         sigma(:, :) = -vol*stress - matmul(gradient, transpose(coord0))
         mask(:, :) = .not.(spread(this%fixLength, 1, 3) .and. spread(this%fixLength, 2, 3))
         if (this%fixAngles) mask = mask .and. diagonal

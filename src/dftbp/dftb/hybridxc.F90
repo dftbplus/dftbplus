@@ -27,9 +27,9 @@ module dftbp_dftb_hybridxc
   use dftbp_dftb_slakocont, only : TSlakoCont
   use dftbp_dftb_sparse2dense, only : getUnpackedOverlapPrime_kpts, getUnpackedOverlapPrime_real,&
       & unpackHS
+  use dftbp_geometry_simplegeometry, only : volume
   use dftbp_math_blasroutines, only : gemm, hemm, symm
   use dftbp_math_matrixops, only : adjointLowerTriangle
-  use dftbp_math_simplealgebra, only : determinant33
   use dftbp_math_sorting, only : heap_sort, index_heap_sort
   use dftbp_math_wignerseitz, only : generateWignerSeitzGrid
   use dftbp_type_commontypes, only : TOrbitals, TParallelKS
@@ -705,7 +705,7 @@ contains
 
     coeffs => supercellFoldingMatrix(:, 1:3)
 
-    if (abs(determinant33(coeffs)) - 1.0_dp < -1e-06_dp) then
+    if (volume(coeffs) - 1.0_dp < -1e-06_dp) then
       @:RAISE_ERROR(errStatus, -1, "Determinant of the supercell matrix must be greater than 1.")
     end if
 

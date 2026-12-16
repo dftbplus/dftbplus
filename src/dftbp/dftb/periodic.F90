@@ -17,6 +17,7 @@ module dftbp_dftb_periodic
   use dftbp_common_schedule, only : assembleChunks, distributeRangeInChunks, getChunkRanges
   use dftbp_common_status, only : TStatus
   use dftbp_geometry_boundarycond, only : zAxis, TBoundaryConds
+  use dftbp_geometry_simplegeometry, only : volume
 #:if WITH_MPI
   use dftbp_extlibs_mpifx, only : MPI_LOR, MPI_MAX, mpifx_allgather, mpifx_allreduceip,&
       & MPIFX_SIZE_T, mpifx_win
@@ -24,7 +25,7 @@ module dftbp_dftb_periodic
   use dftbp_io_message, only : error, warning
   use dftbp_math_binarysearch, only : search_asc_real_geq
   use dftbp_math_quaternions, only : rotate3
-  use dftbp_math_simplealgebra, only : determinant33, invert33
+  use dftbp_math_simplealgebra, only : invert33
   use dftbp_math_sorting, only : index_heap_sort, merge_multikey
   use dftbp_type_latpointiter, only : TLatPointIter, TLatPointIter_init
   use dftbp_type_linkedlist, only : append, asArray, destruct, init, len, TListRealR1
@@ -1232,7 +1233,7 @@ contains
     end do
 
     nAllKPoint = len(lr1)
-    if (abs(real(nAllKPoint,dp) - abs(determinant33(coeffs))) > tol) then
+    if (abs(real(nAllKPoint,dp) - volume(coeffs)) > tol) then
       call error("Monkhorst-Pack routine failed to find all K-points.")
     end if
 

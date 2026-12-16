@@ -22,8 +22,8 @@ module dftbp_dftb_dispdftd4
   use dftbp_dftb_dispiface, only : TDispersionIface
   use dftbp_dftb_encharges, only : init_ => init, TEeqCont
   use dftbp_dftb_periodic, only : getNrOfNeighboursForAll, TNeighbourList
+  use dftbp_geometry_simplegeometry, only : volume
   use dftbp_math_blasroutines, only : gemv
-  use dftbp_math_simplealgebra, only : determinant33
   use dftbp_type_commontypes, only : TOrbitals
   implicit none (type, external)
 
@@ -301,7 +301,7 @@ contains
     @:ASSERT(all(shape(latvecs) == shape(this%latvecs)))
 
     this%latVecs = latVecs
-    this%vol = abs(determinant33(latVecs))
+    this%vol = volume(latVecs)
 
     if (allocated(this%eeqCont)) then
       call this%eeqCont%updateLatVecs(latVecs)

@@ -19,7 +19,7 @@ module dftbp_dftb_dispmbd
   use dftbp_dftb_dispiface, only : TDispersionIface
   use dftbp_dftb_periodic, only : TNeighbourList
   use dftbp_extlibs_mbd, only : mbd_calc_t, TDispMbdInp
-  use dftbp_math_simplealgebra, only : determinant33
+  use dftbp_geometry_simplegeometry, only : volume
   use dftbp_type_commontypes, only : TOrbitals
   use dftbp_type_typegeometry, only : TGeometry
   implicit none (type, external)
@@ -128,7 +128,7 @@ contains
       this%isPostHoc = .true.
     end if
     if (allocated(inp%lattice_vectors)) then
-      this%cellVol = abs(determinant33(inp%lattice_vectors))
+      this%cellVol = volume(inp%lattice_vectors)
     end if
     allocate (this%izp(size(geom%speciesNames)))
     do iSp = 1, size(geom%speciesNames)

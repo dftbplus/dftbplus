@@ -17,8 +17,8 @@ module dftbp_solvation_sasa
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_periodic, only : getNrOfNeighboursForAll, TNeighbourList
   use dftbp_extlibs_lebedev, only : getAngGrid, gridSize
+  use dftbp_geometry_simplegeometry, only : volume
   use dftbp_math_blasroutines, only : gemv
-  use dftbp_math_simplealgebra, only : determinant33
   use dftbp_solvation_solvation, only : TSolvation
   use dftbp_type_commontypes, only : TOrbitals
   implicit none (type, external)
@@ -331,7 +331,7 @@ contains
     @:ASSERT(this%tPeriodic)
     @:ASSERT(all(shape(latvecs) == shape(this%latvecs)))
 
-    this%volume = abs(determinant33(latVecs))
+    this%volume = volume(latVecs)
     this%latVecs(:,:) = latVecs
 
     this%tCoordsUpdated = .false.

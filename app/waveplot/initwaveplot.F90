@@ -32,7 +32,7 @@ module waveplot_initwaveplot
   use dftbp_io_hsdutils2, only : convertUnitHsd, readHSDAsXML, localiseName, warnUnprocessedNodes
   use dftbp_io_message, only : error, warning
   use dftbp_io_xmlutils, only : removeChildNodes
-  use dftbp_math_simplealgebra, only : determinant33
+  use dftbp_geometry_simplegeometry, only : volume
   use dftbp_type_linkedlist, only : append, asArray, destruct, init, len, TListIntR1, TListReal
   use dftbp_type_typegeometryhsd, only : readTGeometryGen, readTGeometryHSD, readTGeometryVasp,&
       & readTGeometryXyz, TGeometry, writeTGeometryHSD
@@ -361,7 +361,7 @@ contains
     else
       this%opt%gridOrigin(:) = this%opt%origin(:)
     end if
-    this%loc%gridVol = abs(determinant33(this%loc%gridVec))
+    this%loc%gridVol = volume(this%loc%gridVec)
 
     write(env%stdOut, "(A)") "Doing initialisation"
 
@@ -706,7 +706,7 @@ contains
       ! Those nodes are part of an explicit specification -> explitic specif
       call getChildValue(subnode, "Box", this%opt%boxVecs, modifier=modifier, child=field)
       call convertUnitHsd(char(modifier), lengthUnits, field, this%opt%boxVecs)
-      if (abs(determinant33(this%opt%boxVecs)) < 1e-08_dp) then
+      if (volume(this%opt%boxVecs) < 1e-08_dp) then
         call detailedError(field, "Vectors are linearly dependent")
       end if
       call getChildValue(subnode, "Origin", this%opt%origin, modifier=modifier, child=field)

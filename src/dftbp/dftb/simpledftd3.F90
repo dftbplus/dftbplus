@@ -19,8 +19,8 @@ module dftbp_dftb_simpledftd3
   use dftbp_dftb_dftd3param, only : init, TDftD3Ref
   use dftbp_dftb_dispiface, only : TDispersionIface
   use dftbp_dftb_periodic, only : getNrOfNeighboursForAll, TNeighbourList
+  use dftbp_geometry_simplegeometry, only : volume
   use dftbp_math_blasroutines, only : gemv
-  use dftbp_math_simplealgebra, only : determinant33
   implicit none (type, external)
 
   private
@@ -249,7 +249,7 @@ contains
     @:ASSERT(all(shape(latvecs) == shape(this%latvecs)))
 
     this%latVecs = latVecs
-    this%vol = abs(determinant33(latVecs))
+    this%vol = volume(latVecs)
 
     call this%cnCont%updateLatVecs(LatVecs)
 

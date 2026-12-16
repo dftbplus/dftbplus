@@ -16,7 +16,7 @@ module dftbp_extlibs_sdftd3
   use dftbp_dftb_dispiface, only : TDispersionIface
   use dftbp_dftb_periodic, only : getNrOfNeighboursForAll, TNeighbourList
   use dftbp_io_message, only : error
-  use dftbp_math_simplealgebra, only : determinant33
+  use dftbp_geometry_simplegeometry, only : volume
 #:if WITH_SDFTD3
   use dftd3, only : d3_model, damping_param, get_dftd3_version, get_dispersion,&
       & mzero_damping_param, new_d3_model, rational_damping_param, realspace_cutoff,&
@@ -335,7 +335,7 @@ contains
     real(dp), intent(out) :: stress(:,:)
 
   #:if WITH_SDFTD3
-    stress = -this%sigma / abs(determinant33(this%mol%lattice))
+    stress(:,:) = -this%sigma / volume(this%mol%lattice)
   #:else
     call notImplementedError
   #:endif

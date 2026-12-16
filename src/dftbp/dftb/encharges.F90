@@ -21,10 +21,11 @@ module dftbp_dftb_encharges
   use dftbp_dftb_coulomb, only : derivStressEwaldRec, ewaldReciprocal, getMaxGEwald,&
       & getOptimalAlphaEwald
   use dftbp_dftb_periodic, only : getLatticePoints, getNrOfNeighboursForAll, TNeighbourList
+  use dftbp_geometry_simplegeometry, only : volume
   use dftbp_math_blasroutines, only : gemm, gemv, hemv
   use dftbp_math_errorfunction, only : erfwrap
   use dftbp_math_matrixops, only : symmatinv
-  use dftbp_math_simplealgebra, only : determinant33, invert33
+  use dftbp_math_simplealgebra, only : invert33
   implicit none (type, external)
 
   private
@@ -299,7 +300,7 @@ contains
     @:ASSERT(all(shape(latVecs) == shape(this%latVecs)))
 
     this%latVecs(:, :) = latVecs
-    this%vol = determinant33(latVecs)
+    this%vol = volume(latVecs)
     call invert33(recVecs, latVecs, this%vol)
     this%vol = abs(this%vol)
     recVecs(:, :) = 2.0_dp * pi * transpose(recVecs)

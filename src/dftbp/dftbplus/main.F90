@@ -89,6 +89,7 @@ module dftbp_dftbplus_main
   use dftbp_elecsolvers_elecsolvertypes, only : electronicSolverTypes
   use dftbp_extlibs_plumed, only : TPlumedCalc, TPlumedCalc_final
   use dftbp_extlibs_tblite, only : TTBLite
+  use dftbp_geometry_simplegeometry, only : volume
   use dftbp_geoopt_geoopt, only : next, reset, TGeoOpt
   use dftbp_io_charmanip, only : toupper
   use dftbp_io_message, only : error, warning
@@ -98,7 +99,7 @@ module dftbp_dftbplus_main
   use dftbp_math_contactsymm, only : TEquivContactAtoms
   use dftbp_math_lapackroutines, only : posv
   use dftbp_math_matrixops, only : adjointLowerTriangle
-  use dftbp_math_simplealgebra, only : derivDeterminant33, determinant33, invert33, removeTrace
+  use dftbp_math_simplealgebra, only : derivDeterminant33, invert33, removeTrace
   use dftbp_md_mdcommon, only : evalKE, evalKT, TMdCommon
   use dftbp_md_mdintegrator, only : next, rescale, TMdIntegrator
   use dftbp_md_tempprofile, only : TTempProfile
@@ -517,7 +518,7 @@ contains
 
     if (this%tWriteAutotest.and..not.this%tRestartNoSC) then
       if (this%tPeriodic) then
-        this%cellVol = abs(determinant33(this%latVec))
+        this%cellVol = volume(this%latVec)
         this%dftbEnergy(this%deltaDftb%iFinal)%EGibbs =&
             & this%dftbEnergy(this%deltaDftb%iFinal)%EMermin + this%extPressure * this%cellVol
       end if
@@ -2203,7 +2204,7 @@ contains
           & this%dftbEnergy(this%deltaDftb%iFinal), this%temperatureProfile)
       if (tWriteRestart) then
         if (this%tPeriodic) then
-          this%cellVol = abs(determinant33(this%latVec))
+          this%cellVol = volume(this%latVec)
           this%dftbEnergy(this%deltaDftb%iFinal)%EGibbs =&
               & this%dftbEnergy(this%deltaDftb%iFinal)%EMermin&
               & + this%extPressure * this%cellVol
