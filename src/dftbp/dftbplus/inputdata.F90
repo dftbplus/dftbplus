@@ -48,10 +48,7 @@ module dftbp_dftbplus_inputdata
 #:if WITH_SOCKETS
   use dftbp_io_ipisocket, only : IpiSocketCommInp
 #:endif
-#:if WITH_TRANSPORT
-  use dftbp_transport_negfvars, only : TNEGFGreenDensInfo, TNEGFTunDos
-#:endif
-  use dftbp_transport_negfvars, only : TTransPar
+  use dftbp_transport_negfvars, only : TNEGFGreenDensInfo, TNEGFTunDos, TTransPar
   implicit none (type, external)
 
   private
@@ -622,23 +619,17 @@ module dftbp_dftbplus_inputdata
 
   end type TSlater
 
-#:if WITH_TRANSPORT
 
   !> Container for data needed by libNEGF
   type TNEGFInfo
-    !> Transport section informations
-    type(TNEGFTunDos) :: tundos
+
     !> NEGF solver section informations
     type(TNEGFGreenDensInfo) :: greendens
+
+    !> Transport section informations
+    type(TNEGFTunDos) :: tundos
+
   end type TNEGFInfo
-
-#:else
-
-  !> Fake type replacement, as compiled without libNEGF
-  type TNegfInfo
-  end type TNegfInfo
-
-#:endif
 
 
   !> Container for input data constituents
@@ -648,9 +639,7 @@ module dftbp_dftbplus_inputdata
     type(TGeometry) :: geom
     type(TSlater) :: slako
     type(TTransPar) :: transpar
-  #:if WITH_TRANSPORT
     type(TNEGFInfo) :: ginfo
-  #:endif
     type(TPoissonInfo) :: poisson
   end type TInputData
 
