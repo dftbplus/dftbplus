@@ -26,7 +26,6 @@ Changed
 Fixed
 -----
 
-<<<<<<< HEAD
 - DipoleCorrection: for left-handed lattice vectors (negative
   determinant, e.g. a1 and a2 swapped, or the slab normal pointing along
   -z) the correction was applied with the opposite sign.
@@ -36,13 +35,18 @@ Fixed
   its first evaluation was discarding the pending lattice set-up, so
   the Ewald summation ran with an unset cell volume (leading to a
   crash or NaN energy unless stopped by assertion in debug builds).
-=======
-- API: setting only the coordinates (``dftbp_set_coords`` / ``setGeometry``
-  without lattice vectors) of a periodic input, before its first evaluation,
-  discarded the pending lattice set-up, so steps like Ewald summation could run with an
-  unset cell volume (segmentation fault or NaN energy; debug builds stop at the
-  ``volume > 0`` assertion of the Ewald set-up).
->>>>>>> e42938328 (Default the lattice-changed flag, reword the change log)
+
+- API: setting only the coordinates (``dftbp_set_coords`` /
+  ``setGeometry`` without lattice vectors) of a periodic input, before
+  its first evaluation, discarded the pending lattice set-up, so steps
+  like Ewald summation could run with an unset cell volume
+  (segmentation fault or NaN energy; debug builds stop at the ``volume
+  > 0`` assertion of the Ewald set-up).
+
+- Fixed xTB forces and stress when several NonAufbau determinants are
+  evaluated at the same geometry.
+- Fixed periodic NonAufbau forces without spin purification and the pressure
+  and lattice derivatives reported for spin-purified states.
 
 
 26.1 (2026-11-20)

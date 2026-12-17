@@ -189,6 +189,12 @@ module dftbp_extlibs_tblite
     !> Contributions to the virial
     real(dp) :: sigma(3, 3)
 
+    !> Geometry contributions shared by all determinants
+    real(dp), allocatable :: geometryGradient(:, :)
+
+    !> Virial from the same geometry contributions
+    real(dp) :: geometrySigma(3, 3)
+
   contains
 
     !> Update internal copy of coordinates
@@ -418,6 +424,7 @@ contains
     allocate(this%erep(this%mol%nat), this%ehal(this%mol%nat), this%edisp(this%mol%nat), &
         & this%escd(this%mol%nat), this%ees(this%mol%nat))
     allocate(this%gradient(3, this%mol%nat))
+    allocate(this%geometryGradient(3, this%mol%nat))
 
     allocate(this%sp2id(maxval(species0)))
     call getSpeciesIdentifierMap(this%sp2id, species0, this%mol%id)
@@ -579,6 +586,9 @@ contains
       call this%calc%dispersion%get_engrad(this%mol, this%dcache, this%edisp, &
           & this%gradient, this%sigma)
     end if
+
+    this%geometryGradient(:, :) = this%gradient
+    this%geometrySigma(:, :) = this%sigma
 
     call new_potential(this%pot, this%mol, this%calc%bas, this%wfn%nspin)
     if (allocated(this%calc%coulomb)) then
@@ -1577,6 +1587,10 @@ contains
   #:if WITH_TBLITE
     integer :: nAtom, iAtFirst, iAtLast
     real(dp), allocatable :: gradient(:, :), sigma(:, :), dEdcn(:)
+
+    ! Start each determinant from the geometry contributions.
+    this%gradient(:, :) = this%geometryGradient
+    this%sigma(:, :) = this%geometrySigma
 
     if (allocated(this%calc%coulomb)) then
       call this%calc%coulomb%get_gradient(this%mol, this%cache, this%wfn, this%gradient, &

@@ -267,7 +267,7 @@ contains
         ! dE_S1 = 2dE_mix - dE_triplet
         stress(:,:) = 2.0_dp * mixedStress - tripletStress
       else
-        derivs(:,:) = mixedStress
+        stress(:,:) = mixedStress
       end if
     end if
 
