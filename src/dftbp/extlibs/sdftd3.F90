@@ -11,7 +11,7 @@
 module dftbp_extlibs_sdftd3
   use dftbp_common_accuracy, only : dp
   use dftbp_common_constants, only : AA__Bohr, kcal_mol__Hartree
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_dispiface, only : TDispersionIface
   use dftbp_dftb_periodic, only : getNrOfNeighboursForAll, TNeighbourList
@@ -217,7 +217,7 @@ contains
     class(TSDFTD3), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Updated neighbour list.
     type(TNeighbourList), intent(in) :: neigh
@@ -295,7 +295,7 @@ contains
     class(TSDFTD3), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> list of neighbours to atoms
     type(TNeighbourList), intent(in) :: neigh

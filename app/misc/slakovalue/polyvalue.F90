@@ -8,7 +8,7 @@
 !> Reads a spline repulsive from an SK-table and returns its value and its first
 !! and second derivatives.
 program polyvalue
-  use dftbp_common_environment, only : TEnvironment, TEnvironment_init
+  use dftbp_common_environment, only : TLocalEnv, TLocalEnv_init
   use dftbp_common_accuracy, only : dp, lc
   use dftbp_common_globalenv, only : destructGlobalEnv, initGlobalEnv
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
@@ -16,7 +16,7 @@ program polyvalue
   use dftbp_io_message, only : error
   implicit none (type, external)
 
-  type(TEnvironment) :: env
+  type(TLocalEnv) :: env
   character(lc) :: arg, fname
   logical :: homo
   type(TPolyRepInp) :: polyRepInp
@@ -27,7 +27,7 @@ program polyvalue
   real(dp) :: rr, energy, dEnergy, d2Energy, rTemporary
 
   call initGlobalEnv()
-  call TEnvironment_init(env)
+  call TLocalEnv_init(env)
 
   if (command_argument_count() == 0) then
     call error("Wrong number of arguments. Use 'polyvalue -h' to obtain help.")

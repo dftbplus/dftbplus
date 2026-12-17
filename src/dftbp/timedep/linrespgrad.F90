@@ -14,7 +14,7 @@ module dftbp_timedep_linrespgrad
   use, intrinsic :: iso_fortran_env, only : int64
   use dftbp_common_accuracy, only : dp, elecTolMax, lc, rsp
   use dftbp_common_constants, only : au__Debye, cExchange, Hartree__eV
-  use dftbp_common_environment, only : globalTimers, TEnvironment
+  use dftbp_common_environment, only : globalTimers, TLocalEnv, TCollectiveEnv
   use dftbp_common_file, only : clearFile, closeFile, openFile, TFileDescr
   use dftbp_common_schedule, only : assembleChunks, distributeRangeInChunks
   use dftbp_dftb_hybridxc, only : getDirectionalCamGammaPrimeValue, THybridXcFunc
@@ -93,7 +93,7 @@ contains
       & nacv, derivator, rhoSqr, occNatural, naturalOrbs)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     type(TLinResp), intent(inout) :: this
 
@@ -488,8 +488,8 @@ contains
         & this%tCacheChargesSame, .true.)
 
     ! dipole strength of transitions between K-S states
-    call calcTransitionDipoles(coord0, win, getIA, transChrg, env, denseDesc, ovrXev, grndEigVecs,&
-        & snglPartTransDip)
+    call calcTransitionDipoles(coord0, win, getIA, transChrg, env%TLocalEnv, denseDesc, ovrXev,&
+        & grndEigVecs, snglPartTransDip)
 
     call env%globalTimer%stopTimer(globalTimers%lrTransCharges)
 
@@ -635,8 +635,8 @@ contains
 
       ! Transition charges for state nstat
       if (this%writeTransQ) then
-        call getAndWriteTransitionCharges(env, this, rpa, transChrg, sym, denseDesc, ovrXev,&
-            & grndEigVecs, xpy, fdTransQ, fdAutoTest, fdResults, taggedWriter)
+        call getAndWriteTransitionCharges(env%TLocalEnv, this, rpa, transChrg, sym, denseDesc,&
+            & ovrXev, grndEigVecs, xpy, fdTransQ, fdAutoTest, fdResults, taggedWriter)
       end if
 
       if (this%tSpin) then
@@ -978,7 +978,7 @@ contains
     integer, intent(in) :: fGlobal
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -1382,7 +1382,7 @@ contains
     integer, intent(in) :: fGlobal
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -1831,7 +1831,7 @@ contains
       & ovrXev, grndEigVecs, gammaMat, lrGamma, omega, xpy, xmy, rhs, t, wov, woo, wvv)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -2303,7 +2303,7 @@ contains
        & grndEigVecs, gammaMat, lrGamma, rhs)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -2456,7 +2456,7 @@ contains
       & grndEigVal, gammaMat, lrGamma, zz, wov, woo, wvv)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -2711,7 +2711,7 @@ contains
       & skHamCont, skOverCont, derivator, rhoSqr, pc, excgrad, deltaRho)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -3661,7 +3661,7 @@ contains
   subroutine calcPMatrix(env, rpa, t, rhs, pc)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Run time parameters of the Casida routine
     type(TCasidaParameter), intent(in) :: rpa
@@ -3703,7 +3703,7 @@ contains
       & XorY, vecHvv)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -3797,7 +3797,7 @@ contains
       & XorY, vecHoo)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -3892,7 +3892,7 @@ contains
       & vecHovT)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -4016,7 +4016,7 @@ contains
       & vecHooT)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -4289,7 +4289,7 @@ contains
       & ovrXev, grndEigVecs, grndEigVal, frGamma, lrGamma, omega, pc, xpy, xmy, wov, woo)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -4438,7 +4438,7 @@ contains
       & t, wov, woo, wvv)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -4871,7 +4871,7 @@ contains
       & woo, wov, wvv, skHamCont, skOverCont, derivator, rhoSqr, pc, nacv, deltaRho)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -5516,7 +5516,7 @@ contains
       & frGamma, XorY, vecHoo, vecHvv)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Data structure for linear response
     type(TLinResp), intent(in) :: lr
@@ -5672,7 +5672,7 @@ contains
       & frGamma, iMode, matM, vecH)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Data structure for linear response
     type(TLinResp), intent(in) :: lr
@@ -5979,7 +5979,7 @@ contains
       & grndEigVecs, xpy, fdTransQ, fdAutoTest, fdResults, taggedWriter)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Data structure for linear response
     type(TLinResp), intent(in) :: lr

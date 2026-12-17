@@ -18,7 +18,7 @@
 !> * Onsite corrections are not included in this version
 module dftbp_reks_reksinterface
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : globalTimers, TEnvironment
+  use dftbp_common_environment, only : globalTimers, TLocalEnv, TCollectiveEnv
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_densitymatrix, only : TDensityMatrix
@@ -65,7 +65,7 @@ module dftbp_reks_reksinterface
       & electronicSolver, eigen, qOutput, q0, tDipole, dipoleMoment, this)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -136,7 +136,7 @@ module dftbp_reks_reksinterface
       & img2CentCell, iSparseStart, eigenvecs, coord0, this, densityMatrix, errStatus)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -245,7 +245,7 @@ module dftbp_reks_reksinterface
       & nNeighbourCamSym)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -361,7 +361,7 @@ module dftbp_reks_reksinterface
           & neighbourList, nNeighbourSK, iSparseStart, img2CentCell, &
           & eigenvecs, coord, species, over, spinW, this)
 
-      call buildStateVectors_(env, denseDesc, neighbourList, nNeighbourSK, &
+      call buildStateVectors_(env%TLocalEnv, denseDesc, neighbourList, nNeighbourSK, &
           & iSparseStart, img2CentCell, eigenvecs, orb, over, this)
 
       if (this%tNAC) then
@@ -377,7 +377,7 @@ module dftbp_reks_reksinterface
 
             ! solve CP-REKS equation for SA-REKS state
             ! save information about ZT, RmatL
-            call solveCpReks_(env, denseDesc, neighbourList, nNeighbourSK, &
+            call solveCpReks_(env%TLocalEnv, denseDesc, neighbourList, nNeighbourSK, &
                 & iSparseStart, img2CentCell, eigenvecs, over, orb, this, &
                 & this%XT(:,ist), this%ZT(:,ist), this%RmatL(:,:,:,ist), &
                 & this%ZmatL, this%Q1mat, this%Q2mat, optionQMMM=.false.)
@@ -402,7 +402,7 @@ module dftbp_reks_reksinterface
 
           ! solve CP-REKS equation for state-interaction term
           ! save information about ZTdel, tmpRL
-          call solveCpReks_(env, denseDesc, neighbourList, nNeighbourSK, &
+          call solveCpReks_(env%TLocalEnv, denseDesc, neighbourList, nNeighbourSK, &
               & iSparseStart, img2CentCell, eigenvecs, over, orb, this, &
               & this%XTdel(:,ist), this%ZTdel(:,ist), this%tmpRL(:,:,:,ist), &
               & this%ZmatL, this%Q1mat, this%Q2mat, optionQMMM=.false.)
@@ -430,7 +430,7 @@ module dftbp_reks_reksinterface
 
           ! solve CP-REKS equation for SSR state
           ! save information about ZT, RmatL, ZmatL, Q1mat, Q2mat
-          call solveCpReks_(env, denseDesc, neighbourList, nNeighbourSK, &
+          call solveCpReks_(env%TLocalEnv, denseDesc, neighbourList, nNeighbourSK, &
               & iSparseStart, img2CentCell, eigenvecs, over, orb, this, &
               & this%XT(:,this%rstate), this%ZT(:,1), this%RmatL(:,:,:,1), &
               & this%ZmatL, this%Q1mat, this%Q2mat, optionQMMM=.false.)
@@ -455,7 +455,7 @@ module dftbp_reks_reksinterface
 
           ! solve CP-REKS equation for SA-REKS or L state
           ! save information about ZT, RmatL, ZmatL, Q1mat, Q2mat
-          call solveCpReks_(env, denseDesc, neighbourList, nNeighbourSK, &
+          call solveCpReks_(env%TLocalEnv, denseDesc, neighbourList, nNeighbourSK, &
               & iSparseStart, img2CentCell, eigenvecs, over, orb, this, &
               & this%XT(:,1), this%ZT(:,1), this%RmatL(:,:,:,1), &
               & this%ZmatL, this%Q1mat, this%Q2mat, optionQMMM=.false.)
@@ -505,7 +505,7 @@ module dftbp_reks_reksinterface
       & q0, tDipole, dipoleMoment, chrgForces, this)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -574,7 +574,7 @@ module dftbp_reks_reksinterface
         if (this%tNAC) then
           ! solve CP-REKS equation for remaining SA-REKS state in nac case
           ! save information about Z_T
-          call solveCpReks_(env, denseDesc, neighbourList, nNeighbourSK, &
+          call solveCpReks_(env%TLocalEnv, denseDesc, neighbourList, nNeighbourSK, &
               & iSparseStart, img2CentCell, eigenvecs, over, orb, this, &
               & this%XT(:,this%SAstates), this%ZT(:,this%SAstates), &
               & this%RmatL(:,:,:,this%SAstates), this%ZmatL, &
@@ -585,13 +585,12 @@ module dftbp_reks_reksinterface
 
         if (this%Lstate == 0) then
           ! get the relaxed density matrix for target SSR or SA-REKS state
-          call getRelaxedDensMat(env, eigenvecs(:,:,1), this%overSqr, this%unrelRhoSqr, &
-              & this%ZT, this%omega, this%FONs, this%eigvecsSSR, this%SAweight, &
-              & this%Rab, this%G1, this%Nc, this%Na, this%rstate, this%reksAlg, &
-              & this%tSSR, this%tNAC, this%relRhoSqr)
+          call getRelaxedDensMat(env%TLocalEnv, eigenvecs(:,:,1), this%overSqr, this%unrelRhoSqr,&
+              & this%ZT, this%omega, this%FONs, this%eigvecsSSR, this%SAweight, this%Rab, this%G1,&
+              & this%Nc, this%Na, this%rstate, this%reksAlg, this%tSSR, this%tNAC, this%relRhoSqr)
         else
           ! get the relaxed density matrix for L-th microstate
-          call getRelaxedDensMatL(env, eigenvecs(:,:,1), this%rhoSqrL, this%overSqr, &
+          call getRelaxedDensMatL(env%TLocalEnv, eigenvecs(:,:,1), this%rhoSqrL, this%overSqr, &
               & this%weight, this%SAweight, this%unrelRhoSqr, this%RmatL, &
               & this%ZT, this%omega, this%weightIL, this%G1, this%orderRmatL, &
               & this%Lpaired, this%Nc, this%Na, this%Lstate, this%reksAlg, &
@@ -635,7 +634,7 @@ module dftbp_reks_reksinterface
       & totalLatDeriv, intPressure, this, errStatus)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -807,7 +806,7 @@ module dftbp_reks_reksinterface
       & symNeighbourList, nNeighbourCamSym)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -895,7 +894,7 @@ module dftbp_reks_reksinterface
     ! hamSpL has (my_ud) component
     ! hamSqrL has (my_ud) component
     call env%globalTimer%startTimer(globalTimers%energyDensityMatrix)
-    call getEnergyWeightedDensityL(env, denseDesc, neighbourList, &
+    call getEnergyWeightedDensityL(env%TLocalEnv, denseDesc, neighbourList, &
         & nNeighbourSK, iSparseStart, img2CentCell, orb, this%hamSqrL, &
         & this%hamSpL, this%fillingL, eigenvecs(:,:,1), this%Lpaired, &
         & this%Efunction, this%isHybridXc, this%edmSpL)
@@ -996,7 +995,7 @@ module dftbp_reks_reksinterface
       & eigenvecs, coord, species, over, spinW, this)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -1049,14 +1048,14 @@ module dftbp_reks_reksinterface
         & this%HxcSpD, this%HxcHalfS, this%HxcHalfD, this%HxcSqrS, this%HxcSqrD)
 
     ! get G1, weightIL, Omega, Rab values
-    call getG1ILOmegaRab(env, denseDesc, neighbourList, nNeighbourSK, &
+    call getG1ILOmegaRab(env%TLocalEnv, denseDesc, neighbourList, nNeighbourSK, &
         & iSparseStart, img2CentCell, eigenvecs, this%hamSqrL, this%hamSpL, &
         & this%fockFa, this%fillingL, this%FONs, this%SAweight, this%enLtot, &
         & this%hess, this%Nc, this%Na, this%reksAlg, this%tSSR, &
         & this%isHybridXc, this%G1, this%weightIL, this%omega, this%Rab)
 
     ! get A1e or Aall values based on GradOpt
-    call getSuperAMatrix(env, eigenvecs, this%HxcSqrS, this%HxcSqrD, this%fockFc, &
+    call getSuperAMatrix(env%TLocalEnv, eigenvecs, this%HxcSqrS, this%HxcSqrD, this%fockFc, &
         & this%fockFa, this%omega, this%fillingL, this%weight, this%SAweight, &
         & this%FONs, this%G1, this%Lpaired, this%Nc, this%Na, this%Glevel, &
         & this%reksAlg, this%tSaveMem, this%A1e, this%A1ePre, this%Aall)
@@ -1069,7 +1068,7 @@ module dftbp_reks_reksinterface
       & nNeighbourSK, iSparseStart, img2CentCell, eigenvecs, orb, over, this)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -1165,7 +1164,7 @@ module dftbp_reks_reksinterface
       & RmatL, ZmatL, Q1mat, Q2mat, optionQMMM)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -1272,7 +1271,7 @@ module dftbp_reks_reksinterface
       & nNeighbourSK, iSparseStart, img2CentCell, orb, q0, coord0, this)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> SCC module internal variables
     type(TScc), allocatable, intent(inout) :: sccCalc
@@ -1375,7 +1374,7 @@ module dftbp_reks_reksinterface
       & nNeighbourSK, iSparseStart, img2CentCell, orb, over, rhoPrim, qOutput, this)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc

@@ -10,7 +10,7 @@
 !> Routines for calculating the interaction with external charges
 module dftbp_dftb_extcharges
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv, TCollectiveEnv
   use dftbp_geometry_boundarycond, only : TBoundaryConds
   use dftbp_dftb_coulomb, only : TCoulomb, calcInvRPrimeAsymm
   implicit none (type, external)
@@ -221,7 +221,7 @@ contains
     class(TExtCharges), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Coordinates of the atoms
     real(dp), intent(in) :: coords(:,:)
@@ -284,7 +284,7 @@ contains
     class(TExtCharges), intent(in) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Force vectors on the atoms
     real(dp), intent(inout) :: atomForces(:,:)
@@ -319,7 +319,7 @@ contains
     class(TExtCharges), intent(in) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Sites to calculate potential
     real(dp), intent(in) :: locations(:,:)
@@ -348,7 +348,7 @@ contains
     class(TExtCharges), intent(in) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Derivative (gradient) of shift of every atom w.r.t. coords of iCharge (3, nAtom, nAtom)
     real(dp), intent(out) :: extShiftDerivative(:,:)

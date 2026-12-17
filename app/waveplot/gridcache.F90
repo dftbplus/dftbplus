@@ -11,10 +11,9 @@
 !! This object is responsible for reading in the eigenvectors from a specified file and passing the
 !! appropriate eigenvectors to the molecule orbital calculator.
 module waveplot_gridcache
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv, TCollectiveEnv
   use dftbp_common_accuracy, only : dp
   use dftbp_common_constants, only : pi
-  use dftbp_common_environment, only : TEnvironment
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
 #:if WITH_MPI
   use dftbp_common_schedule, only : getStartAndEndIndex
@@ -119,7 +118,7 @@ contains
     type(TgridCache), intent(inout) :: sf
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Contains indexes (spin, kpoint, state) of the levels which must be calculated
     integer, intent(in) :: levelIndexAll(:,:)
@@ -257,7 +256,7 @@ contains
   subroutine TGridCache_next_real(env, sf, gridValReal, levelIndex, tFinished)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Gridcache instance
     type(TgridCache), intent(inout) :: sf
@@ -282,7 +281,7 @@ contains
   subroutine TGridCache_next_cmpl(env, sf, gridValCmpl, levelIndex, tFinished)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Gridcache instance
     type(TgridCache), intent(inout) :: sf
@@ -307,7 +306,7 @@ contains
   subroutine localNext(env, sf, gridValReal, gridValCmpl, levelIndex, tFinished)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Gridcache instance
     type(TgridCache), intent(inout), target :: sf

@@ -10,7 +10,7 @@
 !> Contains the calculator for the short-range part of the Gamma-electrostatics.
 module dftbp_dftb_shortgamma
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv, TCollectiveEnv
   use dftbp_common_schedule, only : getIndicesWithWorkload
   use dftbp_dftb_h5correction, only : TH5Correction, TH5Correction_init, TH5CorrectionInput
   use dftbp_dftb_periodic, only : getNrOfNeighbours, TNeighbourList
@@ -121,7 +121,7 @@ contains
     type(TShortGamma), intent(out) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Input parameters
     type(TShortGammaInput), intent(inout) :: input
@@ -183,7 +183,7 @@ contains
     class(TShortGamma), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Coordinates
     real(dp), intent(in) :: coords(:,:)
@@ -230,7 +230,7 @@ contains
     class(TShortGamma), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Orbital information
     type(TOrbitals), intent(in) :: orb
@@ -645,7 +645,7 @@ contains
     class(TShortGamma), intent(in) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Differentiate with respect to position of this atom
     integer, intent(in) :: iAt
@@ -872,7 +872,7 @@ contains
   subroutine buildShifts_(env, orb, species, iNeighbours, img2CentCell, hubb, nNeigh, shortGamma,&
       & deltaQShell, shiftShell)
 
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
     type(TOrbitals), intent(in) :: orb
     integer, intent(in) :: species(:)
     integer, intent(in) :: iNeighbours(0:,:)

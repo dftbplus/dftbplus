@@ -16,7 +16,7 @@
 module dftbp_extlibs_poisson
   use dftbp_common_accuracy, only : dp
   use dftbp_common_constants, only : pi
-  use dftbp_common_environment, only : globalTimers, TEnvironment
+  use dftbp_common_environment, only : globalTimers, TLocalEnv, TCollectiveEnv
   use dftbp_io_message, only : error
   use dftbp_type_commontypes, only : TOrbitals
 #:if WITH_MPI
@@ -324,7 +324,7 @@ contains
     type(TPoissonInput), intent(inout) :: input
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> data structure with atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -426,7 +426,7 @@ contains
     class(TPoisson), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Orbital resolved charges. Shape: [mOrb, nAtom]
     real(dp), intent(in) :: qOrb(:,:)
@@ -434,7 +434,7 @@ contains
     !> Orbital resolved reference charges. Shape: [mOrb, nAtom].
     real(dp), intent(in), optional :: q0(:,:,:)
 
-    call poiss_updcharges_(env, qOrb, q0)
+    call poiss_updcharges_(env%TLocalEnv, qOrb, q0)
     if (allocated(this%shellPotUpload_)) then
       this%shellPot_(:,:) = this%shellPotUpload_
     else
@@ -466,7 +466,7 @@ contains
     class(TPoisson), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Gradients
     real(dp), intent(out) :: gradients(:,:)
@@ -483,7 +483,7 @@ contains
   subroutine savePotential(env)
 
     !> Environment
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     call poiss_savepotential(env)
 
@@ -505,7 +505,7 @@ contains
 #:endif
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> initialisation choices for poisson solver
     Type(TPoissonStructure), intent(in) :: structure
@@ -649,7 +649,7 @@ contains
 
     #:if WITH_TRANSPORT
       if (ncont /= 0 .and. poissoninfo%cutoffcheck) then
-        call checkDensityCutoff_(env, deltaR_max, transpar%contacts(:)%length)
+        call checkDensityCutoff_(env%TLocalEnv, deltaR_max, transpar%contacts(:)%length)
       end if
     #:endif
 
@@ -772,7 +772,7 @@ contains
   subroutine poiss_getshift_(env, V_L_atm, grad_V)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Potential for each shell at atom sites
     real(dp), intent(inout) :: V_L_atm(:,:)
@@ -808,7 +808,7 @@ contains
           write(env%stdOut,*) '                       SOLVING POISSON EQUATION         '
           write(env%stdOut,'(80("="))')
         end if
-        call init_PoissBox(env, iErr)
+        call init_PoissBox(env%TLocalEnv, iErr)
         if (iErr /= 0) then
           call error("Failure during initialisation of the Poisson box")
         end if
@@ -844,7 +844,7 @@ contains
   subroutine poiss_updcharges_(env, q, q0)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> populations
     real(dp), intent(in) :: q(:,:)
@@ -933,7 +933,7 @@ contains
   subroutine checkDensityCutoff_(env, rr, pllens)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Density cutoff.
     real(dp), intent(in) :: rr

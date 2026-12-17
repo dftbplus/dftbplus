@@ -12,7 +12,7 @@
 module dftbp_solvation_cosmo
   use dftbp_common_accuracy, only : dp
   use dftbp_common_constants, only : Bohr__AA, Hartree__eV, pi
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv, TCollectiveEnv
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_charges, only : getSummedCharges
   use dftbp_dftb_periodic, only : TNeighbourList
@@ -262,7 +262,7 @@ contains
     class(TCosmo), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> List of neighbours to atoms
     type(TNeighbourList), intent(in) :: neighList
@@ -354,7 +354,7 @@ contains
     class(TCosmo), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Neighbour list.
     type(TNeighbourList), intent(in) :: neighList
@@ -487,7 +487,7 @@ contains
     class(TCosmo), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Species, shape: [nAtom]
     integer, intent(in) :: species(:)

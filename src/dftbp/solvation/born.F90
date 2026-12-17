@@ -12,7 +12,7 @@
 module dftbp_solvation_born
   use dftbp_common_accuracy, only : dp
   use dftbp_common_constants, only : Hartree__eV
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv, TCollectiveEnv
   use dftbp_common_schedule, only : assembleChunks, distributeRangeInChunks,&
       & distributeRangeWithWorkload
   use dftbp_common_status, only : TStatus
@@ -372,7 +372,7 @@ contains
     class(TGeneralizedBorn), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> List of neighbours to atoms
     type(TNeighbourList), intent(in) :: neighList
@@ -409,7 +409,7 @@ contains
     end if
 
     if (allocated(this%cm5)) then
-      call this%cm5%updateCoords(env, neighList, img2CentCell, coords, species0)
+      call this%cm5%updateCoords(env%TLocalEnv, neighList, img2CentCell, coords, species0)
     end if
 
     this%tCoordsUpdated = .true.
@@ -479,7 +479,7 @@ contains
     class(TGeneralizedBorn), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Neighbour list
     type(TNeighbourList), intent(in) :: neighList
@@ -606,7 +606,7 @@ contains
     class(TGeneralizedBorn), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Species, shape: [nAtom]
     integer, intent(in) :: species(:)
@@ -689,7 +689,7 @@ contains
       & bornRad, dbrdr)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Nr. of neighbours for each atom
     integer, intent(in) :: nNeighbour(:)
@@ -784,7 +784,7 @@ contains
       & neighDist2, species, coords, vdwRad, rho, psi, dpsidr)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Nr. of neighbours for each atom
     integer, intent(in) :: nNeighbour(:)
@@ -1075,7 +1075,7 @@ contains
   subroutine getBornMatrixCluster(env, nAtom, coords0, kernel, keps, bornRad, bornMat)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Number of atoms
     integer, intent(in) :: nAtom
@@ -1217,7 +1217,7 @@ contains
       & dbrdr, dbrdL, kernel, keps, energies, gradients, sigma)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Number of atoms
     integer, intent(in) :: nAtom

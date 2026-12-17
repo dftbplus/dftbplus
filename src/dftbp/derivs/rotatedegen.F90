@@ -17,7 +17,7 @@ module dftbp_derivs_rotatedegen
   use dftbp_math_matrixops, only : makeSimilarityTrans
   use dftbp_type_wrappedintr, only : TwrappedCmplx2, TwrappedReal2
 #:if WITH_SCALAPACK
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_extlibs_scalapackfx, only : linecomm
   use dftbp_type_densedescr, only : TDenseDescr
 #:endif
@@ -171,7 +171,7 @@ contains
     class(TRotateDegen), intent(inout) :: self
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Matrix elements between (potentially degenerate) orbitals
     ${TYPE}$(dp), intent(in) :: matrixToProcess(:,:)
@@ -267,7 +267,7 @@ contains
       localMatrix(:,:) = 0.0_dp
       do iGet = iStart, iEnd
 
-        if (env%mpi%tGroupLead) then
+        if (env%mpi%isGroupLead) then
 
           call communicator%getline_lead(env%blacs%orbitalGrid, iGet, matrixToProcess,&
               & localMatrixCols(:,iGet-iStart+1))
@@ -290,7 +290,7 @@ contains
 
       end do
 
-      if (env%mpi%tGroupLead) then
+      if (env%mpi%isGroupLead) then
         call heev(localMatrix(:nInBlock, :nInBlock), eigenvals(:nInBlock), 'L', 'V')
 
         if (self%areEigvalsReversed) then
@@ -305,7 +305,7 @@ contains
 
       do iGet = iStart, iEnd
 
-        if (env%mpi%tGroupLead) then
+        if (env%mpi%isGroupLead) then
 
           ! now send transformed eigenvectors back
           call communicator%setline_lead(env%blacs%orbitalGrid, iGet,&

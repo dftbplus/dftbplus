@@ -8,7 +8,7 @@
 #:include 'common.fypp'
 
 program setupgeom
-  use dftbp_common_environment, only : TEnvironment, TEnvironment_init
+  use dftbp_common_environment, only : TLocalEnv, TLocalEnv_init
   use transporttools_inputdata, only : TInputData
   use transporttools_parser, only : parseHsdInput
   use dftbp_common_globalenv, only : destructGlobalEnv, ensureSerialRun, initGlobalEnv
@@ -16,12 +16,12 @@ program setupgeom
   use dftbp_io_formatout, only : printDftbHeader
   implicit none (type, external)
 
-  type(TEnvironment) :: env
+  type(TLocalEnv) :: env
   type(TInputData), allocatable :: input
 
   call initGlobalEnv()
   call ensureSerialRun()
-  call TEnvironment_init(env)
+  call TLocalEnv_init(env)
 
   call printDftbHeader(env%stdOut, '(setupgeom)', releaseYear)
   allocate(input)

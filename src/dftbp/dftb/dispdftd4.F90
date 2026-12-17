@@ -12,7 +12,7 @@
 module dftbp_dftb_dispdftd4
   use, intrinsic :: ieee_arithmetic, only : ieee_is_nan, ieee_is_finite
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_common_schedule, only : assembleChunks, distributeRangeInChunks
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_charges, only : getSummedCharges
@@ -249,7 +249,7 @@ contains
     type(TNeighbourList), intent(in) :: neigh
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Updated mapping to central cell
     integer, intent(in) :: img2CentCell(:)
@@ -321,7 +321,7 @@ contains
     class(TDispDftD4), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Species, shape: [nAtom]
     integer, intent(in) :: species(:)
@@ -419,7 +419,7 @@ contains
     class(TDispDftD4), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> List of neighbours to atoms
     type(TNeighbourList), intent(in) :: neigh
@@ -509,7 +509,7 @@ contains
     type(TDftD4Ref), intent(in) :: ref
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Nr. of atoms (without periodic images)
     integer, intent(in) :: nAtom
@@ -743,7 +743,7 @@ contains
     type(TDftD4Ref), intent(in) :: ref
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Nr. of atoms (without periodic images)
     integer, intent(in) :: nAtom
@@ -991,7 +991,7 @@ contains
     type(TDftD4Ref), intent(in) :: ref
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Nr. of atoms (without periodic images)
     integer, intent(in) :: nAtom
@@ -1054,11 +1054,11 @@ contains
     sigma(:, :) = 0.0_dp
 
     if (present(eeqCont)) then
-      call eeqCont%updateCoords(env, neigh, img2CentCell, coords, species, stat)
+      call eeqCont%updateCoords(env%TLocalEnv, neigh, img2CentCell, coords, species, stat)
       @:PROPAGATE_ERROR(stat)
     end if
 
-    call cnCont%updateCoords(env, neigh, img2CentCell, coords, species)
+    call cnCont%updateCoords(env%TLocalEnv, neigh, img2CentCell, coords, species)
 
     nRef = maxval(ref%nRef)
     allocate(nNeighbour(nAtom))
@@ -1257,7 +1257,7 @@ contains
     type(TDftD4Ref), intent(in) :: ref
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Nr. of atoms (without periodic images)
     integer, intent(in) :: nAtom
@@ -1315,7 +1315,7 @@ contains
     type(TDftD4Ref), intent(in) :: ref
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Nr. of atoms (without periodic images)
     integer, intent(in) :: nAtom
@@ -1465,7 +1465,7 @@ contains
     type(TDftD4Ref), intent(in) :: ref
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Nr. of atoms (without periodic images)
     integer, intent(in) :: nAtom

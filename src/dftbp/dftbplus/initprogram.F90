@@ -17,7 +17,7 @@ module dftbp_dftbplus_initprogram
   use dftbp_common_constants, only : amu__au, au__ps, Bohr__AA, Bohr__nm, Boltzmann, Hartree__eV,&
       & Hartree__kJ_mol, pi, shellNames, symbolToNumber
   use dftbp_common_envcheck, only : checkStackSize
-  use dftbp_common_environment, only : globalTimers, TEnvironment
+  use dftbp_common_environment, only : globalTimers, TLocalEnv, TCollectiveEnv
   use dftbp_common_file, only : clearFile, setDefaultBinaryAccess, TFileDescr
   use dftbp_common_globalenv, only : withMpi
   use dftbp_common_hamiltoniantypes, only : hamiltonianTypes
@@ -1253,7 +1253,7 @@ contains
     type(TInputData), intent(inout), target :: input
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     ! Geometry optimiser related local variables
 
@@ -1440,7 +1440,7 @@ contains
     call env%initMpi(input%ctrl%parallelOpts%nGroup)
   #:endif
 
-    call initGeometry_(env, input, this%nAtom, this%nType, this%tPeriodic, this%tHelical,&
+    call initGeometry_(env%TLocalEnv, input, this%nAtom, this%nType, this%tPeriodic, this%tHelical,&
         & this%boundaryCond, this%coord0, this%species0, this%tCoordsChanged, this%tLatticeChanged,&
         & this%latVec, this%origin, this%recVec, this%invLatVec, this%cellVol, this%recCellVol,&
         & input%transpar, errStatus)
@@ -1616,11 +1616,7 @@ contains
     end if
   #:endif
 
-  #:if WITH_MPI
-    isIoProc = env%mpi%tGlobalLead
-  #:else
-    isIoProc = .true.
-  #:endif
+    isIoProc = env%isGlobalLead
 
   #:if WITH_SCALAPACK
     call initBlacs(input%ctrl%parallelOpts%blacsOpts, this%nAtom, this%nOrb, this%t2Component, env,&
@@ -1632,7 +1628,7 @@ contains
       call error(errStatus%message)
     end if
   #:endif
-    call TParallelKS_init(this%parallelKS, env, this%nKPoint, this%nIndepSpin)
+    call TParallelKS_init(this%parallelKS, env%TLocalEnv, this%nKPoint, this%nIndepSpin)
 
     this%sccTol = input%ctrl%sccTol
     this%tShowFoldedCoord = input%ctrl%tShowFoldedCoord
@@ -1767,7 +1763,7 @@ contains
     call initElectronFilling_(input, this%nSpin, this%Ef, this%iDistribFn, this%tempElec,&
         & this%tFixEf, this%tSetFillingTemp, this%tFillKSep)
 
-    call ensureSolverCompatibility(env, input%ctrl%solver%iSolver, this%kPoint,&
+    call ensureSolverCompatibility(env%TLocalEnv, input%ctrl%solver%iSolver, this%kPoint,&
         & input%ctrl%parallelOpts, this%nIndepSpin, this%tempElec, input%ctrl%isASICallbackEnabled)
     nBufferedCholesky = countBufferedCholesky_(this%tRealHS, this%parallelKS%nLocalKS)
     call TElectronicSolver_init(this%electronicSolver, input%ctrl%solver, nBufferedCholesky)
@@ -1786,8 +1782,8 @@ contains
         & .and. .not. (this%electronicSolver%iSolver == electronicSolverTypes%OnlyTransport&
         & .and. .not. this%tSccCalc)
     if (this%tUpload) then
-      call initUploadArrays_(env, input%transpar, this%orb, this%nSpin, this%tMixBlockCharges,&
-          & this%shiftPerLUp, this%chargeUp, this%blockUp)
+      call initUploadArrays_(env%TLocalEnv, input%transpar, this%orb, this%nSpin,&
+          & this%tMixBlockCharges, this%shiftPerLUp, this%chargeUp, this%blockUp)
       if (input%transpar%ncont < 1) then
         call error("At least one contact is required for an UploadContacts task")
       end if
@@ -1823,7 +1819,7 @@ contains
       else
         call initShortGammaInput_(input%ctrl, this%speciesMass, this%uniqHubbU, shortGammaDamp,&
             & shortGammaInput)
-        call initCoulombInput_(env, input%ctrl%ewaldAlpha, input%ctrl%tolEwald,&
+        call initCoulombInput_(env%TLocalEnv, input%ctrl%ewaldAlpha, input%ctrl%tolEwald,&
             & this%boundaryCond%iBoundaryCondition, coulombInput)
       end if
 
@@ -2409,7 +2405,7 @@ contains
         #:endif
           call TDispMbd_init(mbd, inp, input%geom, isPostHoc=.true.)
         end associate
-        call mbd%checkError(env)
+        call mbd%checkError(env%TLocalEnv)
         call move_alloc(mbd, this%dispersion)
         if (input%ctrl%dispInp%mbd%method == 'ts' .and. this%tForces) then
           call warning(env%stdOut, "Forces for the TS-dispersion model are calculated by finite&
@@ -2754,8 +2750,8 @@ contains
             & corrections")
       end if
 
-      call LinResp_init(this%linearResponse, env, input%ctrl%lrespini, this%nAtom, this%nEl(1),&
-          & this%nSpin, input%ctrl%lrespini%onSiteMatrixElements, isIoProc)
+      call LinResp_init(this%linearResponse, env%TLocalEnv, input%ctrl%lrespini, this%nAtom,&
+          & this%nEl(1), this%nSpin, input%ctrl%lrespini%onSiteMatrixElements, isIoProc)
 
     end if
 
@@ -2880,7 +2876,7 @@ contains
         call error("XLBOMD does not work with solvation models yet!")
       end if
       allocate(this%xlbomdIntegrator)
-      call Xlbomd_init(this%xlbomdIntegrator, env, input%ctrl%xlbomd, this%nIneqOrb)
+      call Xlbomd_init(this%xlbomdIntegrator, env%TLocalEnv, input%ctrl%xlbomd, this%nIneqOrb)
     end if
 
     this%minSccIter = getMinSccIters(this%tSccCalc, allocated(this%dftbU), this%nSpin)
@@ -2979,7 +2975,7 @@ contains
 
     end if
 
-    call this%initializeCharges(env, errStatus, initialSpins=input%ctrl%initialSpins,&
+    call this%initializeCharges(env%TLocalEnv, errStatus, initialSpins=input%ctrl%initialSpins,&
         & initialCharges=input%ctrl%initialCharges, hybridXcAlg=this%hybridXcAlg)
     if (errStatus%hasError()) call error(errStatus%message)
 
@@ -3101,13 +3097,13 @@ contains
     end if
 
     ! Set various options
-    this%tWriteAutotest = env%tGlobalLead .and. input%ctrl%tWriteTagged
-    this%tWriteDetailedXML = env%tGlobalLead .and. input%ctrl%tWriteDetailedXML
-    this%tWriteResultsTag = env%tGlobalLead .and. input%ctrl%tWriteResultsTag
-    this%tWriteCharges = env%tGlobalLead .and. input%ctrl%tWriteCharges
-    this%tWriteDetailedOut = env%tGlobalLead .and. input%ctrl%tWriteDetailedOut .and.&
+    this%tWriteAutotest = env%isGlobalLead .and. input%ctrl%tWriteTagged
+    this%tWriteDetailedXML = env%isGlobalLead .and. input%ctrl%tWriteDetailedXML
+    this%tWriteResultsTag = env%isGlobalLead .and. input%ctrl%tWriteResultsTag
+    this%tWriteCharges = env%isGlobalLead .and. input%ctrl%tWriteCharges
+    this%tWriteDetailedOut = env%isGlobalLead .and. input%ctrl%tWriteDetailedOut .and.&
         & .not. this%tRestartNoSC
-    this%tWriteBandDat = input%ctrl%tWriteBandDat .and. env%tGlobalLead&
+    this%tWriteBandDat = input%ctrl%tWriteBandDat .and. env%isGlobalLead&
         & .and. this%electronicSolver%providesEigenvals .and. .not.this%tRestartNoSC
 
     ! Check if stopfiles already exist and quit if yes
@@ -3143,8 +3139,8 @@ contains
       end if
     end if
 
-    if (env%tGlobalLead) then
-      call this%initOutputFiles(env)
+    if (env%isGlobalLead) then
+      call this%initOutputFiles(env%TLocalEnv)
     end if
 
     if (allocated(this%reks)) then
@@ -4313,9 +4309,9 @@ contains
 
       allocate(this%electronDynamics)
 
-      call TElecDynamics_init(this%electronDynamics, env, input%ctrl%elecDynInp, this%species0,&
-          & this%speciesName, this%tWriteAutotest, autotestTag, randomThermostat, this%cutOff,&
-          & this%mass, this%nAtom, this%atomEigVal, this%dispersion, this%nonSccDeriv,&
+      call TElecDynamics_init(this%electronDynamics, env%TLocalEnv, input%ctrl%elecDynInp,&
+          & this%species0, this%speciesName, this%tWriteAutotest, autotestTag, randomThermostat,&
+          & this%cutOff, this%mass, this%nAtom, this%atomEigVal, this%dispersion, this%nonSccDeriv,&
           & this%tPeriodic, this%parallelKS, this%tRealHS, this%kPoint, this%kWeight,&
           & this%isHybridXc, this%scc, this%tblite, this%eFieldScaling, this%hamiltonianType,&
           & this%denseDesc, input%ctrl%tSCC, errStatus)
@@ -4338,7 +4334,7 @@ contains
        & tSccCalc, tPeriodic, tFracCoord, latVec, origin)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Hamiltonian type
     integer, intent(in) :: hamiltonianType
@@ -4556,7 +4552,7 @@ contains
     class(TDftbPlusMain), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Error status
     type(TStatus), intent(out) :: errStatus
@@ -5181,7 +5177,7 @@ contains
   subroutine createRandomGenerators(env, seed, randomInit, randomThermostat)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Global seed used for initialisation of the random generator pool. If less than one, random
     !! initialisation of the seed will occur.
@@ -5214,17 +5210,17 @@ contains
     class(TDftbPlusMain), intent(inout) :: this
 
     !> Environment settings.
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Input data for the socket.
     type(ipiSocketCommInp), intent(inout) :: socketInput
 
     logical :: isStopRequested
 
-    if (env%tGlobalLead) then
+    if (env%isGlobalLead) then
       write(env%stdOut, "(A,1X,A)") "Initialising for socket communication to host",&
           & trim(socketInput%host)
-      this%socket = IpiSocketComm(env, socketInput)
+      this%socket = IpiSocketComm(env%TLocalEnv, socketInput)
     end if
     call receiveGeometryFromSocket(env, this%socket, this%tPeriodic, this%coord0, this%latVec,&
         & this%tCoordsChanged, this%tLatticeChanged, isStopRequested)
@@ -5244,7 +5240,7 @@ contains
     class(TDftbPlusMain), intent(in) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Holds the parsed input data.
     type(TInputData), intent(in) :: input
@@ -5426,7 +5422,7 @@ contains
     class(TDftbPlusMain), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     integer :: iDet
 
@@ -5481,7 +5477,7 @@ contains
     class(TDftbPlusMain), intent(inout) :: this
 
     !> Current environment
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Input data structure
     type(TInputData), intent(in) :: input
@@ -5689,7 +5685,7 @@ contains
       & blockUp)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Transport calculation parameters
     type(TTransPar), intent(inout) :: transpar
@@ -5734,7 +5730,7 @@ contains
     class(TDftbPlusMain), intent(inout) :: this
 
     !> Computing environment
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     integer :: nLocalCols, nLocalRows, nLocalKS
 
@@ -5816,7 +5812,7 @@ contains
     logical, intent(in) :: t2Component
 
     !> Computing environment data
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Operation status, if an error needs to be returned
     type(TStatus), intent(inout) :: errStatus
@@ -5839,7 +5835,7 @@ contains
   subroutine getDenseDescBlacs(env, rowBlock, colBlock, denseDesc, isSparseReorderRequired)
 
     !> Parallel environment
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Size of matrix row blocks
     integer, intent(in) :: rowBlock
@@ -5944,7 +5940,7 @@ contains
       & isCallBackApiEnabled)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Solver number (see dftbp_elecsolvers_elecsolvertypes)
     integer, intent(in) :: iSolver
@@ -6684,7 +6680,7 @@ contains
     class(TDftbPlusMain), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Whether plumed should be used
     logical, intent(in) :: tPlumed
@@ -7109,7 +7105,7 @@ contains
       & recCellVol, transpar, errStatus)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Input variables to use for setput
     type(TInputData), intent(in) :: input
@@ -7224,7 +7220,7 @@ contains
       end do
       block
         use dftbp_io_formatout, only : writeXYZFormat
-        if (env%tGlobalLead) then
+        if (env%isGlobalLead) then
           call writeXYZFormat("contactedTmp.xyz", tmpCoords0, tmpSpecies0, input%geom%speciesNames)
         end if
       end block
@@ -7325,7 +7321,7 @@ contains
   subroutine initCoulombInput_(env, ewaldAlpha, tolEwald, boundaryCond, coulombInput)
 
     !> Computational environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Ewald sum alpha splitting parameter
     real(dp), intent(in) :: ewaldAlpha
@@ -7477,7 +7473,7 @@ contains
       & poissonInput, dipoleCorrInput, sccCalc)
 
     !> Computational environment
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Atomic orbital information
     type(TOrbitals), intent(in) :: orb

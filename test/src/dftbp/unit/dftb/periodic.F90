@@ -10,7 +10,7 @@
 module test_dftb_periodic
   use fortuno_serial, only : suite => serial_suite_item, test_list
   use dftbp_common_accuracy, only : dp, minNeighDist
-  use dftbp_common_environment, only : TEnvironment, TEnvironment_init
+  use dftbp_common_environment, only : TLocalEnv, TLocalEnv_init
   use dftbp_common_globalenv, only : destructGlobalEnv, initGlobalEnv
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_periodic, only : allocateNeighbourArrays, distributeAtoms, fillNeighbourArrays,&
@@ -22,7 +22,7 @@ module test_dftb_periodic
   public :: tests
 
   type :: test_env
-    type(TEnvironment) :: env
+    type(TLocalEnv) :: env
   contains
     final :: final_test_env
   end type test_env
@@ -38,7 +38,7 @@ contains
 
     call initGlobalEnv(stdOut=stdOut)
     print *, "STDOUT: ", stdOut
-    call TEnvironment_init(this%env, stdOut=stdOut)
+    call TLocalEnv_init(this%env, stdOut=stdOut)
 
   end subroutine init_test_env
 

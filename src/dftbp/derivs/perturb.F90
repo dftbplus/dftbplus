@@ -13,7 +13,7 @@ module dftbp_derivs_perturb
   use, intrinsic :: ieee_arithmetic, only : ieee_quiet_nan, ieee_value
   use dftbp_common_accuracy, only : dp, lc, mc
   use dftbp_common_constants, only : AA__Bohr, Bohr__AA, Hartree__eV, quaternionName
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv, TCollectiveEnv
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_common_status, only : TStatus
   use dftbp_derivs_fermihelper, only : deltamn
@@ -202,7 +202,7 @@ contains
     class(TResponse), intent(in) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -389,11 +389,11 @@ contains
     write(env%stdOut,*)'Perturbation calculation with respect to applied electric field'
     write(env%stdOut,*)
 
-    call init_perturbation(env, parallelKS, this%tolDegen, nOrbs, nKpts, nSpin, nIndepHam, maxFill,&
-        & filling, ham, nFilled, nEmpty, dHam, dRho, idHam, idRho, degenTransform, hybridXc,&
-        & sSqrReal, over, neighbourList, nNeighbourSK, denseDesc, iSparseStart, img2CentCell,&
-        & dRhoOut, dRhoIn, dRhoInSqr, dRhoOutSqr, dPotential, orb, nAtom, tMetallic, neFermi,&
-        & eigvals, beta, Ef, kWeight)
+    call init_perturbation(env%TLocalEnv, parallelKS, this%tolDegen, nOrbs, nKpts, nSpin,&
+        & nIndepHam, maxFill, filling, ham, nFilled, nEmpty, dHam, dRho, idHam, idRho,&
+        & degenTransform, hybridXc, sSqrReal, over, neighbourList, nNeighbourSK, denseDesc,&
+        & iSparseStart, img2CentCell, dRhoOut, dRhoIn, dRhoInSqr, dRhoOutSqr, dPotential, orb,&
+        & nAtom, tMetallic, neFermi, eigvals, beta, Ef, kWeight)
 
     tSccCalc = allocated(sccCalc)
 
@@ -529,7 +529,7 @@ contains
     class(TResponse), intent(in) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -739,11 +739,11 @@ contains
       isSccRequired = isSccConvRequired
     end if
 
-    call init_perturbation(env, parallelKS, this%tolDegen, nOrbs, nKpts, nSpin, nIndepHam, maxFill,&
-        & filling, ham, nFilled, nEmpty, dHam, dRho, idHam, idRho, degenTransform, hybridXc,&
-        & sSqrReal, over, neighbourList, nNeighbourSK, denseDesc, iSparseStart, img2CentCell,&
-        & dRhoOut, dRhoIn, dRhoInSqr, dRhoOutSqr, dPotential, orb, nAtom, tMetallic, neFermi,&
-        & eigvals, beta, Ef, kWeight)
+    call init_perturbation(env%TLocalEnv, parallelKS, this%tolDegen, nOrbs, nKpts, nSpin,&
+        & nIndepHam, maxFill, filling, ham, nFilled, nEmpty, dHam, dRho, idHam, idRho,&
+        & degenTransform, hybridXc, sSqrReal, over, neighbourList, nNeighbourSK, denseDesc,&
+        & iSparseStart, img2CentCell, dRhoOut, dRhoIn, dRhoInSqr, dRhoOutSqr, dPotential, orb,&
+        & nAtom, tMetallic, neFermi, eigvals, beta, Ef, kWeight)
 
     write(env%stdOut,*)
     write(env%stdOut,*)'Perturbation calculation of atomic polarisability kernel'
@@ -913,7 +913,7 @@ contains
     class(TResponse), intent(in) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -1182,11 +1182,11 @@ contains
     nIter = maxSccIter
     isSccRequired = .true.
 
-    call init_perturbation(env, parallelKS, this%tolDegen, nOrbs, nKpts, nSpin, nIndepHam, maxFill,&
-        & filling, ham, nFilled, nEmpty, dHam, dRho, idHam, idRho, degenTransform, hybridXc,&
-        & sSqrReal, over, neighbourList, nNeighbourSK, denseDesc, iSparseStart, img2CentCell,&
-        & dRhoOut, dRhoIn, dRhoInSqr, dRhoOutSqr, dPotential, orb, nAtom, tMetallic, neFermi,&
-        & eigvals, beta, Ef, kWeight)
+    call init_perturbation(env%TLocalEnv, parallelKS, this%tolDegen, nOrbs, nKpts, nSpin,&
+        & nIndepHam, maxFill, filling, ham, nFilled, nEmpty, dHam, dRho, idHam, idRho,&
+        & degenTransform, hybridXc, sSqrReal, over, neighbourList, nNeighbourSK, denseDesc,&
+        & iSparseStart, img2CentCell, dRhoOut, dRhoIn, dRhoInSqr, dRhoOutSqr, dPotential, orb,&
+        & nAtom, tMetallic, neFermi, eigvals, beta, Ef, kWeight)
 
     allocate(dqOut(orb%mOrb, nAtom, nSpin))
     allocate(dqNetAtom(nAtom))
@@ -1354,7 +1354,7 @@ contains
     class(TResponse), intent(in) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> K-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -1663,11 +1663,11 @@ contains
       @:ASSERT(all(shape(dqdx) >= [nAtom, 3, nDerivs]))
     end if
 
-    call init_perturbation(env, parallelKS, this%tolDegen, nOrbs, nKpts, nSpin, nIndepHam, maxFill,&
-        & filling, ham, nFilled, nEmpty, dHam, dRho, idHam, idRho, degenTransform, hybridXc,&
-        & sSqrReal, over, neighbourList, nNeighbourSK, denseDesc, iSparseStart, img2CentCell,&
-        & dRhoOut, dRhoIn, dRhoInSqr, dRhoOutSqr, dPotential, orb, nAtom, tMetallic, neFermi,&
-        & eigvals, beta, Ef, kWeight)
+    call init_perturbation(env%TLocalEnv, parallelKS, this%tolDegen, nOrbs, nKpts, nSpin,&
+        & nIndepHam, maxFill, filling, ham, nFilled, nEmpty, dHam, dRho, idHam, idRho,&
+        & degenTransform, hybridXc, sSqrReal, over, neighbourList, nNeighbourSK, denseDesc,&
+        & iSparseStart, img2CentCell, dRhoOut, dRhoIn, dRhoInSqr, dRhoOutSqr, dPotential, orb,&
+        & nAtom, tMetallic, neFermi, eigvals, beta, Ef, kWeight)
 
     if (any(tMetallic)) then
       @:RAISE_ERROR(errStatus, -1, "Atom derivative perturbations are not currently supported for&
@@ -2401,7 +2401,7 @@ contains
       & eta)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -3065,7 +3065,7 @@ contains
       & eigvals, beta, Ef, kWeight)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS

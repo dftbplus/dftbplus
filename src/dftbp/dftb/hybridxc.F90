@@ -13,7 +13,7 @@
 module dftbp_dftb_hybridxc
   use dftbp_common_accuracy, only : distFudge, dp
   use dftbp_common_constants, only : imag, pi
-  use dftbp_common_environment, only : globalTimers, TEnvironment
+  use dftbp_common_environment, only : globalTimers, TLocalEnv, TCollectiveEnv
   use dftbp_common_schedule, only : getStartAndEndIndex
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_dense, only : getDescriptor
@@ -783,7 +783,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Atomic coordinates in absolute units
     real(dp), intent(in) :: rCoords(:,:)
@@ -838,7 +838,7 @@ contains
     class(THybridXcFunc), intent(inout), target :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> List of neighbours for each atom (symmetric version)
     type(TAuxNeighbourList), intent(in) :: symNeighbourList
@@ -938,7 +938,7 @@ contains
     class(THybridXcFunc), intent(inout), target :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> List of neighbours for each atom (symmetric version)
     type(TAuxNeighbourList), intent(in) :: symNeighbourList
@@ -1229,7 +1229,7 @@ contains
   subroutine getiKSiKSPrimeCompositeIndex(env, nS, nK, nKPrime, iKSComposite)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Total number of spin channels
     integer, intent(in) :: nS
@@ -1281,7 +1281,7 @@ contains
     class(THybridXcFunc), intent(in) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Nr. of neighbours for each atom.
     integer, intent(in) :: nNeighbourCamSym(:)
@@ -1328,7 +1328,7 @@ contains
 
     ! Lead process counts composite index entries for MPI parallelization
     ! (includes integral screening)
-    if (env%tGlobalLead) then
+    if (env%isGlobalLead) then
       ! First run over loops to count non-vanishing cycles
       ind = 0
       loopM1: do iAtM = 1, nAtom0
@@ -1399,7 +1399,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -1446,7 +1446,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Square (unpacked) density matrix
     real(dp), intent(in) :: deltaRhoSqr(:,:)
@@ -1520,7 +1520,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -2031,7 +2031,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -2081,7 +2081,7 @@ contains
       class(THybridXcFunc), intent(inout) :: this
 
       !> Environment settings
-      type(TEnvironment), intent(inout) :: env
+      type(TCollectiveEnv), intent(inout) :: env
 
       !> Dense matrix descriptor
       type(TDenseDescr), intent(in) :: denseDesc
@@ -2414,7 +2414,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -2658,8 +2658,8 @@ contains
     call mpifx_allreduceip(env%mpi%interGroupComm, HSqrCplxCam, MPI_SUM)
   #:endif
 
-    ! Safe for the serial case as well, since env%tGlobalLead = .true. for MPI-disabled binary
-    if (env%tGlobalLead) then
+    ! Safe for the serial case as well, since env%isGlobalLead = .true. for MPI-disabled binary
+    if (env%isGlobalLead) then
       this%hprevCplxHS(:,:,:) = HSqrCplxCam
     end if
 
@@ -2677,7 +2677,7 @@ contains
       & iCellVec, cellVec, iSparseStart, img2CentCell, kPoint, SSqrCplx)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -2757,7 +2757,7 @@ contains
     class(THybridXcFunc), intent(inout), target :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Square (unpacked) delta spin-density matrix at BvK real-space shifts
     real(dp), intent(in) :: deltaRhoSqr(:,:,:,:,:,:)
@@ -3055,8 +3055,8 @@ contains
     call mpifx_allreduceip(env%mpi%globalComm, HSqrCplxCam, MPI_SUM)
   #:endif
 
-    ! Safe for the serial case as well, since env%tGlobalLead = .true. for MPI-disabled binary
-    if (env%tGlobalLead) then
+    ! Safe for the serial case as well, since env%isGlobalLead = .true. for MPI-disabled binary
+    if (env%isGlobalLead) then
       this%hprevCplxHS(:,:,:) = this%hprevCplxHS + HSqrCplxCam
       HSqrCplxCam(:,:,:) = this%hprevCplxHS
     end if
@@ -3085,7 +3085,7 @@ contains
     class(THybridXcFunc), intent(inout), target :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Square (unpacked) delta spin-density matrix at BvK real-space shifts
     real(dp), intent(in) :: deltaRhoSqr(:,:,:,:,:,:)
@@ -3377,8 +3377,8 @@ contains
     call mpifx_allreduceip(env%mpi%globalComm, HSqrCplxCam, MPI_SUM)
   #:endif
 
-    ! Safe for the serial case as well, since env%tGlobalLead = .true. for MPI-disabled binary
-    if (env%tGlobalLead) then
+    ! Safe for the serial case as well, since env%isGlobalLead = .true. for MPI-disabled binary
+    if (env%isGlobalLead) then
       this%hprevCplxHS(:,:,:) = this%hprevCplxHS + HSqrCplxCam
       HSqrCplxCam(:,:,:) = this%hprevCplxHS
     end if
@@ -3398,7 +3398,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Total Fock-type exchange energy contribution
     real(dp), intent(out) :: camEnergy
@@ -3428,7 +3428,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> The (K, S) tuples of the local processor group (localKS(1:2,iKS))
     !> Usage: iK = localKS(1, iKS); iS = localKS(2, iKS)
@@ -4599,7 +4599,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -4670,7 +4670,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Square (unpacked) delta density matrix
     real(dp), intent(in) :: deltaRhoSqr(:,:,:)
@@ -4743,7 +4743,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Square (unpacked) delta density matrix
     complex(dp), intent(in) :: deltaRhoSqr(:,:)
@@ -4815,7 +4815,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Square (unpacked) delta density matrix
     complex(dp), intent(in) :: deltaRhoSqr(:,:,:)
@@ -5320,7 +5320,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !! Holds CAM gamma derivatives of a single interaction
     real(dp) :: tmp(3)
@@ -5365,7 +5365,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !! Indices of interacting atoms in central cell, as well as their global species index
     integer :: iAtM, iSpM, iAtN, iSpN
@@ -5407,7 +5407,7 @@ contains
   subroutine getFullFromDistributed(env, denseDesc, parallelKS, distrib, collected)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -5436,11 +5436,11 @@ contains
     nOrb = denseDesc%fullSize
     nSpin = maxval(parallelKS%groupKS(2, :, 0:))
     allocate(localLine(nOrb))
-    if (env%mpi%tGlobalLead) allocate(collected(nOrb, nOrb, nSpin), source=0.0_dp)
+    if (env%mpi%isGlobalLead) allocate(collected(nOrb, nOrb, nSpin), source=0.0_dp)
 
     call collector%init(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, "c")
 
-    leadOrFollow: if (env%mpi%tGlobalLead) then
+    leadOrFollow: if (env%mpi%isGlobalLead) then
       do iKS = 1, parallelKS%maxGroupKS
         group: do iGroup = 0, env%mpi%nGroup - 1
           if (iKS > parallelKS%nGroupKS(iGroup)) then
@@ -5461,7 +5461,7 @@ contains
     else
       do iKS = 1, parallelKS%nLocalKS
         do iEig = 1, nOrb
-          if (env%mpi%tGroupLead) then
+          if (env%mpi%isGroupLead) then
             call collector%getline_lead(env%blacs%orbitalGrid, iEig, distrib(:,:,iKS),&
                 & localLine)
             call mpifx_send(env%mpi%interGroupComm, localLine, env%mpi%interGroupComm%leadrank)
@@ -5479,7 +5479,7 @@ contains
   subroutine scatterFullToDistributed(env, denseDesc, parallelKS, collected, distrib)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -5511,7 +5511,7 @@ contains
 
     call collector%init(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, "c")
 
-    leadOrFollow: if (env%mpi%tGlobalLead) then
+    leadOrFollow: if (env%mpi%isGlobalLead) then
       do iKS = 1, parallelKS%maxGroupKS
         group: do iGroup = 0, env%mpi%nGroup - 1
           if (iKS > parallelKS%nGroupKS(iGroup)) then
@@ -5531,7 +5531,7 @@ contains
     else
       do iKS = 1, parallelKS%nLocalKS
         do iEig = 1, nOrb
-          if (env%mpi%tGroupLead) then
+          if (env%mpi%isGroupLead) then
             call mpifx_recv(env%mpi%interGroupComm, localLine, env%mpi%interGroupComm%leadrank)
             call collector%setline_lead(env%blacs%orbitalGrid, iEig, localLine, distrib(:,:,iKS))
           else
@@ -5561,7 +5561,7 @@ contains
     class(THybridXcFunc), intent(inout), target :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -5731,7 +5731,7 @@ contains
       & camdGammaAO)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -6393,7 +6393,7 @@ contains
     class(THybridXcFunc), intent(inout), target :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -6490,7 +6490,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc

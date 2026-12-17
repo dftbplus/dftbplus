@@ -17,7 +17,7 @@
 !> * Onsite corrections are not included in this version
 module dftbp_reks_reksgrad
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : globalTimers, TEnvironment
+  use dftbp_common_environment, only : globalTimers, TLocalEnv, TCollectiveEnv
   use dftbp_common_schedule, only : assembleChunks, distributeRangeWithWorkload
   use dftbp_dftb_coulomb, only : addInvRPrime
   use dftbp_dftb_hybridxc, only : THybridXcFunc
@@ -60,7 +60,7 @@ contains
       & fillingL, eigenvecs, Lpaired, Efunc, isHybridXc, edmSpL)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -193,7 +193,7 @@ contains
       & iPair, iSquare, orb, shift, Lpaired, gradL, Hderiv, Sderiv)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> x,y,z derivatives for each real atom in the system
     real(dp), intent(out) :: deriv(:,:)
@@ -414,7 +414,7 @@ contains
       & GammaAO, GammaDeriv, SpinAO, LrGammaAO, LrGammaDeriv)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> SCC module internal variables
     type(TScc), allocatable, intent(inout) :: sccCalc
@@ -627,7 +627,7 @@ contains
       & Nc, Na, reksAlg, tSSR, isHybridXc, G1, weightIL, omega, Rab)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -824,7 +824,7 @@ contains
       & Na, Glevel, reksAlg, tSaveMem, A1e, A1ePre, Aall)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Eigenvectors on eixt
     real(dp), intent(in) :: eigenvecs(:,:,:)
@@ -915,7 +915,7 @@ contains
       & weightL, Nc, Na, rstate, reksAlg, tSSR, isHybridXc, XT)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -1154,7 +1154,7 @@ contains
       & Nc, Na, Lstate, Lpaired, reksAlg, isHybridXc, XTL)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -1388,7 +1388,7 @@ contains
       & orderRmatL, getDenseAO, Lpaired, Glevel, tSaveMem, isHybridXc, ZmatL)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -2090,7 +2090,7 @@ contains
       & tBlur, SAgrad, SIgrad, SSRgrad)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> SCC module internal variables
     type(TScc), allocatable, intent(inout) :: sccCalc
@@ -2273,7 +2273,7 @@ contains
       ! SA-REKS state
       do ist = 1, nstates
         if (ist /= SAstates) then
-          call getRmatSp(env, denseDesc, neighbourList, nNeighbourSK, &
+          call getRmatSp(env%TLocalEnv, denseDesc, neighbourList, nNeighbourSK, &
               & iSparseStart, img2CentCell, orb, RmatL(:,:,:,ist), &
               & tmpRmatL(:,:,ist))
         end if
@@ -2281,14 +2281,14 @@ contains
       ! state-interaction term
       tmpRdelL(:,:,:) = 0.0_dp
       do ist = 1, nstHalf
-        call getRmatSp(env, denseDesc, neighbourList, nNeighbourSK, &
+        call getRmatSp(env%TLocalEnv, denseDesc, neighbourList, nNeighbourSK, &
             & iSparseStart, img2CentCell, orb, RdelL(:,:,:,ist) + &
             & tmpRL(:,:,:,ist), tmpRdelL(:,:,ist))
       end do
     else
       ! SA-REKS or SSR or L state
       tmpRmatL(:,:,:) = 0.0_dp
-      call getRmatSp(env, denseDesc, neighbourList, nNeighbourSK, &
+      call getRmatSp(env%TLocalEnv, denseDesc, neighbourList, nNeighbourSK, &
           & iSparseStart, img2CentCell, orb, RmatL(:,:,:,1), &
           & tmpRmatL(:,:,1))
     end if
@@ -2378,7 +2378,7 @@ contains
           & iSparseStart, img2CentCell, orb, RmatL, RmatSpL)
 
         !> Environment settings
-        type(TEnvironment), intent(inout) :: env
+        type(TLocalEnv), intent(inout) :: env
 
         !> Dense matrix descriptor
         type(TDenseDescr), intent(in) :: denseDesc
@@ -2601,7 +2601,7 @@ contains
       & pcCharges, blurWidths, rVec, gVec, alpha, vol, tPeriodic, tBlur, chrgForces)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> atomic coordinates
     real(dp), intent(in) :: qmCoords(:,:)
@@ -3902,7 +3902,7 @@ contains
       & HxcSpS, HxcSpD, orderRmatL, getDenseAO, Lpaired, RmatL, ZmatL)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -4026,7 +4026,7 @@ contains
       & LrGammaAO, overSqr, RmatL, orderRmatL, Lpaired, isHybridXc, ZmatL)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -5332,7 +5332,7 @@ contains
       & getAtomIndex, orderRmatL, SAstates, tNAC, tPeriodic, tBlur, deriv1, deriv2)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> central cell coordinates of atoms
     real(dp), intent(inout) :: coord0(:,:)
@@ -5500,7 +5500,7 @@ contains
           & blurWidths, rVec, gVec, alpha, vol, tPeriodic, tBlur, QinvRderiv)
 
         !> Environment settings
-        type(TEnvironment), intent(inout) :: env
+        type(TCollectiveEnv), intent(inout) :: env
 
         !> central cell coordinates of atoms
         real(dp), intent(in) :: qmCoords(:,:)

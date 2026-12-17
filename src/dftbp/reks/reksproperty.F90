@@ -16,7 +16,7 @@
 !> * Only for closed shell system.
 !> * Onsite corrections are not included in this version
 module dftbp_reks_reksproperty
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_accuracy, only : dp
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_densitymatrix, only : TDensityMatrix
@@ -42,7 +42,7 @@ module dftbp_reks_reksproperty
       & unrelRhoSqr, unrelTdm, densityMatrix, errStatus)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Eigenvectors on eixt
     real(dp), intent(inout) :: eigenvecs(:,:)
@@ -242,7 +242,7 @@ module dftbp_reks_reksproperty
       & tSSR, tNAC, relRhoSqr)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Eigenvectors on eixt
     real(dp), intent(inout) :: eigenvecs(:,:)
@@ -407,7 +407,7 @@ module dftbp_reks_reksproperty
       & Lpaired, Nc, Na, Lstate, reksAlg, relRhoSqr)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Eigenvectors on eixt
     real(dp), intent(inout) :: eigenvecs(:,:)

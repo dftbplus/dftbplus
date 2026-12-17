@@ -10,7 +10,7 @@
 !> Contains the interface to the ELPA solver
 module dftbp_elecsolvers_elpa
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
 #:if WITH_ELPA
   use dftbp_extlibs_elpa, only : elpa_allocate, elpa_autotune_deallocate, elpa_autotune_t,&
       & elpa_deallocate, elpa_init, elpa_t, elpa_uninit, ELPA_AUTOTUNE_DOMAIN_COMPLEX,&
@@ -167,7 +167,7 @@ contains
     type(TElpa), intent(out) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Input structure read from config file
     type(TElpaInp), intent(inout) :: inp

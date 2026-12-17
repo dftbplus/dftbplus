@@ -12,7 +12,7 @@
 module dftbp_dftb_periodic
   use dftbp_common_accuracy, only : dp, minNeighDist2, tolSameDist, tolSameDist2
   use dftbp_common_constants, only : pi
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_common_memman, only : incrmntOfArray, TAlignedArray
   use dftbp_common_schedule, only : assembleChunks, distributeRangeInChunks, getChunkRanges
   use dftbp_common_status, only : TStatus
@@ -381,7 +381,7 @@ contains
       & nAllAtom, coord0, species0, cutoff, rCellVec, errStatus, symmetric, helicalBoundConds)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Coordinates of all interacting atoms on exit
     real(dp), allocatable, intent(inout) :: coord(:,:)
@@ -476,7 +476,7 @@ contains
     type(TStatus), intent(out) :: errStatus
 
     !> Environment settings
-    type(TEnvironment), intent(in), optional :: env
+    type(TCollectiveEnv), intent(in), optional :: env
 
     !> Optional, whether the map should be symmetric (dftb default = .false.)
     logical, intent(in), optional :: symmetric
@@ -703,7 +703,7 @@ contains
     type(TNeighbourList), intent(inout) :: neigh
 
     !> Environment
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Number of neighbours of an atom in the central cell
     integer, intent(in) :: nNeighbour(:)
@@ -890,7 +890,7 @@ contains
     integer, intent(in) :: nAtom
 
     !> Environment settings
-    type(TEnvironment), intent(in), optional :: env
+    type(TCollectiveEnv), intent(in), optional :: env
 
     integer :: dataLength
     #:if WITH_MPI

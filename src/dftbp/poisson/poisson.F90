@@ -18,7 +18,7 @@
 module dftbp_poisson_poisson
   use dftbp_common_accuracy, only : dp
   use dftbp_common_constants, only : Bohr__AA, hartree__eV, pi
-  use dftbp_common_environment, only : globalTimers, TEnvironment
+  use dftbp_common_environment, only : globalTimers, TLocalEnv, TCollectiveEnv
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_extlibs_mudpack, only : mud3
   use dftbp_io_message, only : warning
@@ -129,7 +129,7 @@ module dftbp_poisson_poisson
  subroutine poiss_savepotential(env)
 
    !> Environment settings
-   type(TEnvironment), intent(inout) :: env
+   type(TCollectiveEnv), intent(inout) :: env
 
    real(kind=dp), DIMENSION(3,1) :: fakegrad
    real(kind=dp), DIMENSION(1,1) :: fakeshift
@@ -183,7 +183,7 @@ module dftbp_poisson_poisson
  subroutine init_poissbox(env, iErr)
 
   !> Environment
-  type(TEnvironment), intent(in) :: env
+  type(TLocalEnv), intent(in) :: env
 
   !> Error code, 0 if no problems
   integer, intent(out), optional :: iErr
@@ -378,7 +378,7 @@ module dftbp_poisson_poisson
 subroutine mudpack_drv(env, SCC_in, V_L_atm, grad_V, iErr)
 
   !> Environment settings
-  type(TEnvironment), intent(inout) :: env
+  type(TCollectiveEnv), intent(inout) :: env
 
   !> Control flag:
   integer, intent(in) :: SCC_in
@@ -669,7 +669,7 @@ case(GetPOT)     !Poisson called in order to calculate potential in SCC
     if (cluster.and.period .and. niter_.eq.1) then
       call env%globalTimer%startTimer(globalTimers%poissonEwald)
       if (id0) then
-        call set_phi_periodic(env, phi_,iparm,fparm)
+        call set_phi_periodic(env%TLocalEnv, phi_,iparm,fparm)
       end if
       call env%globalTimer%stopTimer(globalTimers%poissonEwald)
     end if
@@ -710,12 +710,12 @@ case(GetPOT)     !Poisson called in order to calculate potential in SCC
          if (ReadBulk) then
            !Read old bulk potential
            call env%globalTimer%startTimer(globalTimers%poissonBulkRead)
-           call readbulk_pot(env, bulk)
+           call readbulk_pot(env%TLocalEnv, bulk)
            call env%globalTimer%stopTimer(globalTimers%poissonBulkRead)
          else
            !Compute bulk potential
            call env%globalTimer%startTimer(globalTimers%poissonBulkCalc)
-           call compbulk_pot(env, bulk,iparm,fparm)
+           call compbulk_pot(env%TLocalEnv, bulk,iparm,fparm)
            ReadBulk=.true.
            call env%globalTimer%stopTimer(globalTimers%poissonBulkCalc)
          end if
@@ -873,7 +873,7 @@ case(GetGRAD)    ! Poisson called in order to calculate atomic shift gradient
 case(SavePOT)    ! Poisson called in order to save potential and charge density
  !////////////////////////////////////////////////////////////////////////
 
-    if (id0) call save_pot(env, iparm,fparm,dlx,dly,dlz,phi_,rhs_)
+    if (id0) call save_pot(env%TLocalEnv, iparm,fparm,dlx,dly,dlz,phi_,rhs_)
 
  !///////////////////////////////////////////
 case(CLEAN)       ! Deallocate Poisson variables
@@ -913,7 +913,7 @@ end subroutine finalize_mudpack
 subroutine set_rhs(env, iparm, fparm, dlx, dly, dlz, rhs, bulk)
 
   !> Environment settings
-  type(TEnvironment), intent(inout) :: env
+  type(TCollectiveEnv), intent(inout) :: env
 
   integer :: iparm(23)
   real(kind=dp) :: fparm(8),dlx,dly,dlz
@@ -969,7 +969,7 @@ subroutine set_rhs(env, iparm, fparm, dlx, dly, dlz, rhs, bulk)
     !! Set a renormalization volume for grid projection
 
     if (do_renorm) then
-      call renormalization_volume(env, iparm_tmp,fparm_tmp,dlx,dly,dlz,fixed_renorm)
+      call renormalization_volume(env%TLocalEnv, iparm_tmp,fparm_tmp,dlx,dly,dlz,fixed_renorm)
       do_renorm = .false.
     endif
 
@@ -1002,7 +1002,7 @@ subroutine set_rhs(env, iparm, fparm, dlx, dly, dlz, rhs, bulk)
  #:endif
 
     if (do_renorm) then
-      call renormalization_volume(env, iparm,fparm,dlx,dly,dlz,fixed_renorm)
+      call renormalization_volume(env%TLocalEnv, iparm,fparm,dlx,dly,dlz,fixed_renorm)
       do_renorm = .false.
     endif
 
@@ -1036,7 +1036,7 @@ subroutine renormalization_volume(env, iparm, fparm, dlx, dly, dlz, fixed)
   implicit none
 
   !> Environment
-  type(TEnvironment), intent(in) :: env
+  type(TLocalEnv), intent(in) :: env
 
   integer :: iparm(23)
   real(kind=dp) :: fparm(8)
@@ -1563,7 +1563,7 @@ end subroutine gradient_V
 subroutine save_pot(env, iparm,fparm,dlx,dly,dlz,phi,rhs)
 
   !> Environment
-  type(TEnvironment), intent(in) :: env
+  type(TLocalEnv), intent(in) :: env
 
   integer, intent(in) :: iparm(23)
   real(kind=dp), intent(in) :: fparm(8)
@@ -1784,7 +1784,7 @@ subroutine save_pot(env, iparm,fparm,dlx,dly,dlz,phi,rhs)
  subroutine set_phi_periodic(env, phi, iparm, fparm)
 
    !> Environment
-   type(TEnvironment), intent(in) :: env
+   type(TLocalEnv), intent(in) :: env
 
    real(dp), dimension(:,:,:) :: phi
    integer, dimension(:) :: iparm
@@ -1885,7 +1885,7 @@ subroutine save_pot(env, iparm,fparm,dlx,dly,dlz,phi,rhs)
  real(dp) function rho(env, xx1,yy1,zz1)
 
    !> Environment
-   type(TEnvironment), intent(in) :: env
+   type(TLocalEnv), intent(in) :: env
 
    real(dp) :: xx1, yy1, zz1
    real(dp) :: xx, yy, zz

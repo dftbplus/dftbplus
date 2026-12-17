@@ -11,7 +11,7 @@
 program skderivs
   use dftbp_common_accuracy, only : dp, lc
   use dftbp_common_constants, only : maxL, shellNames
-  use dftbp_common_environment, only : TEnvironment, TEnvironment_init
+  use dftbp_common_environment, only : TLocalEnv, TLocalEnv_init
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_common_globalenv, only : destructGlobalEnv, ensureSerialRun, initGlobalEnv
   use dftbp_dftb_slakoeqgrid, only : getNIntegrals, getSKIntegrals, init, skEqGridNew, skEqGridOld,&
@@ -26,7 +26,7 @@ program skderivs
       & string
 implicit none (type, external)
 
-  type(TEnvironment) :: env
+  type(TLocalEnv) :: env
 
   !> Contains the data necessary for the main program
   type TInputData
@@ -44,7 +44,7 @@ implicit none (type, external)
 
   call initGlobalEnv()
   call ensureSerialRun()
-  call TEnvironment_init(env)
+  call TLocalEnv_init(env)
 
   call parseHSDInput(env, inp, "skderivs_in.hsd", "skderivs_in")
   call main(env, inp)
@@ -59,7 +59,7 @@ contains
   subroutine main(env, inp)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> instance
     type(TInputData), intent(inout) :: inp
@@ -156,7 +156,7 @@ contains
   subroutine parseHSDInput(env, inp, hsdInputName, rootTag)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> parsed data
     type(TInputData), intent(out) :: inp

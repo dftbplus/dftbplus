@@ -10,7 +10,7 @@
 !> H5 H-bond correction. Scales the gamma function at short-range for H-bond acceptor element pairs.
 !> See http://dx.doi.org/10.1021/acs.jctc.7b00629 for details.
 module dftbp_dftb_h5correction
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_accuracy, only : dp, mc
   use dftbp_dftb_vdwdata, only : getVdwData
   use dftbp_io_message, only : warning
@@ -75,7 +75,7 @@ contains
     type(TH5Correction), intent(out) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Input parameters
     type(TH5CorrectionInput), intent(inout) :: input

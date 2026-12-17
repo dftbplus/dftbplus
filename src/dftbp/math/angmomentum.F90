@@ -11,7 +11,7 @@
 module dftbp_math_angmomentum
   use dftbp_common_accuracy, only : dp
   use dftbp_common_constants, only : imag
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_math_matrixops, only : makeSimilarityTrans
   use dftbp_type_commontypes, only : TOrbitals
   use dftbp_type_densedescr, only : TDenseDescr
@@ -122,7 +122,7 @@ contains
   subroutine getLOnsite(env, Lshell, rho, denseDesc, orb, species)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> resulting orbital angular momentum (cartesian component, atomic shell, atom)
     real(dp), intent(out) :: Lshell(:,:,:)

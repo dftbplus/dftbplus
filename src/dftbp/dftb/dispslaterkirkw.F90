@@ -25,7 +25,7 @@
 module dftbp_dftb_dispslaterkirkw
   use dftbp_common_accuracy, only : dp, tolDispDamp, tolDispersion
   use dftbp_common_constants, only : pi
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_common_schedule, only : assembleChunks, distributeRangeWithWorkload
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_dispcommon, only : addDispEGr_per_atom, getMaxGDispersion, getMaxRDispersion,&
@@ -225,7 +225,7 @@ contains
     class(TDispSlaKirk), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Updated neighbour list.
     type(TNeighbourList), intent(in) :: neigh
@@ -331,7 +331,7 @@ contains
     class(TDispSlaKirk), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> List of neighbours to atoms
     type(TNeighbourList), intent(in) :: neigh
@@ -397,7 +397,7 @@ contains
       & img2CentCell, c6, rVdW2, energies, gradients, dampCorrection, stress, vol)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Nr. of atoms (without periodic images)
     integer, intent(in) :: nAtom

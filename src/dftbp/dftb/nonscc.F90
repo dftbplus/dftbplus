@@ -11,7 +11,7 @@
 !! derivatives.
 module dftbp_dftb_nonscc
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_common_schedule, only : assembleChunks, distributeRangeInChunks
   use dftbp_dftb_sk, only : rotateH0
   use dftbp_dftb_slakocont, only : getMIntegrals, getSKIntegrals, TSlakoCont
@@ -67,7 +67,7 @@ contains
       & iPair, orb)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Returns the non-self-consistent Hamiltonian
     real(dp), intent(out) :: ham(:)
@@ -128,7 +128,7 @@ contains
   subroutine buildS(env, over, skOverCont, coords, nNeighbourSK, iNeighbours, species, iPair, orb)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Returns the overlap
     real(dp), intent(out) :: over(:)
@@ -255,7 +255,7 @@ contains
     real(dp), intent(out) :: deriv(:,:)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Container for the SK integrals
     type(TSlakoCont), intent(in) :: skCont

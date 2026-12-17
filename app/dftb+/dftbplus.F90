@@ -8,7 +8,7 @@
 #:include 'common.fypp'
 
 program dftbplus
-  use dftbp_common_environment, only : TEnvironment, TEnvironment_init
+  use dftbp_common_environment, only : TCollectiveEnv, TCollectiveEnv_init
   use dftbp_common_globalenv, only : destructGlobalEnv, initGlobalEnv
   use dftbp_common_release, only : releaseName, releaseYear
   use dftbp_dftbplus_hsdhelpers, only : parseHsdInput
@@ -21,16 +21,16 @@ program dftbplus
   use dftbp_io_formatout, only : printDftbHeader
   implicit none (type, external)
 
-  type(TEnvironment) :: env
+  type(TCollectiveEnv) :: env
   type(TInputData), allocatable :: input
   type(TDftbPlusMain), allocatable, target :: main
   integer :: stdOut
 
   call initGlobalEnv(stdOut=stdOut)
-  call TEnvironment_init(env, stdOut=stdOut)
+  call TCollectiveEnv_init(env, stdOut=stdOut)
   call printDftbHeader(env%stdOut, releaseName, releaseYear)
   allocate(input)
-  call parseHsdInput(env, input)
+  call parseHsdInput(env%TLocalEnv, input)
   allocate(main)
   call main%initProgramVariables(input, env)
   deallocate(input)

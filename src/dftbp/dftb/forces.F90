@@ -11,7 +11,7 @@
 module dftbp_dftb_forces
   use dftbp_common_accuracy, only : dp
   use dftbp_common_constants, only : pi
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_common_schedule, only : assembleChunks, distributeRangeWithWorkload
   use dftbp_geometry_boundarycond, only : zAxis
   use dftbp_dftb_nonscc, only : TNonSccDiff
@@ -46,7 +46,7 @@ contains
       & species, iNeighbour, nNeighbourSK, img2CentCell, iPair, orb, tHelical)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> x,y,z derivatives for each real atom in the system
     real(dp), intent(out) :: deriv(:,:)
@@ -120,7 +120,7 @@ contains
       & coords, species, iNeighbour, nNeighbourSK, img2CentCell, iPair, orb)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> x,y,z derivatives for each real atom in the system
     real(dp), intent(out) :: deriv(:,:)
@@ -223,7 +223,7 @@ contains
       & species, iNeighbour, nNeighbourSK, img2CentCell, iPair, orb)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> x,y,z derivatives for each real atom in the system
     real(dp), intent(out) :: deriv(:,:)
@@ -326,7 +326,7 @@ contains
       & species, iNeighbour, nNeighbourSK, img2CentCell, iPair, orb, shift, tHelical)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> x,y,z derivatives for each real atom in the system
     real(dp), intent(out) :: deriv(:,:)
@@ -416,7 +416,7 @@ contains
       & coords, species, iNeighbour, nNeighbourSK, img2CentCell, iPair, orb, shift)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> x,y,z derivatives for each real atom in the system
     real(dp), intent(out) :: deriv(:,:)
@@ -549,7 +549,7 @@ contains
       & coords, species, iNeighbour, nNeighbourSK, img2CentCell, iPair, orb, shift)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> x,y,z derivatives for each real atom in the system
     real(dp), intent(out) :: deriv(:,:)
@@ -675,7 +675,7 @@ contains
       & species, iNeighbour, nNeighbourSK, img2CentCell, iPair, orb, shift, iShift)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> x,y,z derivatives for each real atom in the system
     real(dp), intent(out) :: deriv(:,:)

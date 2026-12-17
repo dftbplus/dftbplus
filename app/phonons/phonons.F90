@@ -16,7 +16,7 @@ program phonons
   use phonons_libnegfint, only : calc_phonon_current, init_tun_proj, negf_init, negf_init_str
   use dftbp_common_accuracy, only : dp, lc
   use dftbp_common_constants, only : Bohr__AA, Hartree__cm, Hartree__eV, Hartree__J, hbar, pi
-  use dftbp_common_environment, only : TEnvironment, TEnvironment_init
+  use dftbp_common_environment, only : TCollectiveEnv, TCollectiveEnv_init
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_common_globalenv, only : destructGlobalEnv, initGlobalEnv, tIOProc
   use dftbp_io_message, only : error
@@ -25,7 +25,7 @@ program phonons
   use dftbp_math_simplealgebra, only : invert33
   implicit none (type, external)
 
-  type(TEnvironment) :: env
+  type(TCollectiveEnv) :: env
   logical :: tInitialized
   real(dp), allocatable :: tunnTot(:,:), ldosTot(:,:), conductance(:,:)
   real(dp), allocatable :: currLead(:)
@@ -35,7 +35,7 @@ program phonons
   integer :: nProcs
 
   call initGlobalEnv()
-  call TEnvironment_init(env)
+  call TCollectiveEnv_init(env)
   call printHeader(env%stdOut)
   call initProgramVariables(env)
   call TTaggedWriter_init(taggedWriter)

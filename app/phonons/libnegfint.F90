@@ -27,7 +27,7 @@
 
 module phonons_libnegfint
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_common_globalenv, only : tIoProc
   use dftbp_extlibs_negf, only : associate_ldos, associate_lead_currents, associate_transmission,&
@@ -82,7 +82,7 @@ contains
   subroutine negf_init(env, transpar, tundos, initinfo)
 
     !> Environment settings, suplying the global comm world
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Parameters for the transport calculation
     Type(TTranspar), intent(in) :: transpar
@@ -420,7 +420,7 @@ contains
                         & currLead, conductance, twriteTunn, twriteLDOS)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> The dynamical matrix of the system
     real(dp), intent(in) :: DynMat(:,:)

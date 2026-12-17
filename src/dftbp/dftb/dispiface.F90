@@ -8,7 +8,7 @@
 !> Common interface for all dispersion modules.
 module dftbp_dftb_dispiface
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_periodic, only : TNeighbourList
   use dftbp_type_commontypes, only : TOrbitals
@@ -58,13 +58,13 @@ module dftbp_dftb_dispiface
 
     !> Update internal stored coordinate
     subroutine updateCoordsIface(this, env, neigh, img2CentCell, coords, species0, stat)
-      import :: TDispersionIface, TEnvironment, TNeighbourList, dp, TStatus
+      import :: TDispersionIface, TCollectiveEnv, TNeighbourList, dp, TStatus
 
       !> Data structure
       class(TDispersionIface), intent(inout) :: this
 
       !> Computational environment settings
-      type(TEnvironment), intent(in) :: env
+      type(TCollectiveEnv), intent(in) :: env
 
       !> List of neighbours to atoms
       type(TNeighbourList), intent(in) :: neigh
@@ -111,13 +111,13 @@ module dftbp_dftb_dispiface
     !> Get force contributions
     subroutine addGradientsIface(this, env, neigh, img2CentCell, coords, species0, &
         & gradients, stat)
-      import :: TDispersionIface, TEnvironment, TNeighbourList, dp
+      import :: TDispersionIface, TCollectiveEnv, TNeighbourList, dp
 
       !> Data structure
       class(TDispersionIface), intent(inout) :: this
 
       !> Computational environment settings
-      type(TEnvironment), intent(in) :: env
+      type(TCollectiveEnv), intent(in) :: env
 
       !> List of neighbours to atoms
       type(TNeighbourList), intent(in) :: neigh
@@ -223,7 +223,7 @@ contains
     class(TDispersionIface), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Species, shape: [nAtom]
     integer, intent(in) :: species(:)

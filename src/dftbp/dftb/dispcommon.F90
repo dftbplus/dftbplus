@@ -14,7 +14,7 @@
 module dftbp_dftb_dispcommon
   use dftbp_common_accuracy, only : dp, lc, nSearchIter
   use dftbp_common_constants, only : pi
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_common_schedule, only : assembleChunks, distributeRangeInChunks
   use dftbp_io_message, only : error
   use dftbp_math_errorfunction, only : erfcwrap
@@ -37,7 +37,7 @@ contains
       & img2CentCell, c6, eta, vol, gLatVecs, energies, gradients, stress)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Nr. of atoms (without periodic images)
     integer, intent(in) :: nAtom
@@ -189,7 +189,7 @@ contains
       & neighDist2, img2CentCell, c6, eta, vol, gLatVecs, energies, gradients, stress)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Nr. of atoms (without periodic images)
     integer, intent(in) :: nAtom

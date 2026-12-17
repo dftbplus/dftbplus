@@ -11,7 +11,7 @@
 !> Functions and local variables for the SCC calculation.
 module dftbp_dftb_scc
   use dftbp_common_accuracy, only : dp, minNeighDist
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv, TCollectiveEnv
   use dftbp_common_status, only : TStatus
   use dftbp_geometry_boundarycond, only : boundaryCondsEnum, TBoundaryConds
   use dftbp_dftb_chargepenalty, only : TChrgPenalty, TChrgPenalty_init
@@ -244,7 +244,7 @@ contains
     type(TSccInput), intent(inout) :: input
 
     !> Environment
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Orbital information
     type(TOrbitals), intent(in) :: orb
@@ -271,7 +271,7 @@ contains
 
     select case (this%elstatType)
     case (elstatTypes%gammaFunc)
-      call initShortGamma_(env, input%shortGammaInput, orb, this%shortGamma)
+      call initShortGamma_(env%TLocalEnv, input%shortGammaInput, orb, this%shortGamma)
       call initCoulomb_(input%coulombInput, env, this%nAtom, this%coulomb)
     case (elstatTypes%poisson)
       #:block REQUIRES_COMPONENT('Poisson-solver', WITH_POISSON)
@@ -347,7 +347,7 @@ contains
     class(TScc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> New unfolded coordinates of the atoms in the central cell
     real(dp), intent(in) :: coord0(:,:)
@@ -368,7 +368,7 @@ contains
     select case (this%elstatType)
     case (elstatTypes%gammaFunc)
       call this%coulomb%updateCoords(env, neighList, coord, species)
-      call this%shortGamma%updateCoords(env, coord, species, neighList)
+      call this%shortGamma%updateCoords(env%TLocalEnv, coord, species, neighList)
     case (elstatTypes%poisson)
       #:block REQUIRES_COMPONENT('Poisson-solver', WITH_POISSON)
         ! Poisson solver needs currently the unfolded central cell coordinates (coord0), because the
@@ -445,7 +445,7 @@ contains
     class(TScc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Orbital resolved charges. Shape: [mOrb, nAtom, nSpin].
     real(dp), intent(in) :: qOrbital(:,:,:)
@@ -470,7 +470,7 @@ contains
     select case (this%elstatType)
     case (elstatTypes%gammaFunc)
       call this%shortGamma%updateCharges(orb, species, this%deltaQShell)
-      call this%coulomb%updateCharges(env, orb, species, this%deltaQAtom)
+      call this%coulomb%updateCharges(env%TLocalEnv, orb, species, this%deltaQAtom)
     case (elstatTypes%poisson)
       #:block REQUIRES_COMPONENT('Poisson-solver', WITH_POISSON)
         call this%poisson%updateCharges(env, qOrbital(:,:,1), q0)
@@ -492,7 +492,7 @@ contains
     class(TScc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Contains information about the atomic orbitals in the system
     type(TOrbitals), intent(in) :: orb
@@ -643,7 +643,7 @@ contains
     class(TScc), intent(in) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Atom resolved gamma
     real(dp), intent(out) :: gammaMat(:,:)
@@ -835,7 +835,7 @@ contains
     class(TScc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Has force contribution added
     real(dp), intent(inout) :: force(:,:)
@@ -897,7 +897,7 @@ contains
     real(dp), intent(inout) :: st(:,:)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Species for each atom.
     integer, intent(in) :: species(:)
@@ -1005,7 +1005,7 @@ contains
     class(TScc), intent(in) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Atomic part of derivative
     real(dp), intent(inout) :: vAt(:)
@@ -1057,7 +1057,7 @@ contains
     class(TScc), intent(in) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Atomic species
     integer, intent(in) :: species(:)
@@ -1116,7 +1116,7 @@ contains
     real(dp), intent(out) :: pot(:)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Sites to calculate potential
     real(dp), intent(in) :: locations(:,:)
@@ -1169,7 +1169,7 @@ contains
     real(dp), intent(out) :: V(:)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Sites to calculate potential
     real(dp), intent(in) :: locations(:,:)
@@ -1197,7 +1197,7 @@ contains
     class(TScc), intent(in) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Derivative (gradient) of shift of every atom w.r.t. coords of iAtom (3, nAtom, nAtom)
     real(dp), intent(out) :: extShiftDerivative(:,:)
@@ -1222,7 +1222,7 @@ contains
     class(TScc), intent(in) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> List of all atomic species
     integer, intent(in) :: species(:)
@@ -1273,7 +1273,7 @@ contains
     class(TScc), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     if (this%elstatType == elstatTypes%poisson) then
       #:block REQUIRES_COMPONENT('Poisson-solver', WITH_POISSON)
@@ -1293,7 +1293,7 @@ contains
   ! Initializes the Poisson solver
   subroutine initPoisson_(poissonInput, env, orb, poisson)
     type(TPoissonInput), intent(inout) :: poissonInput
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
     type(TOrbitals), intent(in) :: orb
     type(TPoisson), allocatable, intent(out) :: poisson
 
@@ -1314,7 +1314,7 @@ contains
   subroutine initShortGamma_(env, shortGammaInput, orb, shortGamma)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     type(TShortGammaInput), intent(inout) :: shortGammaInput
     type(TOrbitals), intent(in) :: orb
@@ -1329,7 +1329,7 @@ contains
   ! Initializes the Coulomb calculator
   subroutine initCoulomb_(coulombInput, env, nAtom, coulomb)
     type(TCoulombInput), intent(inout) :: coulombInput
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
     integer, intent(in) :: nAtom
     type(TCoulomb), allocatable, intent(out) :: coulomb
 

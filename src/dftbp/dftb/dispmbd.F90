@@ -13,7 +13,7 @@ module dftbp_dftb_dispmbd
   ! TODO: Customizable output for mbdPrinter
   use dftbp_common_accuracy, only : dp, lc, mc
   use dftbp_common_constants, only : symbolToNumber
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv, TCollectiveEnv
   use dftbp_common_globalenv, only : stdOut0
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_dispiface, only : TDispersionIface
@@ -149,7 +149,7 @@ contains
     class(TDispMbd), intent(inout) :: this
 
     !> Computational environment
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Neighbour list
     type(TNeighbourList), intent(in) :: neigh
@@ -245,7 +245,7 @@ contains
     class(TDispMbd), intent(inout) :: this
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> List of neighbours to atoms
     type(TNeighbourList), intent(in) :: neigh
@@ -396,7 +396,7 @@ contains
     class(TDispMbd), intent(in) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Error code return, 0 if no problems
     integer, intent(out), optional :: err

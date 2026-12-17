@@ -12,7 +12,7 @@
 !> into eigenvectors
 module dftbp_dftbplus_eigenvects
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_status, only : TStatus
   use dftbp_elecsolvers_elecsolvers, only : electronicSolverTypes, TElectronicSolver
   use dftbp_extlibs_elsiiface, only : elsi_ev_complex, elsi_ev_real, elsi_finalize_rw,&
@@ -23,6 +23,7 @@ module dftbp_dftbplus_eigenvects
   use dftbp_math_eigensolver, only : magmaHegvd
 #:endif
 #:if WITH_SCALAPACK
+  use dftbp_common_environment, only : TCollectiveEnv
   use dftbp_extlibs_scalapackfx, only : CSRC_, DLEN_, MB_, NB_, RSRC_, scalafx_indxl2g,&
       & scalafx_phegv, scalafx_phegvd, scalafx_phegvr, scalafx_psygv, scalafx_psygvd,&
       & scalafx_psygvr
@@ -57,7 +58,7 @@ contains
   subroutine diagDenseRealMtx(env, electronicSolver, jobz, HSqrReal, SSqrReal, eigen, errStatus)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Electronic solver information
     type(TElectronicSolver), intent(inout) :: electronicSolver
@@ -108,7 +109,7 @@ contains
   subroutine diagDenseComplexMtx(env, electronicSolver, jobz, HSqrCplx, SSqrCplx, eigen, errStatus)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Electronic solver information
     type(TElectronicSolver), intent(inout) :: electronicSolver
@@ -198,7 +199,7 @@ contains
       & eigenVals, eigenVecs, errStatus)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Electronic solver information
     type(TElectronicSolver), intent(inout) :: electronicSolver
@@ -278,7 +279,7 @@ contains
       & eigenVals, eigenVecs, errStatus)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Electronic solver information
     type(TElectronicSolver), intent(inout) :: electronicSolver
@@ -367,7 +368,7 @@ contains
   subroutine checkDiagonalBlacs(env, matrix, label, desc, errStatus)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Matrix to test the (global) diagonal elements
     complex(dp), intent(in) :: matrix(:,:)

@@ -10,7 +10,7 @@
 !> Interface definition for solvation models
 module dftbp_solvation_solvation
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv, TCollectiveEnv
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_periodic, only : TNeighbourList
   use dftbp_type_commontypes, only : TOrbitals
@@ -58,13 +58,13 @@ module dftbp_solvation_solvation
   abstract interface
     !> Update internal stored coordinates
     subroutine updateCoords(this, env, neighList, img2CentCell, coords, species0)
-      import :: TSolvation, TEnvironment, TNeighbourList, dp
+      import :: TSolvation, TCollectiveEnv, TNeighbourList, dp
 
       !> Data structure
       class(TSolvation), intent(inout) :: this
 
       !> Computational environment settings
-      type(TEnvironment), intent(in) :: env
+      type(TCollectiveEnv), intent(in) :: env
 
       !> List of neighbours to atoms
       type(TNeighbourList), intent(in) :: neighList
@@ -110,13 +110,13 @@ module dftbp_solvation_solvation
     !> Get force contributions
     subroutine addGradients(this, env, neighList, species, coords, img2CentCell, gradients,&
         & errStatus)
-      import :: dp, TEnvironment, TNeighbourList, TSolvation, TStatus
+      import :: dp, TCollectiveEnv, TNeighbourList, TSolvation, TStatus
 
       !> Data structure
       class(TSolvation), intent(inout) :: this
 
       !> Computational environment settings
-      type(TEnvironment), intent(in) :: env
+      type(TCollectiveEnv), intent(in) :: env
 
       !> Neighbour list.
       type(TNeighbourList), intent(in) :: neighList
@@ -167,13 +167,13 @@ module dftbp_solvation_solvation
 
     !> Updates with changed charges for the instance.
     subroutine updateCharges(this, env, species, neighList, qq, q0, img2CentCell, orb, errStatus)
-      import :: dp, TEnvironment, TNeighbourList, TOrbitals, TSolvation, TStatus
+      import :: dp, TLocalEnv, TNeighbourList, TOrbitals, TSolvation, TStatus
 
       !> Data structure
       class(TSolvation), intent(inout) :: this
 
       !> Computational environment settings
-      type(TEnvironment), intent(in) :: env
+      type(TLocalEnv), intent(in) :: env
 
       !> Species, shape: [nAtom]
       integer, intent(in) :: species(:)

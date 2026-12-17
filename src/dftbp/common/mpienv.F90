@@ -51,10 +51,10 @@ module dftbp_common_mpienv
     integer, allocatable :: groupMembersGlobal(:)
 
     !> Whether current process is the global lead
-    logical :: tGlobalLead
+    logical :: isGlobalLead
 
     !> Whether current process is the group lead
-    logical :: tGroupLead
+    logical :: isGroupLead
 
   end type TMpiEnv
 
@@ -117,10 +117,10 @@ contains
       call setup_subgrids_common(this)
     #:endif
 
-    this%tGlobalLead = this%globalComm%lead
-    this%tGroupLead = this%groupComm%lead
+    this%isGlobalLead = this%globalComm%lead
+    this%isGroupLead = this%groupComm%lead
 
-    if (this%tGlobalLead .and. .not. this%tGroupLead) then
+    if (this%isGlobalLead .and. .not. this%isGroupLead) then
       call error("Internal error: Global lead process is not a group leading process")
     end if
 

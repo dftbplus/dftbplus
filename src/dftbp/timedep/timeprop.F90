@@ -16,7 +16,7 @@
 module dftbp_timedep_timeprop
   use dftbp_common_accuracy, only : dp, lc, mc, sc
   use dftbp_common_constants, only : au__fs, c, Bohr__AA, Hartree__eV, imag, pi
-  use dftbp_common_environment, only : globalTimers, TEnvironment
+  use dftbp_common_environment, only : globalTimers, TLocalEnv, TCollectiveEnv
   use dftbp_common_file, only : closeFile, openFile, TFileDescr, TOpenOptions
   use dftbp_common_hamiltoniantypes, only : hamiltonianTypes
   use dftbp_common_status, only : TStatus
@@ -745,7 +745,7 @@ contains
     type(TElecDynamics), intent(out) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> ElecDynamicsInp instance
     type(TElecDynamicsInp), intent(in) :: inp
@@ -1115,7 +1115,7 @@ contains
     type(TOrbitals), intent(in) :: orb
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     type(TSlakoCont), intent(in) :: skHamCont, skOverCont
 
@@ -1305,7 +1305,7 @@ contains
     type(TOrbitals), intent(in) :: orb
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Raw H^0 hamiltonian data
     type(TSlakoCont), intent(in) :: skHamCont
@@ -1437,7 +1437,7 @@ contains
           & this%occ, this%lastBondPopul, this%atomCurrents, taggedWriter)
     end if
 
-    call finalizeDynamics(this, env)
+    call finalizeDynamics(this, env%TLocalEnv)
 
   end subroutine doDynamics
 
@@ -1503,7 +1503,7 @@ contains
     real(dp), allocatable, intent(in) :: spinW(:,:,:)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Is dual spin orbit being used (block potentials)
     logical, intent(in) :: tDualSpinOrbit
@@ -1713,7 +1713,7 @@ contains
     type(TElecDynamics), intent(in) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Square overlap
     complex(dp), intent(in) :: Ssqr(:,:,:)
@@ -1838,7 +1838,7 @@ contains
     type(TElecDynamics), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Starting time of the simulation, if relevant
     real(dp), intent(in) :: startTime
@@ -1849,11 +1849,7 @@ contains
     type(TFileDescr) :: laserDat
     logical :: isLead
 
-  #:if WITH_MPI
-    isLead = env%mpi%tGlobalLead
-  #:else
-    isLead = .true.
-  #:endif
+    isLead = env%isGlobalLead
     allocate(this%tdFunction(3, 0:this%nSteps))
     this%tdFunction(:,:) = 0.0_dp
 
@@ -1877,7 +1873,7 @@ contains
         end do
       else
         if (this%tVerboseDyn) then
-          call openOutputFile(this, env, laserDat, 'laser.dat')
+          call openOutputFile(this, env%TLocalEnv, laserDat, 'laser.dat')
           if (this%tUseVectorPotential) then
             write(laserDat%unit, "(A)") "#     time (fs)  |  A_x (eV/(Ha.ang))  | A_y (eV/(Ha.ang))&
                 & | A_z (eV/(Ha.ang))"
@@ -1989,7 +1985,7 @@ contains
     integer, intent(in) :: img2CentCell(:)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Integral container
     type(TIntegral), intent(inout) :: ints
@@ -2169,7 +2165,7 @@ contains
     type(TElecDynamics), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Data type for energy components and total
     type(TEnergies), intent(inout) :: energy
@@ -2332,7 +2328,7 @@ contains
     type(TElecDynamics), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Holds density matrix generation settings and real-space delta density matrix
     type(TDensityMatrix), intent(in) :: densityMatrix
@@ -2648,10 +2644,10 @@ contains
       allocate(bondWork(this%nAtom, this%nAtom))
     end if
     if (this%tBondE) then
-      call openOutputFile(this, env, fdBondEnergy, 'bondenergy.bin', isBinary=.true.)
+      call openOutputFile(this, env%TLocalEnv, fdBondEnergy, 'bondenergy.bin', isBinary=.true.)
     end if
     if (this%tBondP) then
-      call openOutputFile(this, env, fdBondPopul, 'bondpop.bin', isBinary=.true.)
+      call openOutputFile(this, env%TLocalEnv, fdBondPopul, 'bondpop.bin', isBinary=.true.)
     end if
     call getBondPopulAndEnergy(this, bondWork, lastBondPopul, rhoPrim, ham0, ints, iNeighbour,&
         & nNeighbourSK, iSparseStart, img2CentCell, iSquare, fdBondEnergy, fdBondPopul, time, env)
@@ -2668,7 +2664,7 @@ contains
     type(TElecDynamics), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Density matrix at next step
     complex(dp), intent(inout) :: rhoNew(:,:,:)
@@ -2886,7 +2882,7 @@ contains
     type(TElecDynamics), intent(in) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Dipole output file ID
     type(TFileDescr), intent(out) :: dipoleDat
@@ -2918,9 +2914,7 @@ contains
     integer :: iSpin, iKS, iK, iErr
 
     if (.not. this%tVerboseDyn) return
-  #:if WITH_MPI
-    if (.not. env%mpi%tGlobalLead) return
-  #:endif
+    if (.not. env%isGlobalLead) return
 
     if (this%tKick) then
       if (this%currPolDir == 1) then
@@ -3050,13 +3044,11 @@ contains
     type(TElecDynamics), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     if (.not. this%tVerboseDyn) return
 
-#:if WITH_MPI
-    if (.not. env%mpi%tGlobalLead) return
-#:endif
+    if (.not. env%isGlobalLead) return
 
     call closeFile(this%dipoleDat)
     call closeFile(this%qDat)
@@ -3079,7 +3071,7 @@ contains
     type(TElecDynamics), intent(in) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> File descriptor
     type(TFileDescr), intent(out) :: fileDescr
@@ -3101,9 +3093,7 @@ contains
     logical :: isBinary_
 
     if (.not. this%tVerboseDyn) return
-#:if WITH_MPI
-    if (.not. env%mpi%tGlobalLead) return
-#:endif
+    if (.not. env%isGlobalLead) return
 
     if (present(isBinary)) then
       isBinary_ = isBinary
@@ -3143,7 +3133,7 @@ contains
     type(TElecDynamics), intent(in) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Data type for energy components and total
     type(TEnergies), intent(in) :: energy
@@ -3200,9 +3190,7 @@ contains
     integer :: iAtom, iAtom2, iSpin, iDir
 
      if (.not. this%tVerboseDyn) return
-#:if WITH_MPI
-    if (.not. env%mpi%tGlobalLead) return
-#:endif
+    if (.not. env%isGlobalLead) return
 
     write(dipoleDat%unit, '(7F25.15)') time * au__fs, ((dipole(iDir, iSpin) * Bohr__AA, iDir=1, 3),&
         & iSpin=1, this%nSpin)
@@ -3391,7 +3379,7 @@ contains
     type(TElecDynamics), intent(in) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Electronic solver information
     type(TElectronicSolver), intent(inout) :: electronicSolver
@@ -3448,7 +3436,7 @@ contains
     type(TElecDynamics), intent(in) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Density Matrix
     complex(dp), intent(in) :: rho(:,:,:)
@@ -3520,7 +3508,7 @@ contains
     call unpackTDpopulBlacs(iNeighbour, nNeighbourSK, mOrb, iSparseStart, img2CentCell,&
         & real(T1, dp), rhoPrim, env, occ, this, iKS, this%denseDesc)
 
-    if (env%mpi%tGlobalLead) then
+    if (env%mpi%isGlobalLead) then
       write(populDat(iKS)%unit,'(*(2x,F25.15))', advance='no') time * au__fs
       do ii = 1, size(occ)
         write(populDat(iKS)%unit,'(*(2x,F25.15))', advance='no')occ(ii)
@@ -3678,7 +3666,7 @@ contains
     type(TElecDynamics), intent(inout), target :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Integral container
     type(TIntegral), intent(inout) :: ints
@@ -3993,7 +3981,7 @@ contains
     integer, intent(in) :: iStep
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Data for hybrid xc-functional calculation
     class(THybridXcFunc), intent(inout), allocatable :: hybridXc
@@ -4068,12 +4056,12 @@ contains
     derivs(:,:) = 0.0_dp
 
     if (allocated(this%tblite)) then
-      call this%tblite%updateCharges(env, this%speciesAll, neighbourList, qq, q0,&
+      call this%tblite%updateCharges(env%TLocalEnv, this%speciesAll, neighbourList, qq, q0,&
           & this%multipole%dipoleAtom, this%multipole%quadrupoleAtom, img2CentCell, orb)
       call this%tblite%buildDerivativeShift(env, rhoPrim, ERhoPrim, coordAll, this%speciesAll,&
           & nNeighbourSK, neighbourList%iNeighbour, img2CentCell, iSparseStart, orb,&
           & potential%intBlock, potential%dipoleAtom, potential%quadrupoleAtom)
-      call this%tblite%addGradients(env, neighbourList, this%speciesAll, coordAll,&
+      call this%tblite%addGradients(env%TLocalEnv, neighbourList, this%speciesAll, coordAll,&
           & img2CentCell, derivs)
     else
       call derivative_shift(env, derivs, this%derivator, rhoPrim, ErhoPrim, skHamCont,&
@@ -4291,7 +4279,7 @@ contains
     type(TElecDynamics), intent(inout), target :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Data type for energy components and total
 
@@ -4378,7 +4366,7 @@ contains
     real(dp), intent(in) :: time
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     integer :: iSpin
 
@@ -4397,7 +4385,7 @@ contains
             & iNeighbour, nNeighbourSK, img2CentCell, iSparseStart)
       end do
     #:if WITH_SCALAPACK
-      if (env%mpi%tGlobalLead) then
+      if (env%mpi%isGlobalLead) then
         write(fdBondPopul%unit) time * au__fs, sum(bondWork), bondWork
       end if
     #:else
@@ -4568,7 +4556,7 @@ contains
     type(TOrbitals), intent(in) :: orb
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> Raw H^0 hamiltonian data
     type(TSlakoCont), intent(in) :: skHamCont
@@ -4782,8 +4770,8 @@ contains
       @:PROPAGATE_ERROR(errStatus)
     end if
 
-    call initTDOutput(this, env, this%dipoleDat, this%qDat, this%energyDat, this%populDat,&
-        & this%forceDat, this%coorDat, this%atomEnergyDat, this%currentDat)
+    call initTDOutput(this, env%TLocalEnv, this%dipoleDat, this%qDat, this%energyDat,&
+        & this%populDat, this%forceDat, this%coorDat, this%atomEnergyDat, this%currentDat)
 
     ! Write density at t=0
     if (this%tPump .and. .not. this%tReadRestart) then
@@ -4799,7 +4787,7 @@ contains
       call this%sccCalc%updateCoords(env, coord, coordAll, this%speciesAll, neighbourList)
     end if
     if (allocated(this%tblite)) then
-      call this%tblite%updateCoords(env, neighbourList, img2CentCell, coordAll,&
+      call this%tblite%updateCoords(env%TLocalEnv, neighbourList, img2CentCell, coordAll,&
           & this%speciesAll)
     end if
 
@@ -4863,8 +4851,8 @@ contains
       end if
     end if
 
-    call getPositionDependentEnergy(this, env, this%energy, coordAll, img2CentCell, neighbourList,&
-        & repulsive, iAtInCentralRegion)
+    call getPositionDependentEnergy(this, env%TLocalEnv, this%energy, coordAll, img2CentCell,&
+        & neighbourList, repulsive, iAtInCentralRegion)
 
     call getTDEnergy(this, env, this%energy, this%rhoPrim, this%trho, neighbourList, nNeighbourSK,&
         & orb, iSquare, iSparseStart, img2CentCell, this%ham0, this%qq, q0, this%potential,&
@@ -4879,7 +4867,7 @@ contains
 
     if (.not. this%tReadRestart .or. this%tProbe) then
       ! output ground state data
-      call writeTDOutputs(this, env, this%dipoleDat, this%qDat, this%energyDat, &
+      call writeTDOutputs(this, env%TLocalEnv, this%dipoleDat, this%qDat, this%energyDat, &
           & this%forceDat, this%coorDat, this%fdBondPopul, this%fdBondEnergy, this%atomEnergyDat,&
           & this%currentDat, 0.0_dp, this%energy, this%energyKin, this%dipole, this%deltaQ, coord,&
           & this%totalForce, 0)
@@ -4893,8 +4881,9 @@ contains
       ! Initialize electron dynamics
       ! rhoOld is now the GS DM, rho will be the DM at time=dt
       this%trhoOld(:,:,:) = this%trho
-      call initializePropagator(this, env, this%dt, this%trhoOld, this%trho, this%H1, this%Sinv,&
-          & coordAll, skOverCont, orb, neighbourList, nNeighbourSK, img2CentCell, iSquare)
+      call initializePropagator(this, env%TLocalEnv, this%dt, this%trhoOld, this%trho, this%H1,&
+          & this%Sinv, coordAll, skOverCont, orb, neighbourList, nNeighbourSK, img2CentCell,&
+          & iSquare)
     end if
 
     this%rho => this%trho
@@ -4997,7 +4986,7 @@ contains
     type(TIntegral), intent(inout) :: ints
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TCollectiveEnv), intent(inout) :: env
 
     !> All atomic coordinates
     real(dp), allocatable, intent(inout) :: coordAll(:,:)
@@ -5090,12 +5079,12 @@ contains
         @:RAISE_ERROR(errStatus, -1, "Nuclei dynamic not implemented for xTB Hamiltonian yet")
       end select
       if ((this%tPopulations) .and. (mod(iStep, this%writeFreq) == 0)) then
-        call updateBasisMatrices(this, env, electronicSolver, this%Eiginv, this%EiginvAdj, this%H1,&
-            & this%Ssqr, errStatus)
+        call updateBasisMatrices(this, env%TLocalEnv, electronicSolver, this%Eiginv,&
+            & this%EiginvAdj, this%H1, this%Ssqr, errStatus)
         @:PROPAGATE_ERROR(errStatus)
       end if
 
-      call getPositionDependentEnergy(this, env, this%energy, coordAll, img2CentCell,&
+      call getPositionDependentEnergy(this, env%TLocalEnv, this%energy, coordAll, img2CentCell,&
           & neighbourList, repulsive, iAtInCentralRegion)
     end if
 
@@ -5167,10 +5156,10 @@ contains
     end if
 
     if (.not. this%tReadRestart .or. (iStep > 0) .or. this%tProbe) then
-      call writeTDOutputs(this, env, this%dipoleDat, this%qDat, this%energyDat, this%forceDat,&
-          & this%coorDat, this%fdBondPopul, this%fdBondEnergy, this%atomEnergyDat, this%currentDat,&
-          & this%time, this%energy, this%energyKin, this%dipole, this%deltaQ, coord,&
-          & this%totalForce, iStep)
+      call writeTDOutputs(this, env%TLocalEnv, this%dipoleDat, this%qDat, this%energyDat,&
+          & this%forceDat, this%coorDat, this%fdBondPopul, this%fdBondEnergy, this%atomEnergyDat,&
+          & this%currentDat, this%time, this%energy, this%energyKin, this%dipole, this%deltaQ,&
+          & coord, this%totalForce, iStep)
     end if
 
     if (this%tWriteRestart .and. iStep > 0 .and. mod(iStep, max(this%restartFreq,1)) == 0) then
@@ -5264,7 +5253,7 @@ contains
     type(TElecDynamics), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Boundary conditions on the calculation
     type(TBoundaryConds), intent(in) :: boundaryCond
@@ -5355,7 +5344,8 @@ contains
       call this%sccCalc%updateCoords(env, coord, coordAll, this%speciesAll, neighbourList)
     end if
     if (allocated(this%tblite)) then
-      call this%tblite%updateCoords(env, neighbourList, img2CentCell, coordAll, this%speciesAll)
+      call this%tblite%updateCoords(env%TLocalEnv, neighbourList, img2CentCell, coordAll,&
+          & this%speciesAll)
     end if
 
     if (allocated(this%dispersion)) then
@@ -5383,7 +5373,7 @@ contains
     type(TElecDynamics), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     call closeTDOutputs(this, env)
 
@@ -5451,7 +5441,7 @@ contains
       & rhoPrim, env, occ, this, iKS, desc)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TCollectiveEnv), intent(in) :: env
 
     !> Neighbour list for the atoms (First index from 0!)
     integer, intent(in) :: iNeighbour(0:, :)
