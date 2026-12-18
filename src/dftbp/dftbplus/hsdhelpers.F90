@@ -6,10 +6,12 @@
 !--------------------------------------------------------------------------------------------------!
 
 #:include "common.fypp"
+#:include "error.fypp"
 
 !> HSD-parsing related helper routines.
 module dftbp_dftbplus_hsdhelpers
   use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_exceptions, only : TDownFrame, TExceptionFrame, TGeneralError
   use dftbp_common_globalenv, only : tIoProc
   use dftbp_dftbplus_inputdata, only : TInputData
   use dftbp_dftbplus_parser, only : parseHsdTree, readHsdFile, rootTag, TParserFlags
@@ -33,7 +35,10 @@ module dftbp_dftbplus_hsdhelpers
 contains
 
   !> Parses input file and returns initialised input structure
-  subroutine parseHsdInput(env, input)
+  subroutine parseHsdInput(upFrame, env, input)
+
+    !> Exception frame
+    class(TExceptionFrame), intent(inout) :: upFrame
 
     !> Environment
     type(TEnvironment), intent(in) :: env
@@ -43,10 +48,16 @@ contains
 
     type(fnode), pointer :: hsdTree
     type(TParserFlags) :: parserFlags
+    type(TDownFrame) :: downFrame
 
-    call ensureInputFilePresence()
+    @:FEXCEPT_INIT_UP_FRAME(upFrame)
+    
+    call ensureInputFilePresence(downFrame)
+    @:FEXCEPT_PROPAGATE(downFrame, upFrame)
     write(env%stdout, "(A)") "Reading input file '" // hsdFileName // "'"
-    call readHsdFile(hsdFileName, hsdTree)
+    call readHsdFile(downFrame, hsdFileName, hsdTree)
+    @:FEXCEPT_PROPAGATE(downFrame, upFrame)
+
     call parseHsdTree(env, hsdTree, input, parserFlags)
     call doPostParseJobs(env%stdOut, hsdTree, parserFlags)
     call destroyNode(hsdTree)
@@ -55,13 +66,20 @@ contains
 
 
   !> Checks whether input file is present and stops if not
-  subroutine ensureInputFilePresence()
+  subroutine ensureInputFilePresence(upFrame)
 
-    logical :: tExist
+    !> Exception frame
+    class(TExceptionFrame), intent(inout) :: upFrame
 
-    inquire(file=hsdFileName, exist=tExist)
-    if (.not. tExist) then
-      call error("No input file '" // hsdFileName // "' not found.")
+    character(:), allocatable :: msg
+    logical :: fileFound
+
+    @:FEXCEPT_INIT_UP_FRAME(upFrame)
+
+    inquire(file=hsdFileName, exist=fileFound)
+    if (.not. fileFound) then
+      msg = "Input file '" // hsdFileName // "' not found."
+      @:FEXCEPT_RAISE_ERROR(upFrame, TGeneralError(message=msg))
     end if
 
   end subroutine ensureInputFilePresence

@@ -6,11 +6,13 @@
 !--------------------------------------------------------------------------------------------------!
 
 #:include 'common.fypp'
+#:include 'error.fypp'
 
 !> Provides DFTB+ API
 module dftbp_api
   use dftbp_common_accuracy, only : dp
   use dftbp_common_environment, only : TEnvironment, TEnvironment_init
+  use dftbp_common_exceptions, only : TDownFrame, TException, syncReportExc
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_common_globalenv, only : destructGlobalEnv, initGlobalEnv, instanceSafeBuild, withMpi
   use dftbp_dftbplus_hsdhelpers, only : doPostParseJobs
@@ -429,9 +431,16 @@ contains
     !> Input containing the tree representation of the parsed HSD file.
     type(TDftbPlusInput), intent(out) :: input
 
+    type(TException), allocatable :: exc
+    type(TDownFrame) :: downFrame
+    integer :: exitCode
+
     call this%checkInit()
 
-    call readHsdFile(fileName, input%hsdTree)
+    call readHsdFile(downFrame, fileName, input%hsdTree)
+    @:FEXCEPT_CATCH(downFrame, exc)
+    call syncReportExc(exc, this%env%stdOut, exitCode)
+    if (exitCode /= 0) stop exitCode, quiet=.true.
 
   end subroutine TDftbPlus_getInputFromFile
 

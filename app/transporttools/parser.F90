@@ -6,10 +6,12 @@
 !--------------------------------------------------------------------------------------------------!
 
 #:include 'common.fypp'
+#:include 'error.fypp'
 
 !> Fills the derived type with the input parameters from an HSD or an XML file.
 module transporttools_parser
   use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_exceptions, only : TDownFrame, TExceptionFrame
   use transporttools_helpsetupgeom, only : setupGeometry
   use transporttools_inputdata, only : TInputData
   use dftbp_common_accuracy, only : distFudge, distFudgeOld, dp, lc, mc
@@ -85,7 +87,10 @@ contains
 
 
   !> Parse input from an HSD/XML file
-  subroutine parseHsdInput(env, input)
+  subroutine parseHsdInput(upFrame, env, input)
+
+    !> Exception frame
+    class(TExceptionFrame), intent(inout) :: upFrame
 
     !> Environment
     type(TEnvironment), intent(in) :: env
@@ -96,11 +101,15 @@ contains
     type(fnode), pointer :: hsdTree
     type(fnode), pointer :: root, tmp, child, placeholder
     type(TParserflags) :: parserFlags
+    type(TDownFrame) :: downFrame
+
+    @:FEXCEPT_INIT_UP_FRAME(upFrame)
 
     write(env%stdOut, "(/, A, /)") "***  Parsing and initializing"
 
     ! Read in the input
-    call parseHSD(rootTag, hsdInputName, hsdTree)
+    call parseHSD(downFrame, rootTag, hsdInputName, hsdTree)
+    @:FEXCEPT_PROPAGATE(downFrame, upFrame)
     call getChild(hsdTree, rootTag, root)
 
     write(env%stdOut, '(A,1X,I0,/)') 'Parser version:', parserVersion

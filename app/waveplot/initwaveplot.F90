@@ -6,6 +6,7 @@
 !--------------------------------------------------------------------------------------------------!
 
 #:include 'common.fypp'
+#:include 'error.fypp'
 
 !> Contains the routines for initialising Waveplot.
 module waveplot_initwaveplot
@@ -14,8 +15,10 @@ module waveplot_initwaveplot
   use waveplot_slater, only : TSlaterOrbital_init
   use dftbp_common_accuracy, only : dp
   use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_exceptions, only : TDownFrame, TOptMpiExceptionFrame
   use dftbp_common_file, only : closeFile, openFile, setDefaultBinaryAccess, TFileDescr
   use dftbp_common_globalenv, only : tIoProc
+  use dftbp_common_optmpicomm, only : TOptMpiComm
   use dftbp_common_release, only : releaseYear
   use dftbp_common_status, only : TStatus
   use dftbp_common_unitconversion, only : lengthUnits
@@ -244,7 +247,13 @@ contains
 
 
   !> Initialises the program variables.
-  subroutine TProgramVariables_init(this, env)
+  subroutine TProgramVariables_init(this, upFrame, optComm, env)
+
+    !> Exception frame
+    class(TOptMpiExceptionFrame), intent(inout) :: upFrame
+
+    !> Wrapped communicator for collective MPI routines (empty without MPI-support)
+    type(TOptMpiComm), intent(in) :: optComm
 
     !> Container of program variables
     type(TProgramVariables), intent(out), target :: this
@@ -287,12 +296,17 @@ contains
 
     !! Operation status, if an error needs to be returned
     type(TStatus) :: errStatus
+    type(TDownFrame) :: serialDownFrame
+
+    @:FEXCEPT_OPTMPI_INIT_UP_FRAME(upFrame, optComm%mpiComm%comm)
 
     ! Write header
     call printDftbHeader(env%stdOut, '(WAVEPLOT '// version //')', releaseYear)
 
     ! Read in input file as HSD
-    call parseHSD(rootTag, hsdInput, hsdTree)
+    ! HSD parsing is serial and does not communicate
+    call parseHSD(serialDownFrame, rootTag, hsdInput, hsdTree)
+    @:FEXCEPT_OPTMPI_SYNC_PROPAGATE_FROM_SERIAL(serialDownFrame, upFrame)
     call getChild(hsdTree, rootTag, root)
 
     write(env%stdOut, "(A)") "Interpreting input file '" // hsdInput // "'"

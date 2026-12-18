@@ -6,6 +6,7 @@
 !--------------------------------------------------------------------------------------------------!
 
 #:include 'common.fypp'
+#:include 'error.fypp'
 
 !> Contains the HSD (Human readable Structured Data) parser.
 !>
@@ -17,6 +18,7 @@
 !>
 !> For the specification of the HSD format see the sample input
 module dftbp_io_hsdparser
+  use dftbp_common_exceptions, only : TDownFrame, TExceptionFrame, TGeneralError
   use dftbp_common_file, only : closeFile, openFile, TFileDescr, TOpenOptions
   use dftbp_extlibs_xmlf90, only : appendChild, assignment(=), char, createDocumentNode,&
       & createElement, createTextNode, destroyNode, fnode, getAttribute, getAttributeNode,&
@@ -146,7 +148,10 @@ contains
 
 
   !> Parser HSD format from a file
-  subroutine parseHSD_file(initRootName, file, xmlDoc)
+  subroutine parseHSD_file(upFrame, initRootName, file, xmlDoc)
+
+    !> Exception frame
+    class(TExceptionFrame), intent(inout) :: upFrame
 
     !> Name of the root tag, which should contain the parsed tree
     character(len=*), intent(in) :: initRootName
@@ -160,11 +165,13 @@ contains
     type(TFileDescr) :: fd
     integer :: iostat
 
+    @:FEXCEPT_INIT_UP_FRAME(upFrame)
+
     ! Explicitely setting "stream" access to avoid record length issues
     call openFile(fd, file,&
         & options=TOpenOptions(status='old', action='read', access='stream'), iostat=iostat)
     if (iostat /= 0) then
-      call parsingError("Error in opening file '" // trim(file) //"'.", file, -1)
+      @:FEXCEPT_RAISE_ERROR(upFrame, TGeneralError(message="Could not open file '" // file // "'"))
     end if
     call parseHSD_opened(initRootName, fd%unit, file, xmlDoc)
     call closeFile(fd)

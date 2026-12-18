@@ -6,15 +6,18 @@
 !--------------------------------------------------------------------------------------------------!
 
 #:include 'common.fypp'
+#:include 'error.fypp'
 
 module phonons_initphonons
   use dftbp_common_accuracy, only : dp, lc, mc
   use dftbp_common_atomicmass, only : getAtomicMass
   use dftbp_common_constants, only : amu__au
   use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_exceptions, only : TDownFrame, TOptMpiExceptionFrame
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_common_filesystem, only : findFile, getParamSearchPaths, joinPathsPrettyErr
   use dftbp_common_globalenv, only : tIoProc
+  use dftbp_common_optmpicomm, only : TOptMpiComm
   use dftbp_common_status, only : TStatus
   use dftbp_common_unitconversion, only : energyUnits, lengthUnits
   use dftbp_dftb_periodic, only : getCellTranslations, getNrOfNeighboursForAll, getSuperSampling,&
@@ -189,7 +192,13 @@ module phonons_initphonons
 contains
 
   !> Initialise program variables
-  subroutine initProgramVariables(env)
+  subroutine initProgramVariables(upFrame, optComm, env)
+
+    !> Exception frame
+    class(TOptMpiExceptionFrame), intent(inout) :: upFrame
+
+    !> Wrapped communicator for collective MPI routines (empty without MPI-support)
+    type(TOptMpiComm), intent(in) :: optComm
 
     !> Environment settings
     type(TEnvironment), intent(inout) :: env
@@ -206,6 +215,9 @@ contains
     type(TListIntR1) :: li1
 
     integer :: cubicType
+    type(TDownFrame) :: serialDownFrame
+
+    @:FEXCEPT_OPTMPI_INIT_UP_FRAME(upFrame, optComm%mpiComm%comm)
 
     write(env%stdOut, "(/, A)") "Starting initialization..."
     write(env%stdOut, "(A80)") repeat("-", 80)
@@ -218,7 +230,9 @@ contains
     !! Read in input file as HSD or XML.
     write(env%stdOut, "(A)") "Interpreting input file '" // hsdInput // "'"
     write(env%stdOut, "(A)") repeat("-", 80)
-    call parseHSD(rootTag, hsdInput, hsdTree)
+    ! HSD parsing is serial and does not communicate
+    call parseHSD(serialDownFrame, rootTag, hsdInput, hsdTree)
+    @:FEXCEPT_OPTMPI_SYNC_PROPAGATE_FROM_SERIAL(serialDownFrame, upFrame)
     call getChild(hsdTree, rootTag, root)
 
     !! Check if input version is the one, which we can handle

@@ -16,6 +16,7 @@
 !!
 module dftbp_common_globalenv
   use, intrinsic :: iso_fortran_env, only : error_unit, output_unit
+  use dftbp_common_optmpicomm, only : TOptMpiComm
 #:if WITH_MPI
   use mpi, only : MPI_COMM_WORLD
   use dftbp_extlibs_mpifx, only : MPI_THREAD_FUNNELED, mpifx_abort, mpifx_barrier, mpifx_comm,&
@@ -30,6 +31,7 @@ module dftbp_common_globalenv
   public :: tIoProc
   public :: withScalapack, withMpi
   public :: instanceSafeBuild
+  public :: globalOptMpiComm
   #:if WITH_MPI
     public :: globalMpiComm
   #:endif
@@ -60,6 +62,9 @@ module dftbp_common_globalenv
   !> Global MPI communicator (used for aborts)
   type(mpifx_comm), protected :: globalMpiComm
 #:endif
+
+  !> Global communicator, existing both with and without MPI-support
+  type(TOptMpiComm), protected :: globalOptMpiComm
 
   !> Whether code was compiled with MPI support
   logical, parameter :: withMpi = ${FORTRAN_LOGICAL(WITH_MPI)}$
@@ -122,6 +127,7 @@ contains
       end if
 
       call globalMpiComm%init(commid=mpiComm_)
+      globalOptMpiComm%mpiComm = globalMpiComm
       if (.not. globalMpiComm%lead) then
         if (present(devNull)) then
           devNull_ = devNull

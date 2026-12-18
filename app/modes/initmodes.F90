@@ -6,10 +6,12 @@
 !--------------------------------------------------------------------------------------------------!
 
 #:include 'common.fypp'
+#:include 'error.fypp'
 
 !> Contains the routines for initialising modes.
 module modes_initmodes
   use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_exceptions, only : TDownFrame, TExceptionFrame
   use dftbp_common_accuracy, only : dp, lc
   use dftbp_common_atomicmass, only : getAtomicMass
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
@@ -145,7 +147,10 @@ contains
 
 
   !> Initialise program variables
-  subroutine initProgramVariables(env)
+  subroutine initProgramVariables(upFrame, env)
+
+    !> Exception frame
+    class(TExceptionFrame), intent(inout) :: upFrame
 
     !> Environment
     type(TEnvironment), intent(in) :: env
@@ -168,12 +173,16 @@ contains
     character(len=:), allocatable :: strOut, strJoin, hessianFile
     type(TFileDescr) :: file
     integer :: iErr
+    type(TDownFrame) :: downFrame
+
+    @:FEXCEPT_INIT_UP_FRAME(upFrame)
 
     !! Write header
     call printDftbHeader(env%stdOut, '(MODES '// version //')', releaseYear)
 
     !! Read in input file as HSD
-    call parseHSD(rootTag, hsdInput, hsdTree)
+    call parseHSD(downFrame, rootTag, hsdInput, hsdTree)
+    @:FEXCEPT_PROPAGATE(downFrame, upFrame)
     call getChild(hsdTree, rootTag, root)
 
     write(env%stdOut, "(A)") "Interpreting input file '" // hsdInput // "'"

@@ -157,21 +157,12 @@ if(WITH_CXX)
  set(CMAKE_CXX_LINKER_PREFERENCE_PROPAGATES 0)
 endif()
 
-#
-# Preprocessor details
-#
-set(FYPP "${PROJECT_SOURCE_DIR}/external/fypp/bin/fypp" CACHE FILEPATH "Fypp preprocessor")
-dftbp_add_fypp_defines(FYPP_FLAGS)
-set(FYPP_FLAGS "${FYPP_FLAGS}")
-
-set(FYPP_CONFIG_FLAGS "${FYPP_FLAGS}")
-# Make sure, the line-marker option is not set
-list(REMOVE_ITEM FYPP_CONFIG_FLAGS "-n")
-set(FYPP_BUILD_FLAGS "${FYPP_FLAGS}" "--file-var-root=${CMAKE_SOURCE_DIR}"
-  "$<IF:$<CONFIG:Debug>,-DDEBUG=1,-DDEBUG=0>")
-
 set(PYTHON_INTERPRETER "python3" CACHE STRING
   "Python interpreter to use for installing and test python components")
+
+# Find fypp before external components are added. Some of them (e.g. libNEGF) look for fypp
+# themselves and might store their own (outdated) executable in the FYPP cache variable otherwise.
+set(FYPP "${PROJECT_SOURCE_DIR}/external/fypp/bin/fypp" CACHE FILEPATH "Fypp preprocessor")
 
 
 #
@@ -320,6 +311,29 @@ if(NOT BUILD_EXPORTED_TARGETS_ONLY AND WITH_UNIT_TESTS)
   dftbp_config_hybrid_dependency(Fortuno Fortuno::fortuno_serial "Submodule" "QUIET"
   external/fortuno "${exclude}" "${FORTUNO_GIT_REPOSITORY}" "${FORTUNO_GIT_TAG}")
 endif()
+
+set(FEXCEPT_GIT_REPOSITORY "https://github.com/aradi/fexcept.git")
+set(FEXCEPT_GIT_TAG "98895db55f393ee58a7be22f3fc8da61c689aff8")  # do not change manually!
+dftbp_config_hybrid_dependency(FExcept FExcept::fexcept "${HYBRID_CONFIG_METHODS}" "QUIET"
+  external/fexcept "${exclude}" "${FEXCEPT_GIT_REPOSITORY}" "${FEXCEPT_GIT_TAG}")
+
+
+
+#
+# Preprocessor details
+#
+dftbp_add_fypp_defines(FYPP_FLAGS)
+if(NOT FExcept_FYPP_INCLUDE_DIR)
+  message(FATAL_ERROR "FExcept_FYPP_INCLUDE_DIR is undefined (needed for Fypp preprocessing)")
+endif()
+list(APPEND FYPP_FLAGS "-I${FExcept_FYPP_INCLUDE_DIR}")
+
+set(FYPP_FLAGS "${FYPP_FLAGS}")
+set(FYPP_CONFIG_FLAGS "${FYPP_FLAGS}")
+# Make sure, the line-marker option is not set
+list(REMOVE_ITEM FYPP_CONFIG_FLAGS "-n")
+set(FYPP_BUILD_FLAGS "${FYPP_FLAGS}" "--file-var-root=${CMAKE_SOURCE_DIR}"
+  "$<IF:$<CONFIG:Debug>,-DDEBUG=1,-DDEBUG=0>" "-DFEXCEPT_DEBUG=$<CONFIG:Debug>")
 
 #
 # Add internal components
