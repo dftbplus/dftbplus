@@ -7,6 +7,7 @@
 
 !> Contains the C-API of DFTB+.
 module dftbp_capi
+  use, intrinsic :: ieee_arithmetic, only : ieee_quiet_nan, ieee_support_nan, ieee_value
   use, intrinsic :: iso_c_binding, only : c_associated, c_bool, c_char, c_double, c_f_pointer,&
       & c_f_procpointer, c_funptr, c_int, c_loc, c_null_char, c_null_ptr, c_ptr
   use, intrinsic :: iso_fortran_env, only : output_unit
@@ -563,14 +564,14 @@ contains
     type(TDftbPlusC), pointer :: instance
 
     integer :: nAtom
-    real(c_double), pointer :: ptr_coordinates(:,:)
-    real(dp), allocatable :: coords(:,:)
+    real(c_double), pointer :: pCoordinates(:,:)
+    real(dp), allocatable :: storedCoords(:,:)
 
     call c_f_pointer(handler%instance, instance)
     nAtom = instance%nrOfAtoms()
-    call c_f_pointer(coordinates, ptr_coordinates, [3, nAtom])
-    call instance%getGeometry(coords=coords)
-    ptr_coordinates(:,:) = coords
+    call c_f_pointer(coordinates, pCoordinates, [3, nAtom])
+    call instance%getGeometry(coords=storedCoords)
+    pCoordinates(:,:) = storedCoords
 
   end subroutine c_DftbPlus_getCoordinates
 
@@ -584,21 +585,28 @@ contains
     !> Is this a periodic calculation
     logical(kind=C_BOOL), intent(out) :: isPeriodic
 
-    !> Lattice vectors if periodic, null otherwise
+    !> Lattice vectors if periodic, NaNs otherwise (or zeros if platform does not support NaNs).
+    !!
+    !! May be null, in which case nothing is written and only isPeriodic is set.
+    !!
     type(c_ptr), value :: latVecs
 
     type(TDftbPlusC), pointer :: instance
-    real(c_double), pointer :: ptr_latvecs(:,:)
-    real(dp), allocatable :: latticeVectors(:,:)
+    real(c_double), pointer :: pLatVecs(:,:)
+    real(dp), allocatable :: storedLatVecs(:,:)
 
     call c_f_pointer(handler%instance, instance)
-    call instance%getGeometry(latVecs=latticeVectors)
-    isPeriodic = allocated(latticeVectors)
-    if (isPeriodic) then
-      call c_f_pointer(latVecs, ptr_latvecs, [3, 3])
-      ptr_latvecs(:,:) = latticeVectors
-    else
-      latVecs = c_null_ptr
+    call instance%getGeometry(latVecs=storedLatVecs)
+    isPeriodic = allocated(storedLatVecs)
+    if (c_associated(latVecs)) then
+      call c_f_pointer(latVecs, pLatVecs, [3, 3])
+      if (isPeriodic) then
+        pLatVecs(:,:) = storedLatVecs
+      else if (ieee_support_nan(pLatVecs)) then
+        pLatVecs(:,:) = ieee_value(pLatVecs, ieee_quiet_nan)
+      else
+        pLatVecs(:,:) = 0.0_c_double
+      end if
     end if
 
   end subroutine c_DftbPlus_getlatVecs

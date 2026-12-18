@@ -26,23 +26,19 @@ Changed
 Fixed
 -----
 
-<<<<<<< HEAD
+- C-API: ``dftbp_get_latvecs`` now accepts NULL for the lattice vector buffer
+  (only the periodicity flag is returned then) and fills the buffer (if not
+  NULL) with NaNs for non-periodic systems instead of leaving it unchanged.
+
 - DipoleCorrection: for left-handed lattice vectors (negative
   determinant, e.g. a1 and a2 swapped, or the slab normal pointing along
   -z) the correction was applied with the opposite sign.
 
-- API: setting only the coordinates (``dftbp_set_coords`` /
-  ``setGeometry`` without lattice vectors) of a periodic input before
-  its first evaluation was discarding the pending lattice set-up, so
-  the Ewald summation ran with an unset cell volume (leading to a
-  crash or NaN energy unless stopped by assertion in debug builds).
-=======
 - API: setting only the coordinates (``dftbp_set_coords`` / ``setGeometry``
   without lattice vectors) of a periodic input, before its first evaluation,
-  discarded the pending lattice set-up, so steps like Ewald summation could run with an
-  unset cell volume (segmentation fault or NaN energy; debug builds stop at the
-  ``volume > 0`` assertion of the Ewald set-up).
->>>>>>> e42938328 (Default the lattice-changed flag, reword the change log)
+  discarded the pending lattice set-up, so steps like Ewald summation could run
+  with an unset cell volume (segmentation fault or NaN energy; debug builds stop
+  at the ``volume > 0`` assertion of the Ewald set-up.
 
 
 26.1 (2026-11-20)
