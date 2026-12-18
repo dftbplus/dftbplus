@@ -193,6 +193,7 @@ contains
 
     @:ASSERT(allocated(this%calculator))
     call this%calculator%update_lattice_vectors(latVecs)
+    this%cellVol = abs(determinant33(latVecs))
 
     ! mark properties as requiring re-evaluation
     this%chargesUpdated = .false.
