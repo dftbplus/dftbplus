@@ -76,6 +76,9 @@ module dftbp_mixer_diismixer
     !> Force modification for gDIIS?
     logical :: tAddIntrpGradient
 
+    !> Initial alpha factor to add in new information
+    real(dp) :: initAlpha
+
     !> Alpha factor to add in new information
     real(dp) :: alpha
 
@@ -116,10 +119,12 @@ contains
 
     if (mixerInp%alpha > 0.0_dp) then
       this%tAddIntrpGradient = .true.
+      this%initAlpha = mixerInp%alpha
       this%alpha = mixerInp%alpha
       allocate(this%deltaR(this%nElem))
     else
       this%tAddIntrpGradient = .false.
+      this%initAlpha = 0.0_dp
       this%alpha = 0.0_dp
       allocate(this%deltaR(0))
     end if
@@ -149,8 +154,11 @@ contains
       if (this%tAddIntrpGradient) then
         deallocate(this%deltaR)
         allocate(this%deltaR(this%nElem))
-        this%deltaR(:) = 0.0_dp
       end if
+    end if
+    if (this%tAddIntrpGradient) then
+      this%deltaR(:) = 0.0_dp
+      this%alpha = this%initAlpha
     end if
     this%iPrevVector = 0
     this%indx = 0
@@ -220,12 +228,12 @@ contains
       if (this%tAddIntrpGradient) then
         ! old DIIS estimate for downhill direction points towards current downhill direction as well
         ! as the actual vector, based on P. Briddon comments
-        if (abs(dot_product(this%deltaR, qDiff)) > 0.0_dp) then
+        if (real(dot_product(this%deltaR, qDiff), dp) > 0.0_dp) then
           ! mix in larger amounts of the gradient in future
           this%alpha = 1.5_dp * this%alpha
         else
           ! points the other way, mix in less
-          this%alpha = 0.5 * this%alpha
+          this%alpha = 0.5_dp * this%alpha
         end if
 
         ! add a fraction down the DIIS estimated gradient onto the new solution
