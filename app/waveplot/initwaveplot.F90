@@ -15,7 +15,7 @@ module waveplot_initwaveplot
   use waveplot_slater, only : TSlaterOrbital_init
   use dftbp_common_accuracy, only : dp
   use dftbp_common_environment, only : TEnvironment
-  use dftbp_common_exceptions, only : TDownFrame, TOptMpiExceptionFrame
+  use dftbp_common_exceptions, only : TDownFrame, TException, TOptMpiExceptionFrame
   use dftbp_common_file, only : closeFile, openFile, setDefaultBinaryAccess, TFileDescr
   use dftbp_common_globalenv, only : tIoProc
   use dftbp_common_optmpicomm, only : TOptMpiComm
@@ -29,7 +29,7 @@ module waveplot_initwaveplot
       & getNodeName, string
   use dftbp_io_charmanip, only : i2c, unquote
   use dftbp_io_formatout, only : printDftbHeader
-  use dftbp_io_hsdparser, only : dumpHSD, parseHSD
+  use dftbp_io_hsdparser, only : dumpHSD, parseHSD, THsdTree
   use dftbp_io_hsdutils, only : detailedError, detailedWarning, getChild, getChildren,&
       & getChildValue, getSelectedIndices, setChild, setChildValue
   use dftbp_io_hsdutils2, only : convertUnitHsd, readHSDAsXML, localiseName, warnUnprocessedNodes
@@ -262,7 +262,8 @@ contains
     type(TEnvironment), intent(inout) :: env
 
     !! Pointers to input nodes
-    type(fnode), pointer :: root, tmp, detailed, hsdTree
+    type(fnode), pointer :: root, tmp, detailed
+    type(THsdTree) :: hsdTree
 
     !! String buffer instance
     type(string) :: strBuffer
@@ -297,6 +298,7 @@ contains
     !! Operation status, if an error needs to be returned
     type(TStatus) :: errStatus
     type(TDownFrame) :: serialDownFrame
+    type(TException), allocatable :: exc
 
     @:FEXCEPT_OPTMPI_INIT_UP_FRAME(upFrame, optComm%mpiComm%comm)
 
@@ -307,7 +309,7 @@ contains
     ! HSD parsing is serial and does not communicate
     call parseHSD(serialDownFrame, rootTag, hsdInput, hsdTree)
     @:FEXCEPT_OPTMPI_SYNC_PROPAGATE_FROM_SERIAL(serialDownFrame, upFrame)
-    call getChild(hsdTree, rootTag, root)
+    call getChild(hsdTree%document, rootTag, root)
 
     write(env%stdOut, "(A)") "Interpreting input file '" // hsdInput // "'"
 
@@ -346,12 +348,14 @@ contains
 
     ! Finish parsing, dump parsed and processed input
     if (tIoProc) then
-      call dumpHSD(hsdTree, hsdParsedInput)
+      call dumpHSD(serialDownFrame, hsdTree%document, hsdParsedInput)
+      @:FEXCEPT_CATCH(serialDownFrame, exc)
     end if
+    ! Only the lead process writes the file, the result must be synchronized
+    @:FEXCEPT_OPTMPI_SYNC_RAISE_EXCEPTION(upFrame, exc)
     write(env%stdout, "(A)") "Processed input written as HSD to '" // hsdParsedInput &
         &//"'"
     write(env%stdOut, "(A,/)") repeat("-", 80)
-    call destroyNode(hsdTree)
 
   #:if WITH_MPI
     call env%initMpi(1)

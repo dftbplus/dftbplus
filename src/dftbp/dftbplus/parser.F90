@@ -64,7 +64,7 @@ module dftbp_dftbplus_parser
       & fnodeList, getItem1, getLength, getNodeName, removeChild, string, textNodeName
   use dftbp_geoopt_geoopt, only : geoOptTypes
   use dftbp_io_charmanip, only : i2c, newline, tolower, unquote
-  use dftbp_io_hsdparser, only : getNodeHSdName, parseHsd
+  use dftbp_io_hsdparser, only : getNodeHSdName, parseHsd, THsdTree
   use dftbp_io_hsdutils, only : detailedError, detailedWarning, getChild, getChildren,&
       & getChildValue, getSelectedAtomIndices, getSelectedIndices, setChild, setChildValue
   use dftbp_io_hsdutils2, only : convertUnitHsd, getNodeName2, localiseName, setUnprocessed,&
@@ -138,8 +138,8 @@ contains
     !> Name of the input file
     character(*), intent(in) :: hsdFile
 
-    !> Data tree representation of the input
-    type(fnode), pointer :: hsdTree
+    !> Tree representation of the input (in case of an exception, it may contain a partial tree)
+    type(THsdTree), intent(out) :: hsdTree
 
     type(TDownFrame) :: downFrame
 

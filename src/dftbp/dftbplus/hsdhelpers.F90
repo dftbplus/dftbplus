@@ -11,15 +11,15 @@
 !> HSD-parsing related helper routines.
 module dftbp_dftbplus_hsdhelpers
   use dftbp_common_environment, only : TEnvironment
-  use dftbp_common_exceptions, only : TDownFrame, TExceptionFrame, TGeneralError
+  use dftbp_common_exceptions, only : TDownFrame, TExceptionFrame, TGeneralError,&
+      & TStopRequest
   use dftbp_common_globalenv, only : tIoProc
   use dftbp_dftbplus_inputdata, only : TInputData
   use dftbp_dftbplus_parser, only : parseHsdTree, readHsdFile, rootTag, TParserFlags
-  use dftbp_extlibs_xmlf90, only : destroyNode, fnode
-  use dftbp_io_hsdparser, only : dumpHSD
+  use dftbp_extlibs_xmlf90, only : fnode
+  use dftbp_io_hsdparser, only : dumpHSD, THsdTree
   use dftbp_io_hsdutils, only : getChild
   use dftbp_io_hsdutils2, only : warnUnprocessedNodes
-  use dftbp_io_message, only : error
   implicit none (type, external)
 
   private
@@ -46,7 +46,7 @@ contains
     !> Input data parsed from the input file
     type(TInputData), intent(out) :: input
 
-    type(fnode), pointer :: hsdTree
+    type(THsdTree) :: hsdTree
     type(TParserFlags) :: parserFlags
     type(TDownFrame) :: downFrame
 
@@ -58,9 +58,9 @@ contains
     call readHsdFile(downFrame, hsdFileName, hsdTree)
     @:FEXCEPT_PROPAGATE(downFrame, upFrame)
 
-    call parseHsdTree(env, hsdTree, input, parserFlags)
-    call doPostParseJobs(env%stdOut, hsdTree, parserFlags)
-    call destroyNode(hsdTree)
+    call parseHsdTree(env, hsdTree%document, input, parserFlags)
+    call doPostParseJobs(downFrame, env%stdOut, hsdTree%document, parserFlags)
+    @:FEXCEPT_PROPAGATE(downFrame, upFrame)
 
   end subroutine parseHsdInput
 
@@ -86,7 +86,10 @@ contains
 
 
   !> Execute parser related tasks (warning, processed input dumping) needed after parsing
-  subroutine doPostParseJobs(output, hsdTree, parserFlags)
+  subroutine doPostParseJobs(upFrame, output, hsdTree, parserFlags)
+
+    !> Exception frame
+    class(TExceptionFrame), intent(inout) :: upFrame
 
     !> Output unit for human readable messages
     integer, intent(in) :: output
@@ -98,6 +101,9 @@ contains
     type(TParserFlags), intent(in) :: parserFlags
 
     type(fnode), pointer :: root
+    type(TDownFrame) :: downFrame
+
+    @:FEXCEPT_INIT_UP_FRAME(upFrame)
 
     call getChild(hsdTree, rootTag, root)
 
@@ -106,14 +112,16 @@ contains
 
     ! Dump processed tree in HSD and XML format
     if (tIoProc .and. parserFlags%tWriteHSD) then
-      call dumpHSD(hsdTree, hsdProcFileName)
+      call dumpHSD(downFrame, hsdTree, hsdProcFileName)
+      @:FEXCEPT_PROPAGATE(downFrame, upFrame)
       write(output, '(/,/,A)') "Processed input in HSD format written to '" // hsdProcFileName&
           & // "'"
     end if
 
     ! Stop, if only parsing is required
     if (parserFlags%tStop) then
-      call error("Keyword 'StopAfterParsing' is set to Yes. Stopping.")
+      @:FEXCEPT_RAISE_ERROR(upFrame,&
+          & TStopRequest(message="Keyword 'StopAfterParsing' is set to Yes."))
     end if
 
   end subroutine doPostParseJobs

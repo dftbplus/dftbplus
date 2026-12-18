@@ -13,7 +13,7 @@ module phonons_initphonons
   use dftbp_common_atomicmass, only : getAtomicMass
   use dftbp_common_constants, only : amu__au
   use dftbp_common_environment, only : TEnvironment
-  use dftbp_common_exceptions, only : TDownFrame, TOptMpiExceptionFrame
+  use dftbp_common_exceptions, only : TDownFrame, TException, TOptMpiExceptionFrame
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_common_filesystem, only : findFile, getParamSearchPaths, joinPathsPrettyErr
   use dftbp_common_globalenv, only : tIoProc
@@ -26,7 +26,7 @@ module phonons_initphonons
       & getItem1, getLength, getNodeName, string, textNodeName
   use dftbp_geometry_simplegeometry, only : volume
   use dftbp_io_charmanip, only : i2c, newline, tolower, unquote
-  use dftbp_io_hsdparser, only : dumpHSD, parseHSD
+  use dftbp_io_hsdparser, only : dumpHSD, parseHSD, THsdTree
   use dftbp_io_hsdutils, only : detailedError, getChild, getChildren, getChildValue,&
       & getFirstTextChild, getSelectedAtomIndices, getSelectedIndices, setChild, setChildValue
   use dftbp_io_hsdutils2, only : convertUnitHsd, setUnprocessed, warnUnprocessedNodes
@@ -204,7 +204,8 @@ contains
     type(TEnvironment), intent(inout) :: env
 
     ! locals
-    type(fnode), pointer :: hsdTree, root, node, tmp
+    type(fnode), pointer :: root, node, tmp
+    type(THsdTree) :: hsdTree
     type(fnode), pointer :: child, value
     type(string) :: buffer, buffer2, modif
     integer :: iAt
@@ -216,6 +217,7 @@ contains
 
     integer :: cubicType
     type(TDownFrame) :: serialDownFrame
+    type(TException), allocatable :: exc
 
     @:FEXCEPT_OPTMPI_INIT_UP_FRAME(upFrame, optComm%mpiComm%comm)
 
@@ -233,7 +235,7 @@ contains
     ! HSD parsing is serial and does not communicate
     call parseHSD(serialDownFrame, rootTag, hsdInput, hsdTree)
     @:FEXCEPT_OPTMPI_SYNC_PROPAGATE_FROM_SERIAL(serialDownFrame, upFrame)
-    call getChild(hsdTree, rootTag, root)
+    call getChild(hsdTree%document, rootTag, root)
 
     !! Check if input version is the one, which we can handle
     !! Handle parser options
@@ -378,7 +380,12 @@ contains
 
     !! Dump processed tree in HSD and XML format
     if (tIoProc .and. parserFlags%tWriteHSD) then
-      call dumpHSD(hsdTree, hsdParsedInput)
+      call dumpHSD(serialDownFrame, hsdTree%document, hsdParsedInput)
+      @:FEXCEPT_CATCH(serialDownFrame, exc)
+    end if
+    ! Only the lead process writes the file, the result must be synchronized
+    @:FEXCEPT_OPTMPI_SYNC_RAISE_EXCEPTION(upFrame, exc)
+    if (tIoProc .and. parserFlags%tWriteHSD) then
       write(env%stdOut, '(/,/,A)') "Processed input in HSD format written to '" &
           &// hsdParsedInput // "'"
     end if

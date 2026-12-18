@@ -20,7 +20,7 @@ program skderivs
   use dftbp_dftb_slakoeqgrid, only : getNIntegrals, getSKIntegrals, init, skEqGridNew, skEqGridOld,&
       & TSlakoEqGrid
   use dftbp_io_charmanip, only : i2c, unquote
-  use dftbp_io_hsdparser, only : parseHSD
+  use dftbp_io_hsdparser, only : parseHSD, THsdTree
   use dftbp_io_hsdutils, only : detailedError, getChild, getChildValue
   use dftbp_io_hsdutils2, only : warnUnprocessedNodes
   use dftbp_type_linkedlist, only : append, asArray, init, intoArray, len, TListInt, TListIntR1
@@ -193,7 +193,8 @@ contains
     !> name of the tag at the root of the tree
     character(*), intent(in) :: rootTag
 
-    type(fNode), pointer :: hsdTree, root, child
+    type(fNode), pointer :: root, child
+    type(THsdTree) :: hsdTree
     type(TOldSKData) :: skData12(1,1), skData21(1,1)
     character(lc) :: strTmp
     logical :: useOldInter
@@ -218,7 +219,7 @@ contains
     write(env%stdout, "(A)") repeat("-", 80)
     write(env%stdout, "(A)") "Interpreting input file '" // hsdInputName // "'"
 
-    call getChild(hsdTree, rootTag, root)
+    call getChild(hsdTree%document, rootTag, root)
 
     !! First interaction
     call getChildValue(root, "File1", buffer)

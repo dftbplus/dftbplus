@@ -12,7 +12,8 @@
 module dftbp_api
   use dftbp_common_accuracy, only : dp
   use dftbp_common_environment, only : TEnvironment, TEnvironment_init
-  use dftbp_common_exceptions, only : TDownFrame, TException, syncReportExc
+  use dftbp_common_exceptions, only : exceptionSeverities, TDownFrame, TException,&
+      & syncReportExc
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_common_globalenv, only : destructGlobalEnv, initGlobalEnv, instanceSafeBuild, withMpi
   use dftbp_dftbplus_hsdhelpers, only : doPostParseJobs
@@ -31,6 +32,7 @@ module dftbp_api
   use dftbp_extlibs_xmlf90, only : appendChild, createDocumentNode, createElement, destroyNode,&
       & fnode
   use dftbp_io_charmanip, only : newline
+  use dftbp_io_hsdparser, only : THsdTree
   use dftbp_io_hsdutils, only : getChild
   use dftbp_io_message, only : error
   use dftbp_type_linkedlist, only : append, asArray, get, init, len, TListString
@@ -433,14 +435,17 @@ contains
 
     type(TException), allocatable :: exc
     type(TDownFrame) :: downFrame
-    integer :: exitCode
+    type(THsdTree) :: hsdTree
+    integer :: exitCode, severity
 
     call this%checkInit()
 
-    call readHsdFile(downFrame, fileName, input%hsdTree)
+    call readHsdFile(downFrame, fileName, hsdTree)
     @:FEXCEPT_CATCH(downFrame, exc)
-    call syncReportExc(exc, this%env%stdOut, exitCode)
-    if (exitCode /= 0) stop exitCode, quiet=.true.
+    call syncReportExc(exc, this%env%stdOut, exitCode, severity)
+    if (severity /= exceptionSeverities%none) stop exitCode, quiet=.true.
+    ! The input instance takes over the ownership of the tree
+    call hsdTree%release(input%hsdTree)
 
   end subroutine TDftbPlus_getInputFromFile
 
@@ -476,11 +481,18 @@ contains
 
     type(TParserFlags) :: parserFlags
     type(TInputData) :: inpData
+    type(TException), allocatable :: exc
+    type(TDownFrame) :: downFrame
+    integer :: exitCode, severity
 
     call this%checkInit()
 
     call parseHsdTree(this%env, input%hsdTree, inpData, parserFlags)
-    call doPostParseJobs(this%env%stdOut, input%hsdTree, parserFlags)
+    call doPostParseJobs(downFrame, this%env%stdOut, input%hsdTree, parserFlags)
+    @:FEXCEPT_CATCH(downFrame, exc)
+    call syncReportExc(exc, this%env%stdOut, exitCode, severity)
+    ! Stop on any exceptions including stop requests to reproduce legacy behaviour.
+    if (severity /= exceptionSeverities%none) stop exitCode, quiet=.true.
     call this%main%initProgramVariables(inpData, this%env)
 
   end subroutine TDftbPlus_setupCalculator

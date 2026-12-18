@@ -12,7 +12,6 @@
 module dftbp_common_exceptions
   use dftbp_extlibs_fexcept, only : TDownFrame, TError, TException, TExceptionFrame, TGeneralError,&
       & TOptMpiDownFrame, TOptMpiExceptionFrame, TPeerRequest, TStopRequest
-  use dftbp_io_charmanip, only : newline
 #:if WITH_MPI
   use dftbp_common_globalenv, only : globalMpiComm
   use dftbp_extlibs_fexcept, only : TMpiDownFrame, TMpiExceptionFrame
@@ -52,7 +51,7 @@ contains
   !! with the highest severity is reported by the lowest rank it occurred on. Programs running on
   !! a single process only should call reportExc() instead.
   !!
-  subroutine syncReportExc(exc, unit, exitCode)
+  subroutine syncReportExc(exc, unit, exitCode, severity)
 
     !> Exception (unallocated, if there was none)
     type(TException), allocatable, intent(in) :: exc
@@ -62,6 +61,10 @@ contains
 
     !> Exit code (1 if the exception was an error, 0 otherwise)
     integer, intent(out) :: exitCode
+
+    !> Highest severity over all ranks (one of the values in exceptionSeverities, identical on all
+    !! ranks)
+    integer, optional, intent(out) :: severity
 
     integer :: myRank, reportingRank, localSeverity, highestSeverity
 
@@ -77,6 +80,7 @@ contains
 
     if (myRank == reportingRank) call writeReport_(exc, highestSeverity, unit)
     exitCode = exitCode_(highestSeverity)
+    if (present(severity)) severity = highestSeverity
 
   end subroutine syncReportExc
 
@@ -88,7 +92,7 @@ contains
   !! only. Programs, which may run on multiple MPI-processes, should call syncReportExc()
   !! instead.
   !!
-  subroutine reportExc(exc, unit, exitCode)
+  subroutine reportExc(exc, unit, exitCode, severity)
 
     !> Exception (unallocated, if there was none)
     type(TException), allocatable, intent(in) :: exc
@@ -99,11 +103,15 @@ contains
     !> Exit code (1 if the exception was an error, 0 otherwise)
     integer, intent(out) :: exitCode
 
-    integer :: severity
+    !> Severity of the exception (one of the values in exceptionSeverities)
+    integer, optional, intent(out) :: severity
 
-    severity = exceptionSeverity(exc)
-    call writeReport_(exc, severity, unit)
-    exitCode = exitCode_(severity)
+    integer :: localSeverity
+
+    localSeverity = exceptionSeverity(exc)
+    call writeReport_(exc, localSeverity, unit)
+    exitCode = exitCode_(localSeverity)
+    if (present(severity)) severity = localSeverity
 
   end subroutine reportExc
 
