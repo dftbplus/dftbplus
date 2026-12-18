@@ -5,6 +5,7 @@
 /*  See the LICENSE file for terms of usage and distribution.                                     */
 /*------------------------------------------------------------------------------------------------*/
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include "dftbplus.h"
@@ -16,6 +17,8 @@
 #define MAX_ATOMS 3
 
 #define NR_ITER 3
+
+#define LATVECS_TOLERANCE 1.0e-12
 
 /*
   Reads in a dftb_in.hsd file then overrides some of
@@ -67,6 +70,57 @@ void update_collective_variables(int natom, double mermin_energy, double *gradie
 }
 
 
+/*
+  Checks dftbp_get_latvecs(): the periodicity flag must match, the lattice vectors must be returned
+  for a periodic system and NaNs for a non-periodic one, and a NULL buffer must be accepted.
+  Returns 1 if all checks pass, 0 otherwise.
+*/
+int check_latvecs(DftbPlus *calculator, bool expect_periodic, const double *expected_latvecs)
+{
+  double latvecs[3 * 3];
+  bool is_periodic;
+  int ii, passed;
+
+  passed = 1;
+
+  /* NULL buffer: only the periodicity flag is set */
+  is_periodic = !expect_periodic;
+  dftbp_get_latvecs(calculator, &is_periodic, NULL);
+  if (is_periodic != expect_periodic) {
+    fprintf(stderr, "dftbp_get_latvecs (NULL buffer): wrong periodicity flag\n");
+    passed = 0;
+  }
+
+  /* Buffer prefilled with values which must be overwritten in all cases */
+  for (ii = 0; ii < 9; ++ii) {
+    latvecs[ii] = -1.0;
+  }
+  is_periodic = !expect_periodic;
+  dftbp_get_latvecs(calculator, &is_periodic, latvecs);
+  if (is_periodic != expect_periodic) {
+    fprintf(stderr, "dftbp_get_latvecs: wrong periodicity flag\n");
+    passed = 0;
+  }
+  for (ii = 0; ii < 9; ++ii) {
+    if (expect_periodic) {
+      if (!(fabs(latvecs[ii] - expected_latvecs[ii]) <= LATVECS_TOLERANCE)) {
+        fprintf(stderr, "dftbp_get_latvecs: wrong lattice vector element %d: %g\n", ii,
+                latvecs[ii]);
+        passed = 0;
+      }
+    } else if (!isnan(latvecs[ii])) {
+      fprintf(stderr, "dftbp_get_latvecs: non-periodic system, element %d is not NaN: %g\n", ii,
+              latvecs[ii]);
+      passed = 0;
+    }
+  }
+
+  printf("Lattice vector query (%s): %s\n", expect_periodic ? "periodic" : "non-periodic",
+         passed ? "OK" : "FAILED");
+  return passed;
+}
+
+
 int main()
 {
   DftbPlus calculator;
@@ -113,6 +167,7 @@ int main()
   int natom, natom0;
   int si2, ii, ij;
   int major, minor, patch;
+  int latvecs_ok;
   bool instsafe;
 
   double masses_si2[NR_OF_ATOMS_SI2];
@@ -123,6 +178,8 @@ int main()
 
   instsafe = dftbp_is_instance_safe();
   printf(instsafe ? "API is instance safe\n" : "API is NOT instance safe\n");
+
+  latvecs_ok = 1;
 
   /* Collective variables will hold the summed up results of multiple test runs */
   init_collective_variables(&mermin_energy_total, &gradients_total,
@@ -167,6 +224,8 @@ int main()
     } else {
       dftbp_set_coords(&calculator, coords_h2o);
     }
+
+    latvecs_ok = check_latvecs(&calculator, si2, latvecs_si2) && latvecs_ok;
 
     if (si2) {
       dftbp_get_nr_orbitals(&calculator, orbitals_si2);
@@ -281,6 +340,11 @@ int main()
   free(stress_tensor_total);
   free(gross_charges_total);
   free(cm5_charges_total);
+
+  if (!latvecs_ok) {
+    fprintf(stderr, "Lattice vector query returned unexpected results\n");
+    return 1;
+  }
 
   return 0;
 }

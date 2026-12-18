@@ -579,8 +579,8 @@ void dftbp_get_coordinates(DftbPlus *instance, double *coordinates);
  *
  * \param[out] isperiodic Is the geometry periodic
  *
- * \param[out] latvecs Lattice vectors or NULL is not
- *             referenced. Shape: [3, 3]. Unit: Bohr.
+ * \param[out] latvecs Lattice vectors, or NaNs if not periodic. May be NULL, in which case
+ *             only isperiodic is set. Shape: [3, 3]. Unit: Bohr.
  */
 void dftbp_get_latvecs(DftbPlus *instance, bool *isperiodic, double *latvecs);
 

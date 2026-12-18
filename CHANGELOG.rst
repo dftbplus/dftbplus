@@ -26,6 +26,10 @@ Changed
 Fixed
 -----
 
+- C-API: ``dftbp_get_latvecs`` now accepts NULL for the lattice vector buffer
+  (only the periodicity flag is returned then) and fills the buffer (if not
+  NULL) with NaNs for non-periodic systems instead of leaving it unchanged.
+
 - DipoleCorrection: for left-handed lattice vectors (negative
   determinant, e.g. a1 and a2 swapped, or the slab normal pointing along
   -z) the correction was applied with the opposite sign.
