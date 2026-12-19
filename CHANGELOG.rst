@@ -11,6 +11,8 @@ Unreleased
 Added
 -----
 
+- Spin-orbit coupling for Green's function calculations (transport)
+
 
 Changed
 -------
