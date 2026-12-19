@@ -14,11 +14,11 @@ module dftbp_transport_negfvars
 
   private
 #:if WITH_TRANSPORT
-  public :: TNEGFTunDos
-  public :: TNEGFGreenDensInfo
   public :: TElph
 #:endif
   public :: ContactInfo
+  public :: TNEGFGreenDensInfo
+  public :: TNEGFTunDos
   public :: TTransPar
 
 #:if WITH_TRANSPORT
@@ -88,9 +88,10 @@ module dftbp_transport_negfvars
   end type ContactInfo
 
 
-#:if WITH_TRANSPORT
   !> Options for Landauer (Tunneling and DOS) calculation
   type TNEGFTunDos
+
+  #:if WITH_TRANSPORT
 
     !> true only if filling block is defined
     logical :: defined = .false.
@@ -149,12 +150,15 @@ module dftbp_transport_negfvars
     !> Buttiker Probe for dephasing
     type(Telph) :: bp
 
+  #:endif
+
   end type TNEGFTunDos
 
 
   !> Information for Green's function charge density calculation
   type TNEGFGreenDensInfo
 
+  #:if WITH_TRANSPORT
     !> true only if filling block is defined
     logical :: defined = .false.
 
@@ -211,8 +215,10 @@ module dftbp_transport_negfvars
     !> Buttiker Probe for dephasing
     type(Telph) :: bp
 
+  #:endif
+
   end type TNEGFGreenDensInfo
-#:endif
+
 
   !> Options from Transport section (geometry and task)
   type TTransPar
