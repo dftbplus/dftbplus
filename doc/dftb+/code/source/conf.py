@@ -26,3 +26,6 @@ exclude_patterns = []
 
 html_theme = 'alabaster'
 html_static_path = ['_static']
+
+# -- Latex unicode support ---------------------------------------------------
+latex_engine = 'xelatex'

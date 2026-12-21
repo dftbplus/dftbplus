@@ -1226,7 +1226,7 @@ contains
     ! built-int potentials (the unpolarized does) in the poisson
     nKS = size(groupKS, dim=2)
     nSpin = size(ham, dim=2)
-    if (nSpin==4) then
+    if (nSpin == 4) then
       nComp = 2
     else
       nComp = 1
@@ -1255,7 +1255,7 @@ contains
             & nNeighbor, img2CentCell, iCellVec, cellVec, orb, nComp)
       case(2)
         call foldToCSR(this%csrHam, ham, kPoints(:,iK), iAtomStart, iPair, iNeighbor, nNeighbor,&
-            & img2CentCell, iCellVec, cellVec, orb, tSpinOrbit, iHam)
+            & img2CentCell, iCellVec, cellVec, orb, iHam)
       end select
       call foldToCSR(this%csrOver, over, kPoints(:,ik), iAtomStart, iPair, iNeighbor, nNeighbor,&
           & img2CentCell, iCellVec, cellVec, orb, nComp)
@@ -1406,7 +1406,7 @@ contains
 
     nKS = size(groupKS, dim=2)
     nSpin = size(ham, dim=2)
-    if (nSpin==4) then
+    if (nSpin == 4) then
       nComp = 2
     else
       nComp = 1
@@ -1432,7 +1432,7 @@ contains
             & nNeighbor, img2CentCell, iCellVec, cellVec, orb, nComp)
       case(2)
         call foldToCSR(this%csrHam, ham, kPoints(:,iK), iAtomStart, iPair, iNeighbor, nNeighbor,&
-            & img2CentCell, iCellVec, cellVec, orb, tSpinOrbit, iHam)
+            & img2CentCell, iCellVec, cellVec, orb, iHam)
       end select
       call foldToCSR(this%csrOver, over, kPoints(:,ik), iAtomStart, iPair, iNeighbor, nNeighbor,&
           & img2CentCell, iCellVec, cellVec, orb, nComp)
@@ -1586,9 +1586,9 @@ contains
 
     ! groupKS is local, hence nKS il local
     nKS = size(groupKS, dim=2)
-    nS=size(ham,2)
-    if (nS>2) then
-      nS=1
+    nS = size(ham,2)
+    if (nS > 2) then
+      nS = 1
     end if
     nTotKS = nS * size(kpoints, dim=2)
     ncont = size(mu,1)
@@ -1650,7 +1650,7 @@ contains
               & nNeighbor, img2CentCell, iCellVec, cellVec, orb, nComp)
         case(2)
           call foldToCSR(this%csrHam, ham, kPoints(:,iK), iAtomStart, iPair, iNeighbor, nNeighbor,&
-              & img2CentCell, iCellVec, cellVec, orb, tSpinOrbit, iHam)
+              & img2CentCell, iCellVec, cellVec, orb, iHam)
         end select
 
         call foldToCSR(this%csrOver, over, kPoints(:,ik), iAtomStart, iPair, iNeighbor, nNeighbor,&
@@ -2142,7 +2142,7 @@ contains
     nKS = size(groupKS, dim=2)
     nK = size(kPoints, dim=2)
     nSpin = size(ham, dim=2)
-    if (nSpin==4) then
+    if (nSpin == 4) then
       nComp = 2
     else
       nComp = 1
@@ -2186,7 +2186,7 @@ contains
       case(2)
         call foldToCSR(this%csrHam, ham, kPoints(:,iK), iAtomStart, iPair,&
             & neighbourList%iNeighbour, neighbourList%nNeighbour, img2CentCell, iCellVec, cellVec,&
-            & orb, tSpinOrbit, iHam)
+            & orb, iHam)
       end select
       call foldToCSR(this%csrOver, over, kPoints(:,iK), iAtomStart, iPair,&
           & neighbourList%iNeighbour, neighbourList%nNeighbour, img2CentCell, iCellVec, CellVec,&

@@ -792,7 +792,7 @@ contains
   !! Caveat The routine should only applied on CSR matrixes created by the createEquiv_cplx
   !! subroutine, since it exploits the ordering of the column indexes.
   subroutine foldToCSR_Pauli(csr, sparse, kPoint, iAtomStart, iPair, iNeighbor, nNeighbor,&
-      & img2CentCell, iCellVec, cellVec, orb, tSpinOrbit, iHam)
+      & img2CentCell, iCellVec, cellVec, orb, iHam)
 
     !> Resulting CSR matrix.
     type(z_CSR), intent(inout) :: csr
@@ -826,9 +826,6 @@ contains
 
     !> orb  Orbitals in the system.
     type(TOrbitals), intent(in) :: orb
-
-    !> whether SOC is active
-    logical, intent(in) :: tSpinOrbit
 
     !> imaginary part of sparse hamiltonian
     real(dp), intent(in), allocatable :: iHam(:, :)
@@ -865,7 +862,7 @@ contains
         iAt2f = img2CentCell(iAt2)
         nOrb2 = 2*orb%nOrbAtom(iAt2f)
         iRow = iAtomStart2(iAt2f)
-        call getPauliBlock(sparse, ind, tmpMat, nOrb2/2, nOrb1/2, tSpinOrbit, iHam)
+        call getPauliBlock(sparse, ind, tmpMat, nOrb2/2, nOrb1/2, iHam)
         tmpCol(iRow:iRow+nOrb2-1, 1:nOrb1) = tmpCol(iRow:iRow+nOrb2-1, 1:nOrb1)&
             & + phases(iCellVec(iAt2)) * tmpMat(1:nOrb2, 1:nOrb1)
       end do
@@ -941,7 +938,7 @@ contains
 
 
   !> Get a 2x2 spin diatomic super-block from the hamiltonian
-  subroutine getPauliBlock(ham, ind, tmpMat, nOrb2, nOrb1, tSpinOrbit, iHam)
+  subroutine getPauliBlock(ham, ind, tmpMat, nOrb2, nOrb1, iHam)
 
     !> sparse hamiltonian
     real(dp), intent(in) :: ham(:, :)
@@ -957,9 +954,6 @@ contains
 
     !> number of orbitals along cols
     integer, intent(in) :: nOrb1
-
-    !> true if SOC is active
-    logical, intent(in) :: tSpinOrbit
 
     !> imaginary part of sparse hamiltonian
     real(dp), intent(in), allocatable :: iHam(:, :)
@@ -988,8 +982,6 @@ contains
       tmpMat(n2p1:n2t2, n1p1:n1t2) = tmpMat(n2p1:n2t2, n1p1:n1t2) &
           &+ 0.5_dp*cmplx(0,1,dp) * work(1:nOrb2, 1:nOrb1)
     end if
-
-    if (.not.tSpinOrbit) return
 
     ! 0 1 x part
     ! 1 0
