@@ -2156,9 +2156,8 @@ contains
   #:if WITH_TRANSPORT
     ! Check for incompatible options if this is a transport calculation
     if (this%transpar%nCont > 0 .or. this%isAContactCalc) then
-      if (this%nSpin > 2) then
-        call error("Non-collinear spin polarization disabled for transport calculations at the&
-            & moment.")
+      if (this%nSpin > 2 .and. .not.this%tDualSpinOrbit) then
+        call error("non-collinear transport calculations only work with dual SOC")
       end if
       if (this%tExtChrg) then
         call error("External charges temporarily disabled for transport calculations&
@@ -3134,9 +3133,6 @@ contains
       end if
       if (this%isLinResp) then
         call error("Linear response is not compatible with transport calculations")
-      end if
-      if (this%nSpin > 2) then
-        call error("Non-colinear spin not currently compatible with transport calculations")
       end if
       if (allocated(this%solvation)) then
         call error("Solvation is currently not available with transport calculations")
@@ -5343,7 +5339,6 @@ contains
     end associate
 
     if (tNegf) then
-      write(env%stdOut,*) 'init negf'
 
       ! Some checks and initialization of GDFTB/NEGF
       call TNegfInt_init(negfInt, input%transpar, env, input%ginfo%greendens,&
