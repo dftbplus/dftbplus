@@ -49,6 +49,8 @@ Fixed
 - Fixed periodic NonAufbau forces without spin purification and the pressure
   and lattice derivatives reported for spin-purified states.
 
+- Fixed orbital angular momentum evaluation for dual spin-orbit coupling
+
 
 26.1 (2026-11-20)
 =================
