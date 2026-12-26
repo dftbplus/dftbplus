@@ -6,18 +6,20 @@
 !--------------------------------------------------------------------------------------------------!
 
 #:include "common.fypp"
+#:include "error.fypp"
 
 !> HSD-parsing related helper routines.
 module dftbp_dftbplus_hsdhelpers
   use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_exceptions, only : TDownFrame, TExceptionFrame, TGeneralError,&
+      & TStopRequest
   use dftbp_common_globalenv, only : tIoProc
   use dftbp_dftbplus_inputdata, only : TInputData
   use dftbp_dftbplus_parser, only : parseHsdTree, readHsdFile, rootTag, TParserFlags
-  use dftbp_extlibs_xmlf90, only : destroyNode, fnode
-  use dftbp_io_hsdparser, only : dumpHSD
+  use dftbp_extlibs_xmlf90, only : fnode
+  use dftbp_io_hsdparser, only : dumpHSD, THsdTree
   use dftbp_io_hsdutils, only : getChild
   use dftbp_io_hsdutils2, only : warnUnprocessedNodes
-  use dftbp_io_message, only : error
   implicit none (type, external)
 
   private
@@ -33,7 +35,10 @@ module dftbp_dftbplus_hsdhelpers
 contains
 
   !> Parses input file and returns initialised input structure
-  subroutine parseHsdInput(env, input)
+  subroutine parseHsdInput(upFrame, env, input)
+
+    !> Exception frame
+    class(TExceptionFrame), intent(inout) :: upFrame
 
     !> Environment
     type(TEnvironment), intent(in) :: env
@@ -41,34 +46,50 @@ contains
     !> Input data parsed from the input file
     type(TInputData), intent(out) :: input
 
-    type(fnode), pointer :: hsdTree
+    type(THsdTree) :: hsdTree
     type(TParserFlags) :: parserFlags
+    type(TDownFrame) :: downFrame
 
-    call ensureInputFilePresence()
+    @:FEXCEPT_INIT_UP_FRAME(upFrame)
+    
+    call ensureInputFilePresence(downFrame)
+    @:FEXCEPT_PROPAGATE(downFrame, upFrame)
     write(env%stdout, "(A)") "Reading input file '" // hsdFileName // "'"
-    call readHsdFile(hsdFileName, hsdTree)
-    call parseHsdTree(env, hsdTree, input, parserFlags)
-    call doPostParseJobs(env%stdOut, hsdTree, parserFlags)
-    call destroyNode(hsdTree)
+    call readHsdFile(downFrame, hsdFileName, hsdTree)
+    @:FEXCEPT_PROPAGATE(downFrame, upFrame)
+
+    call parseHsdTree(env, hsdTree%document, input, parserFlags)
+    call doPostParseJobs(downFrame, env%stdOut, hsdTree%document, parserFlags)
+    @:FEXCEPT_PROPAGATE(downFrame, upFrame)
 
   end subroutine parseHsdInput
 
 
   !> Checks whether input file is present and stops if not
-  subroutine ensureInputFilePresence()
+  subroutine ensureInputFilePresence(upFrame)
 
-    logical :: tExist
+    !> Exception frame
+    class(TExceptionFrame), intent(inout) :: upFrame
 
-    inquire(file=hsdFileName, exist=tExist)
-    if (.not. tExist) then
-      call error("No input file '" // hsdFileName // "' not found.")
+    character(:), allocatable :: msg
+    logical :: fileFound
+
+    @:FEXCEPT_INIT_UP_FRAME(upFrame)
+
+    inquire(file=hsdFileName, exist=fileFound)
+    if (.not. fileFound) then
+      msg = "Input file '" // hsdFileName // "' not found."
+      @:FEXCEPT_RAISE_ERROR(upFrame, TGeneralError(message=msg))
     end if
 
   end subroutine ensureInputFilePresence
 
 
   !> Execute parser related tasks (warning, processed input dumping) needed after parsing
-  subroutine doPostParseJobs(output, hsdTree, parserFlags)
+  subroutine doPostParseJobs(upFrame, output, hsdTree, parserFlags)
+
+    !> Exception frame
+    class(TExceptionFrame), intent(inout) :: upFrame
 
     !> Output unit for human readable messages
     integer, intent(in) :: output
@@ -80,6 +101,9 @@ contains
     type(TParserFlags), intent(in) :: parserFlags
 
     type(fnode), pointer :: root
+    type(TDownFrame) :: downFrame
+
+    @:FEXCEPT_INIT_UP_FRAME(upFrame)
 
     call getChild(hsdTree, rootTag, root)
 
@@ -88,14 +112,16 @@ contains
 
     ! Dump processed tree in HSD and XML format
     if (tIoProc .and. parserFlags%tWriteHSD) then
-      call dumpHSD(hsdTree, hsdProcFileName)
+      call dumpHSD(downFrame, hsdTree, hsdProcFileName)
+      @:FEXCEPT_PROPAGATE(downFrame, upFrame)
       write(output, '(/,/,A)') "Processed input in HSD format written to '" // hsdProcFileName&
           & // "'"
     end if
 
     ! Stop, if only parsing is required
     if (parserFlags%tStop) then
-      call error("Keyword 'StopAfterParsing' is set to Yes. Stopping.")
+      @:FEXCEPT_RAISE_ERROR(upFrame,&
+          & TStopRequest(message="Keyword 'StopAfterParsing' is set to Yes."))
     end if
 
   end subroutine doPostParseJobs

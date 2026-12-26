@@ -6,10 +6,12 @@
 !--------------------------------------------------------------------------------------------------!
 
 #:include 'common.fypp'
+#:include 'error.fypp'
 
 !> Fills the derived type with the input parameters from an HSD or an XML file.
 module transporttools_parser
   use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_exceptions, only : TDownFrame, TExceptionFrame, TStopRequest
   use transporttools_helpsetupgeom, only : setupGeometry
   use transporttools_inputdata, only : TInputData
   use dftbp_common_accuracy, only : distFudge, distFudgeOld, dp, lc, mc
@@ -18,10 +20,10 @@ module transporttools_parser
   use dftbp_common_unitconversion, only : lengthUnits
   use dftbp_dftb_slakoeqgrid, only : skEqGridNew, skEqGridOld
   use dftbp_dftbplus_oldcompat, only : convertOldHsd
-  use dftbp_extlibs_xmlf90, only : assignment(=), char, destroyNode, destroyNodeList, fnode,&
+  use dftbp_extlibs_xmlf90, only : assignment(=), char, destroyNodeList, fnode,&
       & fNodeList, getItem1, getLength, getNodeName, string
   use dftbp_io_charmanip, only : i2c, newline, tolower, unquote
-  use dftbp_io_hsdparser, only : dumpHSD, getNodeHSDName, parseHSD
+  use dftbp_io_hsdparser, only : dumpHSD, getNodeHSDName, parseHSD, THsdTree
   use dftbp_io_hsdutils, only : detailedError, detailedWarning, getChild, getChildren,&
       & getChildValue, getSelectedAtomIndices
   use dftbp_io_hsdutils2, only : convertUnitHsd, setUnprocessed, warnUnprocessedNodes
@@ -85,7 +87,10 @@ contains
 
 
   !> Parse input from an HSD/XML file
-  subroutine parseHsdInput(env, input)
+  subroutine parseHsdInput(upFrame, env, input)
+
+    !> Exception frame
+    class(TExceptionFrame), intent(inout) :: upFrame
 
     !> Environment
     type(TEnvironment), intent(in) :: env
@@ -93,15 +98,19 @@ contains
     !> Returns initialised input variables on exit
     type(TInputData), intent(out) :: input
 
-    type(fnode), pointer :: hsdTree
+    type(THsdTree) :: hsdTree
     type(fnode), pointer :: root, tmp, child, placeholder
     type(TParserflags) :: parserFlags
+    type(TDownFrame) :: downFrame
+
+    @:FEXCEPT_INIT_UP_FRAME(upFrame)
 
     write(env%stdOut, "(/, A, /)") "***  Parsing and initializing"
 
     ! Read in the input
-    call parseHSD(rootTag, hsdInputName, hsdTree)
-    call getChild(hsdTree, rootTag, root)
+    call parseHSD(downFrame, rootTag, hsdInputName, hsdTree)
+    @:FEXCEPT_PROPAGATE(downFrame, upFrame)
+    call getChild(hsdTree%document, rootTag, root)
 
     write(env%stdOut, '(A,1X,I0,/)') 'Parser version:', parserVersion
     write(env%stdOut, "(A)") "Interpreting input file '" // hsdInputName // "'"
@@ -138,17 +147,18 @@ contains
 
     ! Dump processed tree in HSD and XML format
     if (tIoProc .and. parserFlags%tWriteHSD) then
-      call dumpHSD(hsdTree, hsdProcInputName)
+      call dumpHSD(downFrame, hsdTree%document, hsdProcInputName)
+      @:FEXCEPT_PROPAGATE(downFrame, upFrame)
       write(env%stdOut, '(/,/,A)') "Processed input in HSD format written to '" &
           &// hsdProcInputName // "'"
     end if
 
     ! Stop, if only parsing is required
     if (parserFlags%tStop) then
-      call error("Keyword 'StopAfterParsing' is set to Yes. Stopping.")
+      @:FEXCEPT_RAISE_ERROR(upFrame,&
+          & TStopRequest(message="Keyword 'StopAfterParsing' is set to Yes."))
     end if
 
-    call destroyNode(hsdTree)
 
     write(env%stdOut,*) 'Geometry processed. Job finished'
 

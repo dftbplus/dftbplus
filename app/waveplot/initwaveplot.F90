@@ -6,6 +6,7 @@
 !--------------------------------------------------------------------------------------------------!
 
 #:include 'common.fypp'
+#:include 'error.fypp'
 
 !> Contains the routines for initialising Waveplot.
 module waveplot_initwaveplot
@@ -14,8 +15,10 @@ module waveplot_initwaveplot
   use waveplot_slater, only : TSlaterOrbital_init
   use dftbp_common_accuracy, only : dp
   use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_exceptions, only : TDownFrame, TException, TOptMpiExceptionFrame
   use dftbp_common_file, only : closeFile, openFile, setDefaultBinaryAccess, TFileDescr
   use dftbp_common_globalenv, only : tIoProc
+  use dftbp_common_optmpicomm, only : TOptMpiComm
   use dftbp_common_release, only : releaseYear
   use dftbp_common_status, only : TStatus
   use dftbp_common_unitconversion, only : lengthUnits
@@ -26,7 +29,7 @@ module waveplot_initwaveplot
       & getNodeName, string
   use dftbp_io_charmanip, only : i2c, unquote
   use dftbp_io_formatout, only : printDftbHeader
-  use dftbp_io_hsdparser, only : dumpHSD, parseHSD
+  use dftbp_io_hsdparser, only : dumpHSD, parseHSD, THsdTree
   use dftbp_io_hsdutils, only : detailedError, detailedWarning, getChild, getChildren,&
       & getChildValue, getSelectedIndices, setChild, setChildValue
   use dftbp_io_hsdutils2, only : convertUnitHsd, readHSDAsXML, localiseName, warnUnprocessedNodes
@@ -244,7 +247,13 @@ contains
 
 
   !> Initialises the program variables.
-  subroutine TProgramVariables_init(this, env)
+  subroutine TProgramVariables_init(this, upFrame, optComm, env)
+
+    !> Exception frame
+    class(TOptMpiExceptionFrame), intent(inout) :: upFrame
+
+    !> Wrapped communicator for collective MPI routines (empty without MPI-support)
+    type(TOptMpiComm), intent(in) :: optComm
 
     !> Container of program variables
     type(TProgramVariables), intent(out), target :: this
@@ -253,7 +262,8 @@ contains
     type(TEnvironment), intent(inout) :: env
 
     !! Pointers to input nodes
-    type(fnode), pointer :: root, tmp, detailed, hsdTree
+    type(fnode), pointer :: root, tmp, detailed
+    type(THsdTree) :: hsdTree
 
     !! String buffer instance
     type(string) :: strBuffer
@@ -287,13 +297,19 @@ contains
 
     !! Operation status, if an error needs to be returned
     type(TStatus) :: errStatus
+    type(TDownFrame) :: serialDownFrame
+    type(TException), allocatable :: exc
+
+    @:FEXCEPT_OPTMPI_INIT_UP_FRAME(upFrame, optComm%mpiComm%comm)
 
     ! Write header
     call printDftbHeader(env%stdOut, '(WAVEPLOT '// version //')', releaseYear)
 
     ! Read in input file as HSD
-    call parseHSD(rootTag, hsdInput, hsdTree)
-    call getChild(hsdTree, rootTag, root)
+    ! HSD parsing is serial and does not communicate
+    call parseHSD(serialDownFrame, rootTag, hsdInput, hsdTree)
+    @:FEXCEPT_OPTMPI_SYNC_PROPAGATE_FROM_SERIAL(serialDownFrame, upFrame)
+    call getChild(hsdTree%document, rootTag, root)
 
     write(env%stdOut, "(A)") "Interpreting input file '" // hsdInput // "'"
 
@@ -332,12 +348,14 @@ contains
 
     ! Finish parsing, dump parsed and processed input
     if (tIoProc) then
-      call dumpHSD(hsdTree, hsdParsedInput)
+      call dumpHSD(serialDownFrame, hsdTree%document, hsdParsedInput)
+      @:FEXCEPT_CATCH(serialDownFrame, exc)
     end if
+    ! Only the lead process writes the file, the result must be synchronized
+    @:FEXCEPT_OPTMPI_SYNC_RAISE_EXCEPTION(upFrame, exc)
     write(env%stdout, "(A)") "Processed input written as HSD to '" // hsdParsedInput &
         &//"'"
     write(env%stdOut, "(A,/)") repeat("-", 80)
-    call destroyNode(hsdTree)
 
   #:if WITH_MPI
     call env%initMpi(1)

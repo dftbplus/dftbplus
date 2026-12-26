@@ -6,15 +6,18 @@
 !--------------------------------------------------------------------------------------------------!
 
 #:include 'common.fypp'
+#:include 'error.fypp'
 
 module phonons_initphonons
   use dftbp_common_accuracy, only : dp, lc, mc
   use dftbp_common_atomicmass, only : getAtomicMass
   use dftbp_common_constants, only : amu__au
   use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_exceptions, only : TDownFrame, TException, TOptMpiExceptionFrame
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_common_filesystem, only : findFile, getParamSearchPaths, joinPathsPrettyErr
   use dftbp_common_globalenv, only : tIoProc
+  use dftbp_common_optmpicomm, only : TOptMpiComm
   use dftbp_common_status, only : TStatus
   use dftbp_common_unitconversion, only : energyUnits, lengthUnits
   use dftbp_dftb_periodic, only : getCellTranslations, getNrOfNeighboursForAll, getSuperSampling,&
@@ -23,7 +26,7 @@ module phonons_initphonons
       & getItem1, getLength, getNodeName, string, textNodeName
   use dftbp_geometry_simplegeometry, only : volume
   use dftbp_io_charmanip, only : i2c, newline, tolower, unquote
-  use dftbp_io_hsdparser, only : dumpHSD, parseHSD
+  use dftbp_io_hsdparser, only : dumpHSD, parseHSD, THsdTree
   use dftbp_io_hsdutils, only : detailedError, getChild, getChildren, getChildValue,&
       & getFirstTextChild, getSelectedAtomIndices, getSelectedIndices, setChild, setChildValue
   use dftbp_io_hsdutils2, only : convertUnitHsd, setUnprocessed, warnUnprocessedNodes
@@ -189,13 +192,20 @@ module phonons_initphonons
 contains
 
   !> Initialise program variables
-  subroutine initProgramVariables(env)
+  subroutine initProgramVariables(upFrame, optComm, env)
+
+    !> Exception frame
+    class(TOptMpiExceptionFrame), intent(inout) :: upFrame
+
+    !> Wrapped communicator for collective MPI routines (empty without MPI-support)
+    type(TOptMpiComm), intent(in) :: optComm
 
     !> Environment settings
     type(TEnvironment), intent(inout) :: env
 
     ! locals
-    type(fnode), pointer :: hsdTree, root, node, tmp
+    type(fnode), pointer :: root, node, tmp
+    type(THsdTree) :: hsdTree
     type(fnode), pointer :: child, value
     type(string) :: buffer, buffer2, modif
     integer :: iAt
@@ -206,6 +216,10 @@ contains
     type(TListIntR1) :: li1
 
     integer :: cubicType
+    type(TDownFrame) :: serialDownFrame
+    type(TException), allocatable :: exc
+
+    @:FEXCEPT_OPTMPI_INIT_UP_FRAME(upFrame, optComm%mpiComm%comm)
 
     write(env%stdOut, "(/, A)") "Starting initialization..."
     write(env%stdOut, "(A80)") repeat("-", 80)
@@ -218,8 +232,10 @@ contains
     !! Read in input file as HSD or XML.
     write(env%stdOut, "(A)") "Interpreting input file '" // hsdInput // "'"
     write(env%stdOut, "(A)") repeat("-", 80)
-    call parseHSD(rootTag, hsdInput, hsdTree)
-    call getChild(hsdTree, rootTag, root)
+    ! HSD parsing is serial and does not communicate
+    call parseHSD(serialDownFrame, rootTag, hsdInput, hsdTree)
+    @:FEXCEPT_OPTMPI_SYNC_PROPAGATE_FROM_SERIAL(serialDownFrame, upFrame)
+    call getChild(hsdTree%document, rootTag, root)
 
     !! Check if input version is the one, which we can handle
     !! Handle parser options
@@ -364,7 +380,12 @@ contains
 
     !! Dump processed tree in HSD and XML format
     if (tIoProc .and. parserFlags%tWriteHSD) then
-      call dumpHSD(hsdTree, hsdParsedInput)
+      call dumpHSD(serialDownFrame, hsdTree%document, hsdParsedInput)
+      @:FEXCEPT_CATCH(serialDownFrame, exc)
+    end if
+    ! Only the lead process writes the file, the result must be synchronized
+    @:FEXCEPT_OPTMPI_SYNC_RAISE_EXCEPTION(upFrame, exc)
+    if (tIoProc .and. parserFlags%tWriteHSD) then
       write(env%stdOut, '(/,/,A)') "Processed input in HSD format written to '" &
           &// hsdParsedInput // "'"
     end if
