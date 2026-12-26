@@ -295,7 +295,7 @@ contains
 
     type(TCoulombInput) :: input
     type(TCoulomb) :: coulomb
-    type(TEnvironment) :: env
+    type(TGroupEnv) :: env
     type(TNeighbourList) :: neighbourList
     type(TOrbitals) :: orb
     real(dp) :: invLatVecs(3, 3), recVecs(3, 3), energies(size(charges))
@@ -312,16 +312,18 @@ contains
     iNeighbour(:,:) = 0
     img2CentCell(:) = [(iAt, iAt = 1, size(charges))]
 
+    call initLibraryEnv(env)
     call TCoulomb_init(coulomb, input, env, size(charges))
     call coulomb%updateLatVecs(latVecs, recVecs, volume(latVecs))
     call coulomb%updateCoords(env, neighbourList, coords, species)
-    call coulomb%updateCharges(env, orb, species, charges)
+    call coulomb%updateCharges(env%TLocalEnv, orb, species, charges)
     call coulomb%updateShifts(env, orb, species, iNeighbour, img2CentCell)
     energies(:) = 0.0_dp
     call coulomb%addEnergy(energies)
     energy = sum(energies)
     stress(:,:) = 0.0_dp
     call coulomb%addStress(env, coords, species, iNeighbour, img2CentCell, stress)
+    call destructLibraryEnv(env)
 
   end subroutine getEnergyAndStress_
 
