@@ -9,12 +9,21 @@
 #:include 'error.fypp'
 
 !> Interface to LIBNEGF for DFTB+
+!!
+!! Parallelisation: DFTB+ distributes the k-points and spins over the process groups and combines
+!! the results over the cross environment (envPart%cross). LIBNEGF distributes the energy points
+!! within a group: it receives the communicator of the group environment (negf_mpi_init).
+!! Additionally, LIBNEGF gets the group and cross communicators and a Cartesian communicator built
+!! from the partition without reordering (setNegfGridComms()), so that it sees exactly the process
+!! layout of DFTB+. Any further split inside LIBNEGF must keep the rank order of the passed
+!! communicators (e.g. no reordering Cartesian communicators), as the data distribution of DFTB+
+!! relies on it.
+!!
 module dftbp_transport_negfint
   use dftbp_common_accuracy, only : dp, lc
   use dftbp_common_constants, only : Hartree__eV, pi
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TGroupEnv, TEnvPartition
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
-  use dftbp_common_globalenv, only : tIOproc
   use dftbp_common_status, only : TStatus
   use dftbp_geometry_boundarycond, only : TBoundaryConds
   use dftbp_dftb_periodic, only : TNeighbourList, TNeighbourlist_init, updateNeighbourListAndSpecies
@@ -36,13 +45,21 @@ module dftbp_transport_negfint
   use dftbp_type_commontypes, only : TOrbitals
   use dftbp_type_densedescr, only : TDenseDescr
 #:if WITH_MPI
-  use dftbp_extlibs_mpifx, only : MPI_SUM, mpifx_allreduceip, mpifx_comm, mpifx_reduceip
-  use dftbp_extlibs_negf, only : negf_mpi_init
+  use mpi_f08, only : MPI_Cart_coords, MPI_Cart_create, MPI_Cart_sub, MPI_Comm, MPI_Comm_compare,&
+      & MPI_Comm_free, MPI_Comm_rank, MPI_Comm_split, MPI_CONGRUENT
+  use dftbp_common_commbinding, only : TCommBinding
+  use dftbp_common_ownedcomm, only : TOwnedComm, TOwnedComm_init
+  use dftbp_extlibs_mpifx, only : MPI_LAND, MPI_MAX, MPI_SUM, mpifx_allreduceip, mpifx_comm,&
+      & mpifx_reduceip
+  use dftbp_extlibs_negf, only : negf_mpi_init, set_cart_comm, set_energy_comm, set_kpoint_comm
 #:endif
   implicit none (type, external)
 
   private
   public :: TNegfInt, TNegfInt_init, TNegfInt_final, transportPeriodicSetup
+#:if WITH_MPI
+  public :: setNegfGridComms
+#:endif
 
 
   !> Contains data needed by the NEGF interface
@@ -58,6 +75,15 @@ module dftbp_transport_negfint
 
     !> compressed sparse row overlap
     type(z_CSR) :: csrOver
+
+  #:if WITH_MPI
+    !> Cartesian communicator passed to LIBNEGF (describes the partition of the processes)
+    type(TOwnedComm), allocatable :: cartComm
+
+    !> Binding to the level (env) the instance was initialised at. LIBNEGF keeps the communicators
+    !! of the partition passed at initialisation, so all later calls must use the same one.
+    type(TCommBinding) :: commBinding
+  #:endif
 
   contains
 
@@ -105,17 +131,20 @@ contains
 
 
   !> Init gDFTB environment and variables
-  subroutine TNegfInt_init(this, transpar, env, greendens, tundos, tempElec, coords, skCutOff,&
-      & isPeriodic)
+  subroutine TNegfInt_init(this, env, envPart, transpar, greendens, tundos, tempElec, coords,&
+      & skCutOff, isPeriodic)
 
     !> Instance
     type(TNegfInt), intent(out) :: this
 
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
+
     !> Parameters for the transport calculation
     Type(TTranspar), intent(in) :: transpar
-
-    !> Environment settings, suplying the global comm world
-    type(TEnvironment), intent(in) :: env
 
     !> Parameters for the Green's function calculation
     Type(TNEGFGreenDensInfo), intent(in) :: greendens
@@ -141,9 +170,13 @@ contains
     integer, allocatable :: sizes(:)
     type(lnParams) :: params
     character(lc) :: errString
+  #:if WITH_MPI
+    type(TStatus) :: errStatus
+    type(mpifx_comm) :: cartComm
+  #:endif
 
 #:if WITH_MPI
-    call negf_mpi_init(env%mpi%globalComm)
+    call negf_mpi_init(env%mpi%comm)
 #:endif
 
     if (transpar%defined) then
@@ -178,7 +211,7 @@ contains
     call init_contacts(this%negf, ncont)
     call set_scratch(this%negf, "./GS/")
 
-    if (tIoProc .and. greendens%saveSGF ) then
+    if (env%isGlobalLead .and. greendens%saveSGF ) then
       call create_scratch(this%negf)
     end if
 
@@ -429,6 +462,17 @@ contains
     this%negf%tDephasingVE = transpar%tDephasingVE
     this%negf%tDephasingBP = transpar%tDephasingBP
 
+    ! LIBNEGF gets the partition of DFTB+ (groups: energy points, cross: k-points and spins)
+    @:ASSERT(envPart%isPartitionOf(env))
+  #:if WITH_MPI
+    call setNegfGridComms(this%negf, env%mpi%comm, envPart%group%mpi%comm,&
+        & envPart%cross%mpi%comm, cartComm, errStatus)
+    if (errStatus%hasError()) call error(errStatus%message)
+    allocate(this%cartComm)
+    call TOwnedComm_init(this%cartComm, cartComm)
+    call this%commBinding%bind(env%mpi%comm)
+  #:endif
+
   end subroutine TNegfInt_init
 
 
@@ -595,6 +639,10 @@ contains
     call destruct(this%csrHam)
     call destruct(this%csrOver)
     call destroy_negf(this%negf)
+  #:if WITH_MPI
+    ! Collective (finalizer frees the communicator), LIBNEGF does not use it any more
+    if (allocated(this%cartComm)) deallocate(this%cartComm)
+  #:endif
     call writePeakInfo(output)
     call writeMemInfo(output)
 
@@ -1107,18 +1155,21 @@ contains
 
 
   !> Calculates density matrix with Green's functions
-  subroutine calcdensity_green(this, iSCCIter, env, groupKS, ham, over, iNeighbor, nNeighbor,&
-      & iAtomStart, iPair, img2CentCell, iCellVec, cellVec, orb, kPoints, kWeights, mu, rho, Eband,&
-      & Ef, E0, TS)
+  subroutine calcdensity_green(this, env, envPart, iSCCIter, groupKS, ham, over,&
+      & iNeighbor, nNeighbor, iAtomStart, iPair, img2CentCell, iCellVec, cellVec, orb, kPoints,&
+      & kWeights, mu, rho, Eband, Ef, E0, TS)
 
     !> Instance
     class(TNegfInt), target, intent(inout) :: this
 
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
+
     !> SCC iteration
     integer, intent(in) :: iSCCIter
-
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
 
     !> kpoint and spin descriptor
     integer, intent(in) :: groupKS(:,:)
@@ -1181,13 +1232,18 @@ contains
     type(z_CSR), target :: csrDens
     type(z_CSR), pointer :: pCsrHam, pCsrOver
 
+    @:ASSERT(envPart%isPartitionOf(env))
+  #:if WITH_MPI
+    @:ASSERT(this%commBinding%isBoundTo(env%mpi%comm))
+  #:endif
+
     ! Workaround: intel18
     ! Explicit pointer needed instead of using this%* directly as pointer argument in calls
     pCsrHam => this%csrHam
     pCsrOver => this%csrOver
 
 #:if WITH_MPI
-    call negf_mpi_init(env%mpi%groupComm)
+    call negf_mpi_init(envPart%group%mpi%comm)
 #:endif
     !Decide what to do with surface GFs.
     !sets readOldSGF: if it is 0 or 1 it is left so
@@ -1215,7 +1271,7 @@ contains
       iS = groupKS(2, iKS)
 
     #:if WITH_MPI
-      if (env%mpi%nGroup == 1) then
+      if (envPart%group%nGroups == 1) then
         write(env%stdOut,*) 'k-point',iK,'Spin',iS
       end if
     #:else
@@ -1248,9 +1304,9 @@ contains
 #:if WITH_MPI
     do iS = 1, nSpin
       ! In place all-reduce of the density matrix
-      call mpifx_allreduceip(env%mpi%groupComm, rho(:,iS), MPI_SUM)
+      call mpifx_allreduceip(envPart%group%mpi%comm, rho(:,iS), MPI_SUM)
     end do
-    call mpifx_allreduceip(env%mpi%interGroupComm, rho, MPI_SUM)
+    call mpifx_allreduceip(envPart%cross%mpi%comm, rho, MPI_SUM)
 #:endif
 
     ! Now SGFs can be read unless not stored
@@ -1265,17 +1321,21 @@ contains
 
 
   !> Calculates energy-weighted density matrix with Green's functions
-  subroutine calcEdensity_green(this, iSCCIter, env, groupKS, ham, over, iNeighbor, nNeighbor,&
-      & iAtomStart, iPair, img2CentCell, iCellVec, cellVec, orb, kPoints, kWeights, mu, rhoE)
+  subroutine calcEdensity_green(this, env, envPart, iSCCIter, groupKS, ham, over,&
+      & iNeighbor, nNeighbor, iAtomStart, iPair, img2CentCell, iCellVec, cellVec, orb, kPoints,&
+      & kWeights, mu, rhoE)
 
     !> Instance.
     class(TNegfInt), target, intent(inout) :: this
 
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
+
     !> SCC iteration
     integer, intent(in) :: iSCCIter
-
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
 
     !> kpoint and spin descriptor
     integer, intent(in) :: groupKS(:,:)
@@ -1326,6 +1386,11 @@ contains
     type(z_CSR), target :: csrEDens
     type(z_CSR), pointer :: pCsrEDens, pCsrHam, pCsrOver
 
+    @:ASSERT(envPart%isPartitionOf(env))
+  #:if WITH_MPI
+    @:ASSERT(this%commBinding%isBoundTo(env%mpi%comm))
+  #:endif
+
     ! Workaround: intel18
     ! Explicit pointer needed instead of using this%* directly as pointer argument in calls
     pCsrHam => this%csrHam
@@ -1334,7 +1399,7 @@ contains
     pCsrEDens => csrEDens
 
 #:if WITH_MPI
-    call negf_mpi_init(env%mpi%groupComm)
+    call negf_mpi_init(envPart%group%mpi%comm)
 #:endif
     !Decide what to do with surface GFs.
     !sets readOldSGF: if it is 0 or 1 it is left so
@@ -1386,8 +1451,8 @@ contains
 
     ! In place all-reduce of the energy-weighted density matrix
 #:if WITH_MPI
-    call mpifx_allreduceip(env%mpi%groupComm, rhoE, MPI_SUM)
-    call mpifx_allreduceip(env%mpi%interGroupComm, rhoE, MPI_SUM)
+    call mpifx_allreduceip(envPart%group%mpi%comm, rhoE, MPI_SUM)
+    call mpifx_allreduceip(envPart%cross%mpi%comm, rhoE, MPI_SUM)
 #:endif
 
     ! Now SGFs can be read unless not stored
@@ -1402,15 +1467,18 @@ contains
 
 
   !> Calculate the current and optionally density of states
-  subroutine calc_current(this, env, groupKS, ham, over, iNeighbor, nNeighbor, iAtomStart, iPair,&
-      & img2CentCell, iCellVec, cellVec, orb, kPoints, kWeights, tunnMat, currMat, ldosMat,&
-      & currLead, tWriteTunn, tWriteLDOS, regionLabelLDOS, mu)
+  subroutine calc_current(this, env, envPart, groupKS, ham, over, iNeighbor,&
+      & nNeighbor, iAtomStart, iPair, img2CentCell, iCellVec, cellVec, orb, kPoints, kWeights,&
+      & tunnMat, currMat, ldosMat, currLead, tWriteTunn, tWriteLDOS, regionLabelLDOS, mu)
 
     !> Instance.
     class(TNegfInt), target, intent(inout) :: this
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> kpoint and spin descriptor
     integer, intent(in) :: groupKS(:,:)
@@ -1494,13 +1562,18 @@ contains
     character(:), allocatable :: filename
     type(z_CSR), pointer :: pCsrHam, pCsrOver
 
+    @:ASSERT(envPart%isPartitionOf(env))
+  #:if WITH_MPI
+    @:ASSERT(this%commBinding%isBoundTo(env%mpi%comm))
+  #:endif
+
     ! Workaround: intel18
     ! Explicit pointer needed instead of using this%* directly as pointer argument in calls
     pCsrHam => this%csrHam
     pCsrOver => this%csrOver
 
 #:if WITH_MPI
-    call negf_mpi_init(env%mpi%groupComm)
+    call negf_mpi_init(envPart%group%mpi%comm)
 #:endif
     call get_params(this%negf, params)
 
@@ -1590,9 +1663,9 @@ contains
 
 #:if WITH_MPI
       ii = (iS-1)*size(kpoints,2) + iK
-      call add_partial_results(env%mpi%groupComm, tunnPMat, tunnMat, tunnSKRes, ii, nTotKS)
-      call add_partial_results(env%mpi%groupComm, currPMat, currMat, currSKRes, ii, nTotKS)
-      call add_partial_results(env%mpi%groupComm, ldosPMat, ldosMat, ldosSKRes, ii, nTotKS)
+      call add_partial_results(envPart%group%mpi%comm, tunnPMat, tunnMat, tunnSKRes, ii, nTotKS)
+      call add_partial_results(envPart%group%mpi%comm, currPMat, currMat, currSKRes, ii, nTotKS)
+      call add_partial_results(envPart%group%mpi%comm, ldosPMat, ldosMat, ldosSKRes, ii, nTotKS)
 #:else
       call add_partial_results(tunnPMat, tunnMat, tunnSKRes, iKS, nKS)
       call add_partial_results(currPMat, currMat, currSKRes, iKS, nKS)
@@ -1602,11 +1675,11 @@ contains
     end do
 
 #:if WITH_MPI
-    call mpifx_reduceip(env%mpi%groupComm, currLead, MPI_SUM)
-    call mpifx_reduceip(env%mpi%interGroupComm, currLead, MPI_SUM)
-    call add_ks_results(env%mpi%interGroupComm, tunnMat, tunnSKRes)
-    call add_ks_results(env%mpi%interGroupComm, currMat, currSKRes)
-    call add_ks_results(env%mpi%interGroupComm, ldosMat, ldosSKRes)
+    call mpifx_reduceip(envPart%group%mpi%comm, currLead, MPI_SUM)
+    call mpifx_reduceip(envPart%cross%mpi%comm, currLead, MPI_SUM)
+    call add_ks_results(envPart%cross%mpi%comm, tunnMat, tunnSKRes)
+    call add_ks_results(envPart%cross%mpi%comm, currMat, currSKRes)
+    call add_ks_results(envPart%cross%mpi%comm, ldosMat, ldosSKRes)
 #:endif
 
     ! converts from internal atomic units into amperes
@@ -1621,7 +1694,7 @@ contains
     ! Write Total transmission, T(E), on a separate file (optional)
     if (allocated(tunnMat)) then
       filename = 'transmission'
-      if (tIOProc .and. twriteTunn) then
+      if (env%isGlobalLead .and. twriteTunn) then
         call write_file(this%negf, tunnMat, tunnSKRes, filename, nS, kpoints, kWeights)
       end if
     else
@@ -1635,7 +1708,7 @@ contains
     ! Write Total lead current, I_i(E), on a separate file (optional)
     if (allocated(currMat)) then
       filename = 'current'
-      if (tIOProc .and. tWriteTunn) then
+      if (env%isGlobalLead .and. tWriteTunn) then
         call write_file(this%negf, currMat, currSKRes, filename, nS, kpoints, kWeights)
       end if
     else
@@ -1648,7 +1721,7 @@ contains
 
     if (allocated(ldosMat)) then
       ! Write Total localDOS on a separate file (optional)
-      if (tIoProc .and. tWriteLDOS) then
+      if (env%isGlobalLead .and. tWriteLDOS) then
     @:ASSERT(allocated(regionLabelLDOS))
         call write_files(this%negf, ldosMat, ldosSKRes, nS, kpoints, kWeights, regionLabelLDOS)
       end if
@@ -1931,15 +2004,18 @@ contains
   ! It has been placed here since it depends on internal representations of DFTB
   !
   ! NOTE: Limited to non-periodic systems
-  subroutine local_currents(this, env, groupKS, ham, over, neighbourList, nNeighbour, skCutoff,&
-      & iAtomStart, iPair, img2CentCell, iCellVec, cellVec, rCellVec, orb, kPoints, kWeights,&
-      & coord0, species0, speciesName, chempot, testArray, errStatus)
+  subroutine local_currents(this, env, envPart, groupKS, ham, over, neighbourList,&
+      & nNeighbour, skCutoff, iAtomStart, iPair, img2CentCell, iCellVec, cellVec, rCellVec, orb,&
+      & kPoints, kWeights, coord0, species0, speciesName, chempot, testArray, errStatus)
 
     !> Instance.
     class(TNegfInt), target, intent(inout) :: this
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> kpoint and spin descriptor
     integer, intent(in) :: groupKS(:,:)
@@ -2016,6 +2092,11 @@ contains
     type(TFileDescr) :: fd
     logical :: tPrint
 
+    @:ASSERT(envPart%isPartitionOf(env))
+  #:if WITH_MPI
+    @:ASSERT(this%commBinding%isBoundTo(env%mpi%comm))
+  #:endif
+
     ! Workaround: intel18
     ! Explicit pointer needed instead of using this%* directly as pointer argument in calls
     pCsrHam => this%csrHam
@@ -2025,7 +2106,7 @@ contains
     pCsrEDens => csrEDens
 
 #:if WITH_MPI
-    call negf_mpi_init(env%mpi%groupComm)
+    call negf_mpi_init(envPart%group%mpi%comm)
 #:endif
     call get_params(this%negf, params)
 
@@ -2095,11 +2176,11 @@ contains
 
     #:if WITH_MPI
       ! Reduce on node 0 as group lead node
-      call mpifx_reduceip(env%mpi%groupComm, csrDens%nzval, MPI_SUM)
-      call mpifx_reduceip(env%mpi%groupComm, csrEDens%nzval, MPI_SUM)
+      call mpifx_reduceip(envPart%group%mpi%comm, csrDens%nzval, MPI_SUM)
+      call mpifx_reduceip(envPart%group%mpi%comm, csrEDens%nzval, MPI_SUM)
 
       ! Each group lead node prints the local currents
-      tPrint = env%mpi%groupComm%lead
+      tPrint = envPart%group%mpi%comm%lead
 
     #:else
 
@@ -2155,10 +2236,10 @@ contains
     end do looppKS
 
 #:if WITH_MPI
-    call mpifx_reduceip(env%mpi%interGroupComm, lcurr, MPI_SUM)
+    call mpifx_reduceip(envPart%cross%mpi%comm, lcurr, MPI_SUM)
 #:endif
 
-    if (tIoProc) then
+    if (env%isGlobalLead) then
       allocate(testArray(maxval(lc_neigh%nNeighbour),nAtom*nSpin))
       testArray(:,:) = 0.0_dp
       ! Write the total current per spin channel
@@ -2177,7 +2258,7 @@ contains
     end if
     deallocate(lcurr)
 
-    if (tIoProc) then
+    if (env%isGlobalLead) then
       write(env%stdOut,*)
       call writeXYZFormat("supercell.xyz", lc_coord, lc_species,&
           & speciesName)
@@ -2481,6 +2562,110 @@ contains
     end do
 
   end subroutine orthogonalization_dev
+
+
+#:if WITH_MPI
+
+  !> Passes the communicators of a process grid set up by DFTB+ to LIBNEGF.
+  !!
+  !! The grid consists of the ranks of parentComm, which DFTB+ has partitioned into groups
+  !! (energyComm: the ranks of the own group, which share the energy points of the Hamiltonian
+  !! of the group) and cross groups (kComm: rank r of every group, combining the k-points and
+  !! spins of the groups). LIBNEGF gets these communicators and a Cartesian communicator over the
+  !! same ranks, created without reordering, so that its coordinates are (group index, rank within
+  !! the group) = (kComm%rank, energyComm%rank). LIBNEGF thus sees exactly the partition of DFTB+
+  !! and does not lay out the processes itself.
+  !!
+  !! Collective over parentComm. The Cartesian communicator is owned by the caller, which must free
+  !! it after LIBNEGF stopped using it.
+  !!
+  subroutine setNegfGridComms(negf, parentComm, energyComm, kComm, cartComm, errStatus)
+
+    !> LIBNEGF instance
+    type(TNegf), intent(inout) :: negf
+
+    !> Communicator of the partitioned ranks
+    type(mpifx_comm), intent(in) :: parentComm
+
+    !> Communicator of the group of the current rank (distributes the energy points)
+    type(mpifx_comm), intent(in) :: energyComm
+
+    !> Communicator connecting the ranks with the same rank index in all groups
+    type(mpifx_comm), intent(in) :: kComm
+
+    !> Cartesian communicator over the ranks of parentComm, coordinates (group, rank in group)
+    type(mpifx_comm), intent(out) :: cartComm
+
+    !> Error status (the same on all ranks of parentComm)
+    type(TStatus), intent(out) :: errStatus
+
+    type(MPI_Comm) :: orderedComm, cartMpiComm
+    integer :: nGroups, groupSize, cartRank, coords(2), layout(4)
+    logical :: isConsistent
+
+    nGroups = kComm%size
+    groupSize = energyComm%size
+
+    ! Check whether [nGroups, groupSize] is identical on all ranks (global min. = global max.)
+    layout(:) = [nGroups, groupSize, -nGroups, -groupSize]
+    call mpifx_allreduceip(parentComm, layout, MPI_MAX)
+    if (any(layout(1:2) /= -layout(3:4)) .or. nGroups * groupSize /= parentComm%size) then
+      @:RAISE_ERROR(errStatus, -1, "Group and cross communicators do not form a partition of the&
+          & processes")
+    end if
+
+    ! Ranks ordered by their position in the grid, so no reordering is needed for the grid
+    call MPI_Comm_split(parentComm%comm, 0, kComm%rank * groupSize + energyComm%rank, orderedComm)
+    call MPI_Cart_create(orderedComm, 2, [nGroups, groupSize], [.false., .false.], .false.,&
+        & cartMpiComm)
+    call MPI_Comm_free(orderedComm)
+
+    call MPI_Comm_rank(cartMpiComm, cartRank)
+    call MPI_Cart_coords(cartMpiComm, cartRank, 2, coords)
+    isConsistent = all(coords == [kComm%rank, energyComm%rank])
+    isConsistent = isConsistent .and. isSameRanks_(cartMpiComm, [.false., .true.], energyComm)
+    isConsistent = isConsistent .and. isSameRanks_(cartMpiComm, [.true., .false.], kComm)
+    call mpifx_allreduceip(parentComm, isConsistent, MPI_LAND)
+    if (.not. isConsistent) then
+      call MPI_Comm_free(cartMpiComm)
+      @:RAISE_ERROR(errStatus, -1, "Cartesian grid for LIBNEGF does not match the partition of the&
+          & processes")
+    end if
+
+    call cartComm%init(cartMpiComm)
+    call set_cart_comm(negf, cartComm)
+    call set_energy_comm(negf, energyComm)
+    call set_kpoint_comm(negf, kComm)
+
+  end subroutine setNegfGridComms
+
+
+  !> Whether a sub-grid of a Cartesian communicator has the same ranks in the same order as comm.
+  function isSameRanks_(cartComm, remainDims, comm) result(isSame)
+
+    !> Cartesian communicator
+    type(MPI_Comm), intent(in) :: cartComm
+
+    !> Dimensions spanned by the sub-grid
+    logical, intent(in) :: remainDims(:)
+
+    !> Communicator to compare with
+    type(mpifx_comm), intent(in) :: comm
+
+    !> Whether the sub-grid and comm are congruent
+    logical :: isSame
+
+    type(MPI_Comm) :: subComm
+    integer :: cmp
+
+    call MPI_Cart_sub(cartComm, remainDims, subComm)
+    call MPI_Comm_compare(subComm, comm%comm, cmp)
+    call MPI_Comm_free(subComm)
+    isSame = cmp == MPI_CONGRUENT
+
+  end function isSameRanks_
+
+#:endif
 
 
 end module dftbp_transport_negfint

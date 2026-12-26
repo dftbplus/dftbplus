@@ -8,8 +8,7 @@
 #:include 'common.fypp'
 
 program dftbplus
-  use dftbp_common_environment, only : TEnvironment, TEnvironment_init
-  use dftbp_common_globalenv, only : destructGlobalEnv, initGlobalEnv
+  use dftbp_common_environment, only : destructProgramEnv, initProgramEnv, TGroupEnv
   use dftbp_common_release, only : releaseName, releaseYear
   use dftbp_dftbplus_hsdhelpers, only : parseHsdInput
   use dftbp_dftbplus_initprogram, only : TDftbPlusMain
@@ -21,26 +20,25 @@ program dftbplus
   use dftbp_io_formatout, only : printDftbHeader
   implicit none (type, external)
 
-  type(TEnvironment) :: env
+  type(TGroupEnv) :: env
   type(TInputData), allocatable :: input
   type(TDftbPlusMain), allocatable, target :: main
-  integer :: stdOut
 
-  call initGlobalEnv(stdOut=stdOut)
-  call TEnvironment_init(env, stdOut=stdOut)
+  call initProgramEnv(env)
   call printDftbHeader(env%stdOut, releaseName, releaseYear)
   allocate(input)
-  call parseHsdInput(env, input)
+  call parseHsdInput(env%TLocalEnv, input)
   allocate(main)
   call main%initProgramVariables(input, env)
   deallocate(input)
   call runDftbPlus(main, env)
   call main%destructProgramVariables()
+  ! Releases various resources
   deallocate(main)
 #:if WITH_MAGMA
   call magmaf_finalize()
 #:endif
-  call env%destruct()
-  call destructGlobalEnv()
+  call env%writeTimings()
+  call destructProgramEnv(env)
 
 end program dftbplus

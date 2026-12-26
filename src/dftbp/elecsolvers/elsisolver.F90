@@ -10,7 +10,7 @@
 !> Contains the interface to the ELSI solvers
 module dftbp_elecsolvers_elsisolver
   use dftbp_common_accuracy, only : dp, lc
-  use dftbp_common_environment, only : globalTimers, TEnvironment
+  use dftbp_common_environment, only : TGroupEnv
   use dftbp_common_version, only : TVersion
   use dftbp_dftb_energytypes, only : TEnergies
   use dftbp_dftb_etemp, only : fillingTypes
@@ -22,11 +22,12 @@ module dftbp_elecsolvers_elsisolver
   use dftbp_elecsolvers_elpa, only : TElpaInp
   use dftbp_elecsolvers_elsicsc, only : TElsiCsc
   use dftbp_extlibs_elsiiface, only : elsi_handle, elsi_rw_handle
-  use dftbp_io_message, only : cleanshutdown, error, warning
+  use dftbp_io_message, only : error, warning
   use dftbp_math_angmomentum, only : getLOnsite
   use dftbp_type_commontypes, only : TOrbitals, TParallelKS
   use dftbp_type_densedescr, only : TDenseDescr
 #:if WITH_MPI
+  use dftbp_common_commbinding, only : TCommBinding
   use dftbp_dftb_sparse2dense, only : packERhoPauliBlacs, packRhoCplxBlacs,&
       & packRhoHelicalCplxBlacs, packRhoHelicalRealBlacs, packRhoPauliBlacs, packRhoRealBlacs,&
       & unpackHPauliBlacs, unpackHSCplxBlacs, unpackHSHelicalCplxBlacs, unpackHSHelicalRealBlacs,&
@@ -182,6 +183,11 @@ module dftbp_elecsolvers_elsisolver
     !> Group comm
     integer :: myCommWorld
 
+  #:if WITH_MPI
+    !> Binding to the communicator of the process group the solver was initialised for
+    type(TCommBinding) :: commBinding
+  #:endif
+
     !> BLACS matrix context in use
     integer :: myBlacsCtx
 
@@ -315,20 +321,24 @@ contains
 
 
   !> Initialise ELSI solver
-  subroutine TElsiSolver_init(this, inp, inpElpa, env, nBasisFn, nState, nEl, iDistribFn, nSpin,&
-      & iSpin, nKPoint, iKPoint, kWeight, tWriteHS, providesElectronEntropy)
+  subroutine TElsiSolver_init(this, env, groupEnv, inp, inpElpa, nBasisFn, nState, nEl,&
+      & iDistribFn, nSpin, iSpin, nKPoint, iKPoint, kWeight, tWriteHS, providesElectronEntropy)
 
     !> control structure for solvers, including ELSI data
     class(TElsiSolver), intent(out) :: this
+
+    !> Environment the routine was entered on (parent of groupEnv; ELSI combines spin and k-point
+    !! results over its communicator)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> input structure for ELSI
     type(TElsiSolverInp), intent(in) :: inp
 
     !> input structure for ELPA
     type(TElpaInp), intent(in), allocatable :: inpElpa
-
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
 
     !> number of orbitals in the system
     integer, intent(in) :: nBasisFn
@@ -448,16 +458,17 @@ contains
     this%iKPoint = iKPoint
     this%kWeight = kWeight
 
-    this%mpiCommWorld = env%mpi%globalComm%id
-    this%myCommWorld = env%mpi%groupComm%id
-    this%myBlacsCtx = env%blacs%orbitalGrid%ctxt
+    this%mpiCommWorld = env%mpi%comm%id
+    this%myCommWorld = groupEnv%mpi%comm%id
+    call this%commBinding%bind(groupEnv%mpi%comm)
+    this%myBlacsCtx = groupEnv%blacs%orbitalGrid%ctxt
 
     ! assumes row and column sizes the same
-    this%BlacsBlockSize = env%blacs%rowBlockSize
+    this%BlacsBlockSize = groupEnv%blacs%rowBlockSize
 
-    this%csrBlockSize = this%nBasis / env%mpi%groupComm%size
+    this%csrBlockSize = this%nBasis / groupEnv%mpi%comm%size
 
-    if (this%csrBlockSize * env%mpi%groupComm%size < this%nBasis) then
+    if (this%csrBlockSize * groupEnv%mpi%comm%size < this%nBasis) then
       this%csrBlockSize = this%csrBlockSize + 1
     end if
 
@@ -826,8 +837,8 @@ contains
     !> Instance
     class(TElsiSolver), intent(inout) :: this
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment of the current process group (the one the solver was initialised for)
+    type(TGroupEnv), intent(in) :: env
 
     !> Neighbour list
     type(TNeighbourList), intent(in) :: neighList
@@ -846,6 +857,7 @@ contains
 
   #:if WITH_ELSI
 
+    @:ASSERT(this%commBinding%isBoundTo(env%mpi%comm))
     call TElsiCsc_init(this%elsiCsc, env, this%nBasis, this%csrBlockSize, neighList,&
         & nNeighbourSK, iAtomStart, iSparseStart, img2CentCell)
 
@@ -891,17 +903,20 @@ contains
 
 
   !> Returns the density matrix using ELSI non-diagonalisation routines.
-  subroutine TElsiSolver_getDensity(this, env, denseDesc, ham, over, neighbourList, nNeighbourSK,&
-      & iSparseStart, img2CentCell, iCellVec, cellVec, kPoint, kWeight, tHelical, orb, species,&
-      & coord, tRealHS, tSpinSharedEf, tSpinOrbit, tDualSpinOrbit, tMulliken, parallelKS, Ef,&
-      & energy, rhoPrim, Eband, TS, iHam, xi, orbitalL, HSqrReal, SSqrReal, iRhoPrim, HSqrCplx,&
-      & SSqrCplx)
+  subroutine TElsiSolver_getDensity(this, env, groupEnv, denseDesc, ham, over, neighbourList,&
+      & nNeighbourSK, iSparseStart, img2CentCell, iCellVec, cellVec, kPoint, kWeight, tHelical,&
+      & orb, species, coord, tRealHS, tSpinSharedEf, tSpinOrbit, tDualSpinOrbit, tMulliken,&
+      & parallelKS, Ef, energy, rhoPrim, Eband, TS, iHam, xi, orbitalL, HSqrReal, SSqrReal,&
+      & iRhoPrim, HSqrCplx, SSqrCplx)
 
     !> Electronic solver information
     class(TElsiSolver), intent(inout) :: this
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -1037,7 +1052,7 @@ contains
               & nNeighbourSK, denseDesc%iAtomStart, iSparseStart, img2CentCell, tHelical, orb,&
               & species, coord, rhoPrim, Eband)
         else
-          call getDensityRealDense(this, env, denseDesc, ham, over, neighbourList,&
+          call getDensityRealDense(this, groupEnv, denseDesc, ham, over, neighbourList,&
               & nNeighbourSK, iSparseStart, img2CentCell, tHelical, orb, species, coord,&
               & parallelKS, rhoPrim, Eband, HSqrReal, SSqrReal)
         end if
@@ -1047,7 +1062,7 @@ contains
               & cellVec, ham, over, neighbourList%iNeighbour, nNeighbourSK, denseDesc%iAtomStart,&
               & iSparseStart, img2CentCell, tHelical, orb, species, coord, rhoPrim, Eband)
         else
-          call getDensityCmplxDense(this, env, denseDesc, ham, over, neighbourList,&
+          call getDensityCmplxDense(this, groupEnv, denseDesc, ham, over, neighbourList,&
               & nNeighbourSK, iSparseStart, img2CentCell, iCellVec, cellVec, kPoint, kWeight,&
               & tHelical, orb, species, coord, parallelKS, rhoPrim, Eband, HSqrCplx, SSqrCplx)
         end if
@@ -1057,7 +1072,7 @@ contains
       if (this%isSparse) then
         call error("Internal error: getDensityFromElsiSolver : sparse pauli not yet implemented")
       else
-        call getDensityPauliDense(this, env, denseDesc, ham, over, neighbourList,&
+        call getDensityPauliDense(this, groupEnv, denseDesc, ham, over, neighbourList,&
             & nNeighbourSK, iSparseStart, img2CentCell, iCellVec, cellVec, kPoint, kWeight, orb,&
             & species, tSpinOrbit, tDualSpinOrbit, tMulliken, parallelKS, energy, rhoPrim, Eband,&
             & iHam, xi, orbitalL, iRhoPrim, HSqrCplx, SSqrCplx)
@@ -1081,24 +1096,22 @@ contains
     end if
 
     ! Add up and distribute density matrix contribution from each group
-    call mpifx_allreduceip(env%mpi%globalComm, rhoPrim, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, rhoPrim, MPI_SUM)
     if (allocated(iRhoPrim)) then
-      call mpifx_allreduceip(env%mpi%globalComm, iRhoPrim, MPI_SUM)
+      call mpifx_allreduceip(env%mpi%comm, iRhoPrim, MPI_SUM)
     end if
 
     if (tSpinOrbit) then
-      call mpifx_allreduceip(env%mpi%globalComm, energy%atomLS, MPI_SUM)
+      call mpifx_allreduceip(env%mpi%comm, energy%atomLS, MPI_SUM)
       energy%atomLS(:) = 2.0_dp * energy%atomLS
     end if
     if (tMulliken .and. tSpinOrbit .and. .not. tDualSpinOrbit) then
-      call mpifx_allreduceip(env%mpi%globalComm, orbitalL, MPI_SUM)
+      call mpifx_allreduceip(env%mpi%comm, orbitalL, MPI_SUM)
       orbitalL(:,:,:) = 2.0_dp * orbitalL
     end if
     if (tSpinOrbit .and. .not. tDualSpinOrbit) then
       energy%ELS = sum(energy%atomLS)
     end if
-
-    call env%globalTimer%stopTimer(globalTimers%densityMatrix)
 
   #:else
 
@@ -1114,15 +1127,18 @@ contains
 
 
   ! Returns the energy weighted density matrix using ELSI non-diagonalisation routines.
-  subroutine TElsiSolver_getEDensity(this, env, denseDesc, nSpin, kPoint, kWeight, neighbourList,&
-      & nNeighbourSK, tHelical, orb, species, coord, iSparseStart, img2CentCell, iCellVec, cellVec,&
-      & tRealHS, parallelKS, ERhoPrim, SSqrReal, SSqrCplx)
+  subroutine TElsiSolver_getEDensity(this, env, groupEnv, denseDesc, nSpin, kPoint, kWeight,&
+      & neighbourList, nNeighbourSK, tHelical, orb, species, coord, iSparseStart, img2CentCell,&
+      & iCellVec, cellVec, tRealHS, parallelKS, ERhoPrim, SSqrReal, SSqrCplx)
 
     !> Electronic solver information
     class(TElsiSolver), intent(inout) :: this
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -1184,17 +1200,17 @@ contains
   #:if WITH_ELSI
 
     if (nSpin == 4) then
-      call getEDensityMtxPauli(this, env, denseDesc, kPoint, kWeight,&
+      call getEDensityMtxPauli(this, env, groupEnv, denseDesc, kPoint, kWeight,&
           & neighbourList, nNeighbourSK, orb, iSparseStart, img2CentCell, iCellVec, cellVec,&
           & parallelKS, ERhoPrim, SSqrCplx)
     else
       if (tRealHS) then
-        call getEDensityMtxReal(this, env, denseDesc, neighbourList, nNeighbourSK, tHelical, orb,&
-            & species, coord, iSparseStart, img2CentCell, ERhoPrim, SSqrReal)
+        call getEDensityMtxReal(this, env, groupEnv, denseDesc, neighbourList, nNeighbourSK,&
+            & tHelical, orb, species, coord, iSparseStart, img2CentCell, ERhoPrim, SSqrReal)
       else
-        call getEDensityMtxCmplx(this, env, denseDesc, kPoint, kWeight, neighbourList,&
-            & nNeighbourSK, tHelical, orb, species, coord, iSparseStart, img2CentCell, iCellVec,&
-            & cellVec, parallelKS, ERhoPrim, SSqrCplx)
+        call getEDensityMtxCmplx(this, env, groupEnv, denseDesc, kPoint, kWeight,&
+            & neighbourList, nNeighbourSK, tHelical, orb, species, coord, iSparseStart,&
+            & img2CentCell, iCellVec, cellVec, parallelKS, ERhoPrim, SSqrCplx)
       end if
     end if
 
@@ -1350,7 +1366,7 @@ contains
     type(TElsiSolver), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -1436,7 +1452,7 @@ contains
       call elsi_write_mat_real(this%rwHandle, "ELSI_Hreal.bin", HSqrReal)
       call elsi_write_mat_real(this%rwHandle, "ELSI_Sreal.bin", SSqrReal)
       call elsi_finalize_rw(this%rwHandle)
-      call cleanShutdown(env%stdOut, "Finished dense matrix write")
+      call env%cleanShutdown("Finished dense matrix write")
     end if
     call elsi_dm_real(this%handle, HSqrReal, SSqrReal, rhoSqrReal, Eband(iS))
 
@@ -1460,7 +1476,7 @@ contains
     type(TElsiSolver), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -1566,7 +1582,7 @@ contains
       call elsi_write_mat_complex(this%rwHandle, "ELSI_Scmplx.bin",&
           & SSqrCplx)
       call elsi_finalize_rw(this%rwHandle)
-      call cleanShutdown(env%stdOut, "Finished dense matrix write")
+      call env%cleanShutdown("Finished dense matrix write")
     end if
     call elsi_dm_complex(this%handle, HSqrCplx, SSqrCplx, rhoSqrCplx,&
         & Eband(iS))
@@ -1593,7 +1609,7 @@ contains
     type(TElsiSolver), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -1724,7 +1740,7 @@ contains
       call elsi_write_mat_complex(this%rwHandle, "ELSI_Scmplx.bin",&
           & SSqrCplx)
       call elsi_finalize_rw(this%rwHandle)
-      call cleanShutdown(env%stdOut, "Finished dense matrix write")
+      call env%cleanShutdown("Finished dense matrix write")
     end if
     call elsi_dm_complex(this%handle, HSqrCplx, SSqrCplx, rhoSqrCplx,&
         & Eband(iS))
@@ -1760,7 +1776,7 @@ contains
     type(TElsiSolver), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Contains (iK, iS) tuples to be processed in parallel by various processor groups
     type(TParallelKS), intent(in) :: parallelKS
@@ -1845,7 +1861,7 @@ contains
       call elsi_write_mat_real_sparse(this%rwHandle, "ELSI_SrealSparse.bin",&
           & this%elsiCsc%rowIndLocal, this%elsiCsc%colPtrLocal, SnzValLocal)
       call elsi_finalize_rw(this%rwHandle)
-      call cleanShutdown(env%stdOut, "Finished matrix write")
+      call env%cleanShutdown("Finished matrix write")
     end if
 
     call elsi_dm_real_sparse(this%handle, HnzValLocal, SnzValLocal, DMnzValLocal,&
@@ -1873,7 +1889,7 @@ contains
     type(TElsiSolver), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Contains (iK, iS) tuples to be processed in parallel by various processor groups
     type(TParallelKS), intent(in) :: parallelKS
@@ -1969,7 +1985,7 @@ contains
       call elsi_write_mat_complex_sparse(this%rwHandle, "ELSI_ScmplxSparse.bin",&
           & this%elsiCsc%rowIndLocal, this%elsiCsc%colPtrLocal, SnzValLocal)
       call elsi_finalize_rw(this%rwHandle)
-      call cleanShutdown(env%stdOut, "Finished matrix write")
+      call env%cleanShutdown("Finished matrix write")
     end if
 
     call elsi_dm_complex_sparse(this%handle, HnzValLocal, SnzValLocal, DMnzValLocal, Eband(iS))
@@ -1988,14 +2004,17 @@ contains
 
 
   !> Returns the energy weighted density matrix using ELSI non-diagonalisation routines.
-  subroutine getEDensityMtxReal(this, env, denseDesc, neighbourList, nNeighbourSK, tHelical, orb,&
-      & species, coord, iSparseStart, img2CentCell, ERhoPrim, SSqrReal)
+  subroutine getEDensityMtxReal(this, env, groupEnv, denseDesc, neighbourList, nNeighbourSK,&
+      & tHelical, orb, species, coord, iSparseStart, img2CentCell, ERhoPrim, SSqrReal)
 
     !> Electronic solver information
     type(TElsiSolver), intent(inout) :: this
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -2048,30 +2067,33 @@ contains
     else
       call elsi_get_edm_real(this%handle, SSqrReal)
       if (tHelical) then
-        call packRhoHelicalRealBlacs(env%blacs, denseDesc, SSqrReal, neighbourList%iNeighbour,&
+        call packRhoHelicalRealBlacs(groupEnv%blacs, denseDesc, SSqrReal, neighbourList%iNeighbour,&
             & nNeighbourSK, iSparseStart, img2CentCell, orb, species, coord, ERhoPrim)
       else
-        call packRhoRealBlacs(env%blacs, denseDesc, SSqrReal, neighbourList%iNeighbour,&
+        call packRhoRealBlacs(groupEnv%blacs, denseDesc, SSqrReal, neighbourList%iNeighbour,&
             & nNeighbourSK, orb%mOrb, iSparseStart, img2CentCell, ERhoPrim)
       end if
     end if
 
     ! add contributions from different spin channels together if necessary
-    call mpifx_allreduceip(env%mpi%globalComm, ERhoPrim, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, ERhoPrim, MPI_SUM)
 
   end subroutine getEDensityMtxReal
 
 
   !> Returns the energy weighted density matrix using ELSI non-diagonalisation routines.
-  subroutine getEDensityMtxCmplx(this, env, denseDesc, kPoint, kWeight, neighbourList,&
-      & nNeighbourSK, tHelical, orb, species, coord, iSparseStart, img2CentCell, iCellVec, cellVec,&
-      & parallelKS, ERhoPrim, SSqrCplx)
+  subroutine getEDensityMtxCmplx(this, env, groupEnv, denseDesc, kPoint, kWeight,&
+      & neighbourList, nNeighbourSK, tHelical, orb, species, coord, iSparseStart, img2CentCell,&
+      & iCellVec, cellVec, parallelKS, ERhoPrim, SSqrCplx)
 
     !> Electronic solver information
     type(TElsiSolver), intent(inout) :: this
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -2143,30 +2165,33 @@ contains
     else
       call elsi_get_edm_complex(this%handle, SSqrCplx)
       if (tHelical) then
-        call packRhoHelicalCplxBlacs(env%blacs, denseDesc, SSqrCplx, kPoint(:,iK), kWeight(iK),&
-            & neighbourList%iNeighbour, nNeighbourSK, iCellVec, cellVec, iSparseStart,&
+        call packRhoHelicalCplxBlacs(groupEnv%blacs, denseDesc, SSqrCplx, kPoint(:,iK),&
+            & kWeight(iK), neighbourList%iNeighbour, nNeighbourSK, iCellVec, cellVec, iSparseStart,&
             & img2CentCell, orb, species, coord, ERhoPrim)
       else
-        call packRhoCplxBlacs(env%blacs, denseDesc, SSqrCplx, kPoint(:,iK), kWeight(iK),&
+        call packRhoCplxBlacs(groupEnv%blacs, denseDesc, SSqrCplx, kPoint(:,iK), kWeight(iK),&
             & neighbourList%iNeighbour, nNeighbourSK, orb%mOrb, iCellVec, cellVec, iSparseStart,&
             & img2CentCell, ERhoPrim)
       end if
     end if
-    call mpifx_allreduceip(env%mpi%globalComm, ERhoPrim, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, ERhoPrim, MPI_SUM)
 
   end subroutine getEDensityMtxCmplx
 
 
   !> Returns the energy weighted density matrix using ELSI non-diagonalisation routines.
-  subroutine getEDensityMtxPauli(this, env, denseDesc, kPoint, kWeight, neighbourList,&
-      & nNeighbourSK, orb, iSparseStart, img2CentCell, iCellVec, cellVec, parallelKS, ERhoPrim,&
-      & SSqrCplx)
+  subroutine getEDensityMtxPauli(this, env, groupEnv, denseDesc, kPoint, kWeight,&
+      & neighbourList, nNeighbourSK, orb, iSparseStart, img2CentCell, iCellVec, cellVec,&
+      & parallelKS, ERhoPrim, SSqrCplx)
 
     !> Electronic solver information
     type(TElsiSolver), intent(inout) :: this
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -2215,10 +2240,10 @@ contains
       ! iKS always 1, as number of groups matches the number of k-points
       iK = parallelKS%localKS(1, 1)
       call elsi_get_edm_complex(this%handle, SSqrCplx)
-      call packERhoPauliBlacs(env%blacs, denseDesc, SSqrCplx, kPoint(:,iK), kWeight(iK),&
+      call packERhoPauliBlacs(groupEnv%blacs, denseDesc, SSqrCplx, kPoint(:,iK), kWeight(iK),&
           & neighbourList%iNeighbour, nNeighbourSK, orb%mOrb, iCellVec, cellVec, iSparseStart,&
           & img2CentCell, ERhoPrim)
-      call mpifx_allreduceip(env%mpi%globalComm, ERhoPrim, MPI_SUM)
+      call mpifx_allreduceip(env%mpi%comm, ERhoPrim, MPI_SUM)
     end if
 
   end subroutine getEDensityMtxPauli

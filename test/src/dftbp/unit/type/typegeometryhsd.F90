@@ -11,8 +11,7 @@ module test_type_typegeometryhsd
   use fortuno_serial, only : suite => serial_suite_item, test_list
   use dftbp_common_accuracy, only : dp
   use dftbp_common_constants, only : AA__Bohr
-  use dftbp_common_environment, only : TEnvironment, TEnvironment_init
-  use dftbp_common_globalenv, only : destructGlobalEnv, initGlobalEnv
+  use dftbp_common_environment, only : TLocalEnv, TLocalEnv_init
   use dftbp_extlibs_xmlf90, only : createDocumentNode, createTextNode, destroyNode, fnode
   use dftbp_io_hsdutils, only : setChildValue
   use dftbp_type_typegeometryhsd, only : readTGeometryLammps, TGeometry
@@ -23,9 +22,7 @@ module test_type_typegeometryhsd
   public :: tests
 
   type :: test_env
-    type(TEnvironment) :: env
-  contains
-    final :: final_test_env
+    type(TLocalEnv) :: env
   end type test_env
 
   ! Floating point parsing precision
@@ -48,22 +45,10 @@ contains
   subroutine init_test_env(this)
     type(test_env), intent(out) :: this
 
-    integer :: stdOut
-
-    call initGlobalEnv(stdOut=stdOut)
-    call TEnvironment_init(this%env, stdOut=stdOut)
+    call TLocalEnv_init(this%env)
 
   end subroutine init_test_env
 
-
-  !> Finalizes the test environment
-  subroutine final_test_env(this)
-    type(test_env), intent(inout) :: this
-
-    call this%env%destruct()
-    call destructGlobalEnv()
-
-  end subroutine final_test_env
 
 
   $:TEST("minimalCaseWithDefaultValues")

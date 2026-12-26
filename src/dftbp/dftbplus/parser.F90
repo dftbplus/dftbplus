@@ -11,12 +11,13 @@
 !> Fills the derived type with the input parameters from an HSD file.
 module dftbp_dftbplus_parser
   use dftbp_common_accuracy, only : distFudge, distFudgeOld, dp, lc, mc, minTemp, sc
+  use dftbp_common_buildconfig, only : withMpi, withScalapack
   use dftbp_common_constants, only : Bohr__AA, boltzmann, maxL, pi, shellNames, symbolToNumber
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_common_filesystem, only : findFile, getParamSearchPaths, joinPathsPrettyErr
-  use dftbp_common_globalenv, only : abortProgram, withMpi, withScalapack
   use dftbp_common_hamiltoniantypes, only : hamiltonianTypes
+  use dftbp_common_process, only : abortProgram
   use dftbp_common_status, only : TStatus
   use dftbp_common_unitconversion, only : angularUnits, chargeUnits, dipoleUnits, EFieldUnits,&
       & energyUnits, forceUnits, freqUnits, lengthUnits, massUnits, pressureUnits, timeUnits,&
@@ -147,7 +148,7 @@ contains
   subroutine parseHsdTree(env, hsdTree, input, parserFlags)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Tree representation of the input
     type(fnode), pointer :: hsdTree
@@ -312,7 +313,7 @@ contains
   subroutine readParserOptions(env, node, root, flags, implicitVersion)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to get the information from
     type(fnode), pointer :: node
@@ -380,7 +381,7 @@ contains
   subroutine readGeometry(env, node, input)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to get the information from
     type(fnode), pointer :: node
@@ -416,7 +417,7 @@ contains
   subroutine readDriver(env, node, parent, geom, ctrl, transpar)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to get the information from
     type(fnode), pointer :: node
@@ -825,7 +826,7 @@ contains
       & isMaxLatStepNeeded)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
 
     !> Node to get the information from
@@ -1068,7 +1069,7 @@ contains
   subroutine getInputMasses(env, node, geom, masses)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
 
     !> Relevant node of input data
@@ -1125,7 +1126,7 @@ contains
   subroutine readHamiltonian(env, node, ctrl, geom, slako, transpar, greendens, poisson, errStatus)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to get the information from
     type(fnode), pointer :: node
@@ -1182,7 +1183,7 @@ contains
   subroutine readDFTBHam(env, node, ctrl, geom, slako, transpar, greendens, poisson, errStatus)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to get the information from
     type(fnode), pointer :: node
@@ -1712,7 +1713,7 @@ contains
   subroutine readXTBHam(env, node, ctrl, geom, transpar, greendens, poisson, errStatus)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to get the information from
     type(fnode), pointer :: node
@@ -2268,7 +2269,7 @@ contains
   subroutine readSpinPolarisation(env, node, ctrl, geom)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Relevant node in input tree
     type(fnode), pointer :: node
@@ -2320,7 +2321,7 @@ contains
   subroutine readExternal(env, node, ctrl, geom)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Relevant node in input tree
     type(fnode), pointer :: node
@@ -2495,7 +2496,7 @@ contains
   subroutine readExternalAtom_(env, node, geom, iAt, Vext)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Relevant node in input tree
     type(fnode), pointer :: node
@@ -2879,7 +2880,7 @@ contains
   subroutine readKPoints(env, node, ctrl, geom, errStatus)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
 
     !> Relevant node in input tree
@@ -3003,7 +3004,7 @@ contains
   subroutine getEuclideanKSampling(env, ctrl, node, geom, errStatus)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Relevant node in input tree
     type(fnode), pointer :: node
@@ -3321,7 +3322,7 @@ contains
   subroutine readSccOptions(env, node, ctrl, geom)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Relevant node in input tree
     type(fnode), pointer :: node
@@ -3434,7 +3435,7 @@ contains
   subroutine getInitialCharges(env, node, geom, initCharges)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> relevant node in input tree
     type(fnode), pointer :: node
@@ -3492,7 +3493,7 @@ contains
   subroutine getInitialSpins(env, node, geom, nSpin, initSpins)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> relevant node in input data
     type(fnode), pointer :: node
@@ -3661,7 +3662,7 @@ contains
       & repPoly, truncationCutOff, hybridXcSK)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> List of SK file names to read in for every interaction
     type(TListCharLc), intent(inout) :: skFiles(:,:)
@@ -4129,7 +4130,7 @@ contains
   subroutine readOptions(env, node, ctrl, geom)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to parse
     type(fnode), pointer :: node
@@ -4226,7 +4227,7 @@ contains
   subroutine readDispersion(env, node, geom, input, nrChrg, tSCC, errStatus)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to parse
     type(fnode), pointer :: node
@@ -4474,7 +4475,7 @@ contains
   subroutine readDFTD3(env, node, geom, input)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to process.
     type(fnode), pointer :: node
@@ -4597,7 +4598,7 @@ contains
   subroutine readDispDFTD4(env, node, geom, input, nrChrg)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to process.
     type(fnode), pointer :: node
@@ -4880,7 +4881,7 @@ contains
   subroutine readDispTs(env, node, input)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> data to parse
     type(fnode), pointer, intent(in) :: node
@@ -5286,7 +5287,7 @@ contains
   subroutine readAnalysis(env, node, ctrl, geom, orb, transpar, tundos)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to parse
     type(fnode), pointer :: node
@@ -6131,7 +6132,7 @@ contains
   subroutine readElecDynamics(env, node, input, geom, masses)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> input data to parse
     type(fnode), pointer :: node
@@ -6469,7 +6470,7 @@ contains
   subroutine readTransportGeometry(env, root, geom, transpar)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Root node containing the current block
     type(fnode), pointer :: root
@@ -7166,7 +7167,7 @@ contains
       & contactVec, contactDir)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Range of atoms in the contact
     integer, intent(in) :: atomrange(2)
@@ -7259,7 +7260,7 @@ contains
   subroutine readTunAndDos(env, root, orb, geom, tundos, transpar, tempElec)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Root node containing the current block
     type(fnode), pointer :: root
@@ -7411,7 +7412,7 @@ contains
   subroutine readContacts(env, pNodeList, contacts, geom, task, contactLayerTol)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to process
     type(fnodeList), pointer :: pNodeList
@@ -7640,7 +7641,7 @@ contains
       & regionLabels)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to be parsed
     type(fnode), pointer, intent(in) :: node
@@ -7821,7 +7822,7 @@ contains
   subroutine readCustomReferenceOcc(env, root, orb, referenceOcc, geom, iAtInRegion, customOcc)
     
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to be parsed
     type(fnode), pointer, intent(in) :: root
@@ -7893,7 +7894,7 @@ contains
   subroutine readParallel(env, root, input)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Root node eventually containing the current block
     type(fnode), pointer, intent(in) :: root
@@ -7922,7 +7923,7 @@ contains
   subroutine readBlacs(env, root, blacsOpts)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Root node eventually containing the current block
     type(fnode), pointer, intent(in) :: root
@@ -8328,7 +8329,7 @@ contains
   subroutine readReks(env, node, child, ctrl, geom)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to parse
     type(fnode), pointer, intent(in) :: node
@@ -8368,7 +8369,7 @@ contains
   subroutine readSSR22(env, node, ctrl, geom)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to parse
     type(fnode), pointer, intent(in) :: node

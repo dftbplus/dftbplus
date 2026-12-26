@@ -11,9 +11,9 @@
 program skderivs
   use dftbp_common_accuracy, only : dp, lc
   use dftbp_common_constants, only : maxL, shellNames
-  use dftbp_common_environment, only : TEnvironment, TEnvironment_init
+  use dftbp_common_environment, only : destructProgramEnv, ensureSerialRun, initProgramEnv,&
+      & TGroupEnv, TLocalEnv
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
-  use dftbp_common_globalenv, only : destructGlobalEnv, ensureSerialRun, initGlobalEnv
   use dftbp_dftb_slakoeqgrid, only : getNIntegrals, getSKIntegrals, init, skEqGridNew, skEqGridOld,&
       & TSlakoEqGrid
   use dftbp_io_charmanip, only : i2c, unquote
@@ -26,7 +26,7 @@ program skderivs
       & string
 implicit none (type, external)
 
-  type(TEnvironment) :: env
+  type(TGroupEnv) :: env
 
   !> Contains the data necessary for the main program
   type TInputData
@@ -39,27 +39,34 @@ implicit none (type, external)
   end type TInputData
 
 
-  !> input data for the calculation of the derivatives
-  type(TInputData) :: inp
-
-  call initGlobalEnv()
-  call ensureSerialRun()
-  call TEnvironment_init(env)
-
-  call parseHSDInput(env, inp, "skderivs_in.hsd", "skderivs_in")
-  call main(env, inp)
-
-  call env%destruct()
-  call destructGlobalEnv()
+  call initProgramEnv(env)
+  call ensureSerialRun(env)
+  call main_(env%TLocalEnv)
+  call destructProgramEnv(env)
 
 contains
 
 
-  !> Does the main job of calculating derivatives and writing them to disc
-  subroutine main(env, inp)
+  !> Main driving routine
+  subroutine main_(env)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
+
+    !> input data for the calculation of the derivatives
+    type(TInputData) :: inp
+
+    call parseHSDInput(env, inp, "skderivs_in.hsd", "skderivs_in")
+    call calculateDerivatives(env, inp)
+
+  end subroutine main_
+
+
+  !> Does the main job of calculating derivatives and writing them to disc
+  subroutine calculateDerivatives(env, inp)
+
+    !> Environment
+    type(TLocalEnv), intent(in) :: env
 
     !> instance
     type(TInputData), intent(inout) :: inp
@@ -149,14 +156,14 @@ contains
     call closeFile(fdHam)
     call closeFile(fdOver)
 
-  end subroutine main
+  end subroutine calculateDerivatives
 
 
   !> Parses the HSD input
   subroutine parseHSDInput(env, inp, hsdInputName, rootTag)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> parsed data
     type(TInputData), intent(out) :: inp

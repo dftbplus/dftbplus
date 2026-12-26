@@ -9,8 +9,7 @@
 
 !> HSD-parsing related helper routines.
 module dftbp_dftbplus_hsdhelpers
-  use dftbp_common_environment, only : TEnvironment
-  use dftbp_common_globalenv, only : tIoProc
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_dftbplus_inputdata, only : TInputData
   use dftbp_dftbplus_parser, only : parseHsdTree, readHsdFile, rootTag, TParserFlags
   use dftbp_extlibs_xmlf90, only : destroyNode, fnode
@@ -36,7 +35,7 @@ contains
   subroutine parseHsdInput(env, input)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Input data parsed from the input file
     type(TInputData), intent(out) :: input
@@ -48,7 +47,7 @@ contains
     write(env%stdout, "(A)") "Reading input file '" // hsdFileName // "'"
     call readHsdFile(hsdFileName, hsdTree)
     call parseHsdTree(env, hsdTree, input, parserFlags)
-    call doPostParseJobs(env%stdOut, hsdTree, parserFlags)
+    call doPostParseJobs(env, hsdTree, parserFlags)
     call destroyNode(hsdTree)
 
   end subroutine parseHsdInput
@@ -68,10 +67,10 @@ contains
 
 
   !> Execute parser related tasks (warning, processed input dumping) needed after parsing
-  subroutine doPostParseJobs(output, hsdTree, parserFlags)
+  subroutine doPostParseJobs(env, hsdTree, parserFlags)
 
-    !> Output unit for human readable messages
-    integer, intent(in) :: output
+    !> Environment settings
+    type(TLocalEnv), intent(in) :: env
 
     !> Tree representation of the HSD input
     type(fnode), pointer, intent(in) :: hsdTree
@@ -84,12 +83,12 @@ contains
     call getChild(hsdTree, rootTag, root)
 
     ! Issue warning about unprocessed nodes
-    call warnUnprocessedNodes(output, root, parserFlags%tIgnoreUnprocessed)
+    call warnUnprocessedNodes(env%stdOut, root, parserFlags%tIgnoreUnprocessed)
 
     ! Dump processed tree in HSD and XML format
-    if (tIoProc .and. parserFlags%tWriteHSD) then
+    if (env%isGlobalLead .and. parserFlags%tWriteHSD) then
       call dumpHSD(hsdTree, hsdProcFileName)
-      write(output, '(/,/,A)') "Processed input in HSD format written to '" // hsdProcFileName&
+      write(env%stdOut, '(/,/,A)') "Processed input in HSD format written to '" // hsdProcFileName&
           & // "'"
     end if
 

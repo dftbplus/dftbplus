@@ -13,9 +13,8 @@ module waveplot_initwaveplot
   use waveplot_molorb, only : TMolecularOrbital, TMolecularOrbital_init, TSpeciesBasis
   use waveplot_slater, only : TSlaterOrbital_init
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv, TGroupEnv
   use dftbp_common_file, only : closeFile, openFile, setDefaultBinaryAccess, TFileDescr
-  use dftbp_common_globalenv, only : tIoProc
   use dftbp_common_release, only : releaseYear
   use dftbp_common_status, only : TStatus
   use dftbp_common_unitconversion, only : lengthUnits
@@ -250,7 +249,7 @@ contains
     type(TProgramVariables), intent(out), target :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !! Pointers to input nodes
     type(fnode), pointer :: root, tmp, detailed, hsdTree
@@ -310,7 +309,7 @@ contains
     call getChildValue(root, "DetailedXML", strBuffer)
     call readHSDAsXML(unquote(char(strBuffer)), tmp)
     call getChild(tmp, "detailedout", detailed)
-    call readDetailed(this, env, detailed, tGroundState, kPointsWeights)
+    call readDetailed(this, env%TLocalEnv, detailed, tGroundState, kPointsWeights)
     call destroyNode(tmp)
 
     nKPoint = size(kPointsWeights, dim=2)
@@ -325,23 +324,20 @@ contains
 
     ! Read options
     call getChild(root, "Options", tmp)
-    call readOptions(this, env, tmp, this%eig%nState, nKPoint, nSpin, nCached, tShiftGrid)
+    call readOptions(this, env%TLocalEnv, tmp, this%eig%nState, nKPoint, nSpin, nCached,&
+        & tShiftGrid)
 
     ! Issue warning about unprocessed nodes
     call warnUnprocessedNodes(env%stdOut, root, .true.)
 
     ! Finish parsing, dump parsed and processed input
-    if (tIoProc) then
+    if (env%isGlobalLead) then
       call dumpHSD(hsdTree, hsdParsedInput)
     end if
     write(env%stdout, "(A)") "Processed input written as HSD to '" // hsdParsedInput &
         &//"'"
     write(env%stdOut, "(A,/)") repeat("-", 80)
     call destroyNode(hsdTree)
-
-  #:if WITH_MPI
-    call env%initMpi(1)
-  #:endif
 
     if (this%input%geo%tPeriodic) then
       call TBoundaryConds_init(this%boundaryCond, boundaryCondsEnum%pbc3d, errStatus)
@@ -393,7 +389,7 @@ contains
     type(TProgramVariables), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Pointer to the node, containing the information
     type(fnode), pointer :: detailed
@@ -467,7 +463,7 @@ contains
   subroutine readGeometry(env, geo, geonode)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Geometry instance
     type(TGeometry), intent(out) :: geo
@@ -511,7 +507,7 @@ contains
     type(TProgramVariables), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node containing the information
     type(fnode), pointer :: node

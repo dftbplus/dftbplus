@@ -226,13 +226,18 @@ void dftbp_init(DftbPlus *instance, const char *outputfilename);
  *     suppress output.
  *
  * \param[in] mpiComm MPI-communicator id. Before calling, you must convert your MPI-communicator
- *     with the mpi_comm_c2f() function to a Fortran MPI-communicator id.
+ *     with the mpi_comm_c2f() function to a Fortran MPI-communicator id. DFTB+ works on a duplicate
+ *     of the communicator, which is released by dftbp_final(). Therefore, dftbp_final() must be
+ *     called (by all processes of the communicator) before MPI is finalized.
  */
 void dftbp_init_mpi(DftbPlus *instance, const char *outputfilename, int mpiComm);
 
 
 /**
  * Finalizes a DFTB+ calculator.
+ *
+ * In the MPI-version, this releases the MPI resources of the instance. It must be called by all
+ * processes of the communicator the instance was initialised with, and before MPI is finalized.
  *
  * \param[inout] instance Handler of the DFTB+ instance.
  */

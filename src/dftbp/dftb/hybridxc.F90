@@ -13,7 +13,7 @@
 module dftbp_dftb_hybridxc
   use dftbp_common_accuracy, only : distFudge, dp
   use dftbp_common_constants, only : imag, pi
-  use dftbp_common_environment, only : globalTimers, TEnvironment
+  use dftbp_common_environment, only : globalTimers, TLocalEnv, TGroupEnv, TEnvPartition
   use dftbp_common_schedule, only : getStartAndEndIndex
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_dense, only : getDescriptor
@@ -783,7 +783,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Atomic coordinates in absolute units
     real(dp), intent(in) :: rCoords(:,:)
@@ -818,7 +818,7 @@ contains
     end do
 
   #:if WITH_MPI
-    call mpifx_allreduceip(env%mpi%globalComm, this%camGammaEval0, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, this%camGammaEval0, MPI_SUM)
   #:endif
 
     if (this%tScreeningInited) then
@@ -838,7 +838,7 @@ contains
     class(THybridXcFunc), intent(inout), target :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> List of neighbours for each atom (symmetric version)
     type(TAuxNeighbourList), intent(in) :: symNeighbourList
@@ -924,7 +924,7 @@ contains
     end do
 
   #:if WITH_MPI
-    call mpifx_allreduceip(env%mpi%globalComm, this%camGammaEval0, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, this%camGammaEval0, MPI_SUM)
   #:endif
 
   end subroutine updateCoords_gamma
@@ -938,7 +938,7 @@ contains
     class(THybridXcFunc), intent(inout), target :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> List of neighbours for each atom (symmetric version)
     type(TAuxNeighbourList), intent(in) :: symNeighbourList
@@ -1229,7 +1229,7 @@ contains
   subroutine getiKSiKSPrimeCompositeIndex(env, nS, nK, nKPrime, iKSComposite)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Total number of spin channels
     integer, intent(in) :: nS
@@ -1281,7 +1281,7 @@ contains
     class(THybridXcFunc), intent(in) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Nr. of neighbours for each atom.
     integer, intent(in) :: nNeighbourCamSym(:)
@@ -1328,7 +1328,7 @@ contains
 
     ! Lead process counts composite index entries for MPI parallelization
     ! (includes integral screening)
-    if (env%tGlobalLead) then
+    if (env%isGlobalLead) then
       ! First run over loops to count non-vanishing cycles
       ind = 0
       loopM1: do iAtM = 1, nAtom0
@@ -1351,7 +1351,7 @@ contains
     end if
 
   #:if WITH_MPI
-    call mpifx_bcast(env%mpi%globalComm, ind)
+    call mpifx_bcast(env%mpi%comm, ind)
   #:endif
 
     call getStartAndEndIndex(env, ind, iParallelStart, iParallelEnd)
@@ -1399,7 +1399,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -1446,7 +1446,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Square (unpacked) density matrix
     real(dp), intent(in) :: deltaRhoSqr(:,:)
@@ -1512,15 +1512,18 @@ contains
 
   !> Interface routine for adding CAM range-separated contributions to the Hamiltonian.
   !! (k-point version)
-  subroutine getCamHamiltonian_kpts(this, env, denseDesc, orb, ints, densityMatrix, neighbourList,&
-      & nNeighbourSK, symNeighbourList, nNeighbourCamSym, iCellVec, cellVecs, rCellVecs,&
-      & iSparseStart, img2CentCell, kPoints, kWeights, HSqrCplxCam, errStatus)
+  subroutine getCamHamiltonian_kpts(this, env, crossEnv, denseDesc, orb, ints, densityMatrix,&
+      & neighbourList, nNeighbourSK, symNeighbourList, nNeighbourCamSym, iCellVec, cellVecs,&
+      & rCellVecs, iSparseStart, img2CentCell, kPoints, kWeights, HSqrCplxCam, errStatus)
 
     !> Class instance
     class(THybridXcFunc), intent(inout) :: this
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of crossEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment connecting the ranks with the same rank index in all process groups
+    type(TGroupEnv), intent(in) :: crossEnv
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -1592,9 +1595,9 @@ contains
         @:PROPAGATE_ERROR(errStatus)
       end if
     case (hybridXcAlgo%matrixBased)
-      call addCamHamiltonianMatrix_kpts(this, env, denseDesc, ints, densityMatrix, neighbourList,&
-          & nNeighbourSK, iCellVec, cellVecs, iSparseStart, img2CentCell, kPoints, kWeights,&
-          & HSqrCplxCam)
+      call addCamHamiltonianMatrix_kpts(this, env, crossEnv, denseDesc, ints, densityMatrix,&
+          & neighbourList, nNeighbourSK, iCellVec, cellVecs, iSparseStart, img2CentCell, kPoints,&
+          & kWeights, HSqrCplxCam)
     end select
 
     call env%globalTimer%stopTimer(globalTimers%hybridXcH)
@@ -2031,7 +2034,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -2081,7 +2084,7 @@ contains
       class(THybridXcFunc), intent(inout) :: this
 
       !> Environment settings
-      type(TEnvironment), intent(inout) :: env
+      type(TGroupEnv), intent(in) :: env
 
       !> Dense matrix descriptor
       type(TDenseDescr), intent(in) :: denseDesc
@@ -2407,14 +2410,18 @@ contains
   !! "Hybrid Functionals for Periodic Systems in the Density Functional Tight-Binding Method"
   !! DOI: https://doi.org/10.26092/elib/3509
   !! Section 6.3, Eq.(6.3.6)
-  subroutine addCamHamiltonianMatrix_kpts(this, env, denseDesc, ints, densityMatrix, neighbourList,&
-      & nNeighbourSK, iCellVec, cellVec, iSparseStart, img2CentCell, kPoints, kWeights, HSqrCplxCam)
+  subroutine addCamHamiltonianMatrix_kpts(this, env, crossEnv, denseDesc, ints,&
+      & densityMatrix, neighbourList, nNeighbourSK, iCellVec, cellVec, iSparseStart, img2CentCell,&
+      & kPoints, kWeights, HSqrCplxCam)
 
     !> Class instance
     class(THybridXcFunc), intent(inout) :: this
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of crossEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment connecting the ranks with the same rank index in all process groups
+    type(TGroupEnv), intent(in) :: crossEnv
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -2655,16 +2662,17 @@ contains
 
   #:if WITH_MPI
     ! Sum up contributions of current MPI group
-    call mpifx_allreduceip(env%mpi%interGroupComm, HSqrCplxCam, MPI_SUM)
+    call mpifx_allreduceip(crossEnv%mpi%comm, HSqrCplxCam, MPI_SUM)
   #:endif
 
-    ! Safe for the serial case as well, since env%tGlobalLead = .true. for MPI-disabled binary
-    if (env%tGlobalLead) then
+    ! Safe for the serial case as well, since env%isGlobalLead = .true. for MPI-disabled
+    ! binary
+    if (env%isGlobalLead) then
       this%hprevCplxHS(:,:,:) = HSqrCplxCam
     end if
 
   #:if WITH_MPI
-    call mpifx_bcast(env%mpi%globalComm, this%hprevCplxHS)
+    call mpifx_bcast(env%mpi%comm, this%hprevCplxHS)
   #:endif
 
   end subroutine addCamHamiltonianMatrix_kpts
@@ -2677,7 +2685,7 @@ contains
       & iCellVec, cellVec, iSparseStart, img2CentCell, kPoint, SSqrCplx)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -2734,7 +2742,7 @@ contains
     end do
   #:if WITH_SCALAPACK
     ! Distribute overlap matrices to all nodes via global summation
-    call mpifx_allreduceip(env%mpi%globalComm, SSqrCplx, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, SSqrCplx, MPI_SUM)
   #:endif
 
   end subroutine getDenseSqrDualSpaceOverlap
@@ -2757,7 +2765,7 @@ contains
     class(THybridXcFunc), intent(inout), target :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Square (unpacked) delta spin-density matrix at BvK real-space shifts
     real(dp), intent(in) :: deltaRhoSqr(:,:,:,:,:,:)
@@ -3052,18 +3060,18 @@ contains
 
   #:if WITH_MPI
     ! Sum up contributions of current MPI group
-    call mpifx_allreduceip(env%mpi%globalComm, HSqrCplxCam, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, HSqrCplxCam, MPI_SUM)
   #:endif
 
-    ! Safe for the serial case as well, since env%tGlobalLead = .true. for MPI-disabled binary
-    if (env%tGlobalLead) then
+    ! Safe for the serial case as well, since env%isGlobalLead = .true. for MPI-disabled binary
+    if (env%isGlobalLead) then
       this%hprevCplxHS(:,:,:) = this%hprevCplxHS + HSqrCplxCam
       HSqrCplxCam(:,:,:) = this%hprevCplxHS
     end if
 
   #:if WITH_MPI
-    call mpifx_bcast(env%mpi%globalComm, this%hprevCplxHS)
-    call mpifx_bcast(env%mpi%globalComm, HSqrCplxCam)
+    call mpifx_bcast(env%mpi%comm, this%hprevCplxHS)
+    call mpifx_bcast(env%mpi%comm, HSqrCplxCam)
   #:endif
 
   end subroutine addCamHamiltonianNeighbour_kpts_mic
@@ -3085,7 +3093,7 @@ contains
     class(THybridXcFunc), intent(inout), target :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Square (unpacked) delta spin-density matrix at BvK real-space shifts
     real(dp), intent(in) :: deltaRhoSqr(:,:,:,:,:,:)
@@ -3374,18 +3382,18 @@ contains
 
   #:if WITH_MPI
     ! Sum up contributions of current MPI group
-    call mpifx_allreduceip(env%mpi%globalComm, HSqrCplxCam, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, HSqrCplxCam, MPI_SUM)
   #:endif
 
-    ! Safe for the serial case as well, since env%tGlobalLead = .true. for MPI-disabled binary
-    if (env%tGlobalLead) then
+    ! Safe for the serial case as well, since env%isGlobalLead = .true. for MPI-disabled binary
+    if (env%isGlobalLead) then
       this%hprevCplxHS(:,:,:) = this%hprevCplxHS + HSqrCplxCam
       HSqrCplxCam(:,:,:) = this%hprevCplxHS
     end if
 
   #:if WITH_MPI
-    call mpifx_bcast(env%mpi%globalComm, this%hprevCplxHS)
-    call mpifx_bcast(env%mpi%globalComm, HSqrCplxCam)
+    call mpifx_bcast(env%mpi%comm, this%hprevCplxHS)
+    call mpifx_bcast(env%mpi%comm, HSqrCplxCam)
   #:endif
 
   end subroutine addCamHamiltonianNeighbour_kpts_ct
@@ -3398,13 +3406,13 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Total Fock-type exchange energy contribution
     real(dp), intent(out) :: camEnergy
 
   #:if WITH_MPI
-    call mpifx_allreduceip(env%mpi%globalComm, this%camEnergy, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, this%camEnergy, MPI_SUM)
   #:endif
 
     camEnergy = this%camEnergy
@@ -3428,7 +3436,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> The (K, S) tuples of the local processor group (localKS(1:2,iKS))
     !> Usage: iK = localKS(1, iKS); iS = localKS(2, iKS)
@@ -3470,7 +3478,7 @@ contains
     end do
 
   #:if WITH_MPI
-    call mpifx_allreduceip(env%mpi%globalComm, camEnergy, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, camEnergy, MPI_SUM)
   #:endif
 
   end subroutine getHybridEnergy_kpts
@@ -4591,15 +4599,18 @@ contains
 
   !> Interface routine to add gradients due to CAM range-separated contributions.
   !! (non-periodic and Gamma-only version)
-  subroutine addCamGradients_real(this, env, parallelKS, deltaRhoSqr, SSqrReal, skOverCont,&
-      & symNeighbourList, nNeighbourCamSym, orb, derivator, denseDesc, nSpin, isPeriodic,&
-      & gradients, errStatus)
+  subroutine addCamGradients_real(this, env, groupEnv, parallelKS, deltaRhoSqr, SSqrReal,&
+      & skOverCont, symNeighbourList, nNeighbourCamSym, orb, derivator, denseDesc, nSpin,&
+      & isPeriodic, gradients, errStatus)
 
     !> Class instance
     class(THybridXcFunc), intent(inout) :: this
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -4651,9 +4662,9 @@ contains
       @:RAISE_ERROR(errStatus, -1, "HybridXc Module: MPI parallelized force evaluation not&
           & supported, choose matrix-based algorithm instead.")
     case (hybridXcAlgo%matrixBased)
-      call addCamGradientsMatrix_real_blacs(this, env, parallelKS, deltaRhoSqr, SSqrReal,&
-          & skOverCont, symNeighbourList, nNeighbourCamSym, orb, derivator, denseDesc, nSpin,&
-          & gradients)
+      call addCamGradientsMatrix_real_blacs(this, env, groupEnv, parallelKS, deltaRhoSqr,&
+          & SSqrReal, skOverCont, symNeighbourList, nNeighbourCamSym, orb, derivator, denseDesc,&
+          & nSpin, gradients)
     end select
 
   end subroutine addCamGradients_real
@@ -4670,7 +4681,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Square (unpacked) delta density matrix
     real(dp), intent(in) :: deltaRhoSqr(:,:,:)
@@ -4743,7 +4754,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Square (unpacked) delta density matrix
     complex(dp), intent(in) :: deltaRhoSqr(:,:)
@@ -4815,7 +4826,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Square (unpacked) delta density matrix
     complex(dp), intent(in) :: deltaRhoSqr(:,:,:)
@@ -5320,7 +5331,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !! Holds CAM gamma derivatives of a single interaction
     real(dp) :: tmp(3)
@@ -5352,7 +5363,7 @@ contains
     end do
 
   #:if WITH_MPI
-    call mpifx_allreduceip(env%mpi%globalComm, this%camdGammaEval0, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, this%camdGammaEval0, MPI_SUM)
   #:endif
 
   end subroutine tabulateCamdGammaEval0_cluster
@@ -5365,7 +5376,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !! Indices of interacting atoms in central cell, as well as their global species index
     integer :: iAtM, iSpM, iAtN, iSpN
@@ -5396,7 +5407,7 @@ contains
     end do
 
   #:if WITH_MPI
-    call mpifx_allreduceip(env%mpi%globalComm, this%camdGammaEval0, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, this%camdGammaEval0, MPI_SUM)
   #:endif
 
   end subroutine tabulateCamdGammaEval0_gamma
@@ -5404,10 +5415,14 @@ contains
 #:if WITH_SCALAPACK
 
   !> Collects full, collected square matrix from distributed contributions.
-  subroutine getFullFromDistributed(env, denseDesc, parallelKS, distrib, collected)
+  subroutine getFullFromDistributed(env, envPart, denseDesc, parallelKS, distrib,&
+      & collected)
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -5433,26 +5448,28 @@ contains
     !! Temporary storage for a single line of the collected, dense, square matrix
     real(dp), allocatable :: localLine(:)
 
+    @:ASSERT(envPart%isPartitionOf(env))
+
     nOrb = denseDesc%fullSize
     nSpin = maxval(parallelKS%groupKS(2, :, 0:))
     allocate(localLine(nOrb))
-    if (env%mpi%tGlobalLead) allocate(collected(nOrb, nOrb, nSpin), source=0.0_dp)
+    if (env%isGlobalLead) allocate(collected(nOrb, nOrb, nSpin), source=0.0_dp)
 
-    call collector%init(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, "c")
+    call collector%init(envPart%group%blacs%orbitalGrid, denseDesc%blacsOrbSqr, "c")
 
-    leadOrFollow: if (env%mpi%tGlobalLead) then
+    leadOrFollow: if (env%isGlobalLead) then
       do iKS = 1, parallelKS%maxGroupKS
-        group: do iGroup = 0, env%mpi%nGroup - 1
+        group: do iGroup = 0, envPart%group%nGroups - 1
           if (iKS > parallelKS%nGroupKS(iGroup)) then
             cycle group
           end if
           iSpin = parallelKS%groupKS(2, iKS, iGroup)
           do iEig = 1, nOrb
             if (iGroup == 0) then
-              call collector%getline_lead(env%blacs%orbitalGrid, iEig, distrib(:,:,iKS),&
+              call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, distrib(:,:,iKS),&
                   & localLine)
             else
-              call mpifx_recv(env%mpi%interGroupComm, localLine, iGroup)
+              call mpifx_recv(envPart%cross%mpi%comm, localLine, iGroup)
             end if
             collected(:, iEig, iSpin) = localLine
           end do
@@ -5461,12 +5478,12 @@ contains
     else
       do iKS = 1, parallelKS%nLocalKS
         do iEig = 1, nOrb
-          if (env%mpi%tGroupLead) then
-            call collector%getline_lead(env%blacs%orbitalGrid, iEig, distrib(:,:,iKS),&
+          if (envPart%group%isGroupLead) then
+            call collector%getline_lead(envPart%group%blacs%orbitalGrid, iEig, distrib(:,:,iKS),&
                 & localLine)
-            call mpifx_send(env%mpi%interGroupComm, localLine, env%mpi%interGroupComm%leadrank)
+            call mpifx_send(envPart%cross%mpi%comm, localLine, envPart%cross%mpi%comm%leadrank)
           else
-            call collector%getline_follow(env%blacs%orbitalGrid, iEig, distrib(:,:,iKS))
+            call collector%getline_follow(envPart%group%blacs%orbitalGrid, iEig, distrib(:,:,iKS))
           end if
         end do
       end do
@@ -5476,10 +5493,14 @@ contains
 
 
   !> Scatters full, collected square matrix to distributed matrices.
-  subroutine scatterFullToDistributed(env, denseDesc, parallelKS, collected, distrib)
+  subroutine scatterFullToDistributed(env, envPart, denseDesc, parallelKS,&
+      & collected, distrib)
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -5505,25 +5526,27 @@ contains
     !! Temporary storage for a single line of the collected, dense, square matrix
     real(dp), allocatable :: localLine(:)
 
+    @:ASSERT(envPart%isPartitionOf(env))
+
     nOrb = denseDesc%fullSize
     allocate(localLine(nOrb))
     distrib(:,:,:) = 0.0_dp
 
-    call collector%init(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, "c")
+    call collector%init(envPart%group%blacs%orbitalGrid, denseDesc%blacsOrbSqr, "c")
 
-    leadOrFollow: if (env%mpi%tGlobalLead) then
+    leadOrFollow: if (env%isGlobalLead) then
       do iKS = 1, parallelKS%maxGroupKS
-        group: do iGroup = 0, env%mpi%nGroup - 1
+        group: do iGroup = 0, envPart%group%nGroups - 1
           if (iKS > parallelKS%nGroupKS(iGroup)) then
             cycle group
           end if
           iSpin = parallelKS%groupKS(2, iKS, iGroup)
           do iEig = 1, nOrb
             if (iGroup == 0) then
-              call collector%setline_lead(env%blacs%orbitalGrid, iEig, collected(:, iEig, iSpin),&
-                  & distrib(:,:,iKS))
+              call collector%setline_lead(envPart%group%blacs%orbitalGrid, iEig,&
+                  & collected(:, iEig, iSpin), distrib(:,:,iKS))
             else
-              call mpifx_send(env%mpi%interGroupComm, collected(:, iEig, iSpin), iGroup)
+              call mpifx_send(envPart%cross%mpi%comm, collected(:, iEig, iSpin), iGroup)
             end if
           end do
         end do group
@@ -5531,11 +5554,12 @@ contains
     else
       do iKS = 1, parallelKS%nLocalKS
         do iEig = 1, nOrb
-          if (env%mpi%tGroupLead) then
-            call mpifx_recv(env%mpi%interGroupComm, localLine, env%mpi%interGroupComm%leadrank)
-            call collector%setline_lead(env%blacs%orbitalGrid, iEig, localLine, distrib(:,:,iKS))
+          if (envPart%group%isGroupLead) then
+            call mpifx_recv(envPart%cross%mpi%comm, localLine, envPart%cross%mpi%comm%leadrank)
+            call collector%setline_lead(envPart%group%blacs%orbitalGrid, iEig, localLine,&
+                & distrib(:,:,iKS))
           else
-            call collector%setline_follow(env%blacs%orbitalGrid, iEig, distrib(:,:,iKS))
+            call collector%setline_follow(envPart%group%blacs%orbitalGrid, iEig, distrib(:,:,iKS))
           end if
         end do
       end do
@@ -5553,15 +5577,18 @@ contains
   !! "Hybrid Functionals for Periodic Systems in the Density Functional Tight-Binding Method"
   !! DOI: https://doi.org/10.26092/elib/3509
   !! Section 6.3.2, Eq.(6.3.16)
-  subroutine addCamGradientsMatrix_real_blacs(this, env, parallelKS, deltaRhoSqr,&
+  subroutine addCamGradientsMatrix_real_blacs(this, env, groupEnv, parallelKS, deltaRhoSqr,&
       & overlap, skOverCont, symNeighbourList, nNeighbourCamSym, orb, derivator, denseDesc,&
       & nSpin, gradients)
 
     !> Class instance
     class(THybridXcFunc), intent(inout), target :: this
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -5637,12 +5664,12 @@ contains
 
     ! get CAM \tilde{gamma} super-matrix
     do jj = 1, size(camGammaAO, dim=2)
-      iOrb1 = scalafx_indxl2g(jj, denseDesc%blacsOrbSqr(NB_), env%blacs%orbitalGrid%mycol,&
-          & denseDesc%blacsOrbSqr(CSRC_), env%blacs%orbitalGrid%ncol)
+      iOrb1 = scalafx_indxl2g(jj, denseDesc%blacsOrbSqr(NB_), groupEnv%blacs%orbitalGrid%mycol,&
+          & denseDesc%blacsOrbSqr(CSRC_), groupEnv%blacs%orbitalGrid%ncol)
       call search_int(iAt1, denseDesc%iAtomStart, iOrb1)
       do ii = 1, size(camGammaAO, dim=1)
-        iOrb2 = scalafx_indxl2g(ii, denseDesc%blacsOrbSqr(MB_), env%blacs%orbitalGrid%myrow,&
-            & denseDesc%blacsOrbSqr(RSRC_), env%blacs%orbitalGrid%nrow)
+        iOrb2 = scalafx_indxl2g(ii, denseDesc%blacsOrbSqr(MB_), groupEnv%blacs%orbitalGrid%myrow,&
+            & denseDesc%blacsOrbSqr(RSRC_), groupEnv%blacs%orbitalGrid%nrow)
         call search_int(iAt2, denseDesc%iAtomStart, iOrb2)
         camGammaAO(ii, jj) = this%camGammaEval0(iAt2, iAt1)
       end do
@@ -5696,9 +5723,9 @@ contains
 
     allocate(camdGammaAO(nLocCol, nLocRow, 3))
     loopForceAtom: do iAtForce = 1, nAtom0
-      call getUnpackedOverlapPrime_real(env, denseDesc, iAtForce, skOverCont, orb, derivator,&
+      call getUnpackedOverlapPrime_real(groupEnv, denseDesc, iAtForce, skOverCont, orb, derivator,&
           & symNeighbourList, nNeighbourCamSym, denseDesc%iAtomStart, this%rCoords, overSqrPrime)
-      call getUnpackedCamGammaAOPrime(env, denseDesc, orb, iAtForce, this%camdGammaEval0,&
+      call getUnpackedCamGammaAOPrime(groupEnv, denseDesc, orb, iAtForce, this%camdGammaEval0,&
           & camdGammaAO)
 
       do iKS = 1, parallelKS%nLocalKS
@@ -5713,7 +5740,7 @@ contains
       end do
     end do loopForceAtom
 
-    call mpifx_allreduceip(env%mpi%globalComm, tmpGradients, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, tmpGradients, MPI_SUM)
 
     if (this%tREKS) then
       gradients(:,:) = gradients + tmpGradients
@@ -5731,7 +5758,7 @@ contains
       & camdGammaAO)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -6393,7 +6420,7 @@ contains
     class(THybridXcFunc), intent(inout), target :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -6490,7 +6517,7 @@ contains
     class(THybridXcFunc), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -6747,7 +6774,7 @@ contains
     end do loopForceAtom
 
   #:if WITH_MPI
-    call mpifx_allreduceip(env%mpi%globalComm, tmpGradients, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, tmpGradients, MPI_SUM)
   #:endif
 
     if (this%tREKS) then

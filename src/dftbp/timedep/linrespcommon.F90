@@ -11,7 +11,7 @@
 module dftbp_timedep_linrespcommon
   use dftbp_common_accuracy, only : dp, elecTolMax
   use dftbp_common_constants, only : au__Debye, cExchange, Hartree__eV
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv, TGroupEnv
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_common_schedule, only : assembleChunks, distributeRangeInChunks, gatherChunks
   use dftbp_dftb_onsitecorrection, only : getOnsME
@@ -425,8 +425,8 @@ contains
   !! Note MPI: The supervector is distributed: iGlobal and fGlobal mark the relevant indices
   !! in global arrays. The supervector is column block distributed (not block cyclic on columns and
   !! rows).
-  subroutine actionAplusB(iGlobal, fGlobal, env, orb, lr, rpa, transChrg, sym, denseDesc, species0,&
-    & ovrXev, grndEigVecs, frGamma, tAplusB, vin, vout, isTDA, lrGamma)
+  subroutine actionAplusB(iGlobal, fGlobal, env, groupEnv, orb, lr, rpa, transChrg, sym,&
+      & denseDesc, species0, ovrXev, grndEigVecs, frGamma, tAplusB, vin, vout, isTDA, lrGamma)
 
     !> Starting index of current rank in global RPA vectors
     integer, intent(in) :: iGlobal
@@ -434,8 +434,11 @@ contains
     !> End index of current rank in global RPA vectors
     integer, intent(in) :: fGlobal
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -698,8 +701,8 @@ contains
     end if
 
     if (allocated(lr%OnsiteMatrixElements)) then
-      call onsiteEner(env, orb, lr, rpa, denseDesc, sym, species0, ovrXev, grndEigVecs, vLoc,&
-          & vout_ons, iGlobal-1)
+      call onsiteEner(env, groupEnv, orb, lr, rpa, denseDesc, sym, species0, ovrXev,&
+          & grndEigVecs, vLoc, vout_ons, iGlobal-1)
 
       vout(:) = vout + vout_ons
     end if
@@ -731,7 +734,7 @@ contains
     integer, intent(in) :: fGlobal
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -905,7 +908,7 @@ contains
     integer, intent(in) :: fGlobal
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Data structure for linear response
     type(TLinResp), intent(in) :: lr
@@ -1124,11 +1127,14 @@ contains
   !> Onsite energy corrections
   !! Routine also works for MPI if optional index offset is provided. The arrays ovrXev and
   !! grndEigVecs still need to be global!
-  subroutine onsiteEner(env, orb, lr, rpa, denseDesc, sym, species0, ovrXev, eigVec, vin, vout,&
-      & indexOffSet)
+  subroutine onsiteEner(env, groupEnv, orb, lr, rpa, denseDesc, sym, species0, ovrXev,&
+      & eigVec, vin, vout, indexOffSet)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb
@@ -1188,9 +1194,9 @@ contains
     allocate(eigVecGlb(orb%nOrb,orb%nOrb,nSpin))
     allocate(ovrXevGlb(orb%nOrb,orb%nOrb,nSpin))
     do ss = 1, nSpin
-      call distrib2replicated(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, eigVec(:,:,ss),&
+      call distrib2replicated(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr, eigVec(:,:,ss),&
           & eigVecGlb(:,:,ss))
-      call distrib2replicated(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, ovrXev(:,:,ss),&
+      call distrib2replicated(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr, ovrXev(:,:,ss),&
           & ovrXevGlb(:,:,ss))
     end do
 
@@ -1453,7 +1459,7 @@ contains
     integer, intent(in) :: win(:)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -1494,8 +1500,8 @@ contains
   !! considered an upper threshold for reliability according to Garcia thesis).
   subroutine getExcSpin(env, orb, rpa, denseDesc, Ssq, xpy, filling, ovrXev, eigVec)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: env
 
     !> Data type for atomic orbital information
     type(TOrbitals), intent(in) :: orb

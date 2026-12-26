@@ -11,7 +11,7 @@
 !> Update the SCC hamiltonian
 module dftbp_dftb_hamiltonian
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TGroupEnv
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_dftbplusu, only : TDftbU
   use dftbp_dftb_dispersions, only : TDispersionIface
@@ -145,12 +145,15 @@ contains
 
   !> Add potentials coming from electrostatics (in various boundary conditions and models), possibly
   !> spin, and where relevant dispersion
-  subroutine addChargePotentials(env, sccCalc, tblite, updateScc, qInput, q0, chargePerShell,&
-      & orb, multipole, species, neighbourList, img2CentCell, spinW, solvation, thirdOrd,&
-      & dispersion, potential, errStatus)
+  subroutine addChargePotentials(env, groupEnv, sccCalc, tblite, updateScc, qInput, q0,&
+      & chargePerShell, orb, multipole, species, neighbourList, img2CentCell, spinW, solvation,&
+      & thirdOrd, dispersion, potential, errStatus)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> SCC module internal variables
     type(TScc), allocatable, intent(inout) :: sccCalc
@@ -230,7 +233,8 @@ contains
         call sccCalc%updateCharges(env, qInput, orb, species, errStatus, q0)
         @:PROPAGATE_ERROR(errStatus)
       end if
-      call sccCalc%updateShifts(env, orb, species, neighbourList%iNeighbour, img2CentCell)
+      call sccCalc%updateShifts(env, groupEnv, orb, species, neighbourList%iNeighbour,&
+          & img2CentCell)
       call sccCalc%getShiftPerAtom(atomPot(:,1))
       call sccCalc%getShiftPerL(shellPot(:,:,1))
 
@@ -251,7 +255,7 @@ contains
     potential%intShell(:,:,1) = potential%intShell(:,:,1) + shellPot(:,:,1)
 
     if (allocated(tblite)) then
-      call tblite%updateCharges(env, species, neighbourList, qInput, q0, &
+      call tblite%updateCharges(env%TLocalEnv, species, neighbourList, qInput, q0, &
           & multipole%dipoleAtom, multipole%quadrupoleAtom, img2CentCell, orb)
       call tblite%getShifts(atomPot(:,1), shellPot(:,:,1), dipPot, quadPot)
       potential%intAtom(:,1) = potential%intAtom(:,1) + atomPot(:,1)
@@ -272,8 +276,8 @@ contains
     end if
 
     if (allocated(solvation)) then
-      call solvation%updateCharges(env, pSpecies0, neighbourList, qInput, q0, img2CentCell, orb,&
-          & errStatus)
+      call solvation%updateCharges(env%TLocalEnv, pSpecies0, neighbourList, qInput, q0,&
+          & img2CentCell, orb, errStatus)
       @:PROPAGATE_ERROR(errStatus)
       call solvation%getShifts(atomPot(:,1), shellPot(:,:,1))
       potential%intAtom(:,1) = potential%intAtom(:,1) + atomPot(:,1)
@@ -334,7 +338,7 @@ contains
       & iSparseStart, img2CentCell, potential, mDftb, isREKS, ham, iHam)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Non-SCC hamiltonian (sparse)
     real(dp), intent(in) :: H0(:)
@@ -456,7 +460,7 @@ contains
       & iSparseStart, img2CentCell, constrShift)
 
     !> Computational environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Integral container
     type(TIntegral), intent(inout) :: ints

@@ -19,8 +19,16 @@ module dftbp_common_timerarray
 
   !> Initialisation data for a single timer in the array
   type :: TTimerItem
+
+    !> Index of the timer (must be equal to its position in the array of items)
+    integer :: id
+
+    !> Label of the timer in the timing table
     character(40) :: name
+
+    !> Level of the timer (indentation in the timing table, minimal timing level for printing)
     integer :: level
+
   end type TTimerItem
 
   !> Implements global timer with subtimers
@@ -32,6 +40,7 @@ module dftbp_common_timerarray
     type(TTimer), allocatable :: timers(:)
     real(dp), allocatable :: cpuTimes(:)
     real(dp), allocatable :: wallClockTimes(:)
+    logical, allocatable :: isRunning(:)
     integer :: maxLevel
     character(:), allocatable :: header
     integer :: output
@@ -50,7 +59,7 @@ contains
     !> Instance
     type(TTimerArray), intent(out) :: this
 
-    !> Names of the sub-timers to use
+    !> Sub-timers to use (the id of each item must be equal to its position)
     type(TTimerItem), intent(in) :: timerItems(:)
 
     !> Output unit to write the statistics to
@@ -62,7 +71,9 @@ contains
     !> Optional header message for the timings
     character(*), intent(in), optional :: header
 
-    integer :: nTimer
+    integer :: nTimer, ii
+
+    @:ASSERT(all(timerItems(:)%id == [(ii, ii = 1, size(timerItems))]))
 
     if (present(maxLevel)) then
       this%maxLevel = maxLevel
@@ -84,6 +95,7 @@ contains
     allocate(this%timers(nTimer))
     allocate(this%cpuTimes(nTimer))
     allocate(this%wallClockTimes(nTimer))
+    allocate(this%isRunning(nTimer))
     call this%reset()
 
   end subroutine TTimerArray_init
@@ -98,11 +110,12 @@ contains
     call this%myTimer%start()
     this%cpuTimes(:) = 0.0_dp
     this%wallClockTimes(:) = 0.0_dp
+    this%isRunning(:) = .false.
 
   end subroutine reset
 
 
-  !> Starts a given sub-timer.
+  !> Starts a given sub-timer (which must not be running).
   subroutine startTimer(this, timerIndex)
 
     !> Instance.
@@ -112,13 +125,15 @@ contains
     integer, intent(in) :: timerIndex
 
     @:ASSERT(timerIndex >= 1 .and. timerIndex <= size(this%timers))
+    @:ASSERT(.not. this%isRunning(timerIndex))
 
     call this%timers(timerIndex)%start()
+    this%isRunning(timerIndex) = .true.
 
   end subroutine startTimer
 
 
-  !> Stops a given sub-timer.
+  !> Stops a given sub-timer (which must be running) and adds the elapsed time.
   subroutine stopTimer(this, timerIndex)
 
     !> Instance.
@@ -128,8 +143,10 @@ contains
     integer, intent(in) :: timerIndex
 
     @:ASSERT(timerIndex >= 1 .and. timerIndex <= size(this%timers))
+    @:ASSERT(this%isRunning(timerIndex))
 
     call this%timers(timerIndex)%stop()
+    this%isRunning(timerIndex) = .false.
     this%cpuTimes(timerIndex) = this%cpuTimes(timerIndex) + this%timers(timerIndex)%getCpuTime()
     this%wallClockTimes(timerIndex) = this%wallClockTimes(timerIndex)&
         & + this%timers(timerIndex)%getWallClockTime()

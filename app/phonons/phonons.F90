@@ -16,16 +16,16 @@ program phonons
   use phonons_libnegfint, only : calc_phonon_current, init_tun_proj, negf_init, negf_init_str
   use dftbp_common_accuracy, only : dp, lc
   use dftbp_common_constants, only : Bohr__AA, Hartree__cm, Hartree__eV, Hartree__J, hbar, pi
-  use dftbp_common_environment, only : TEnvironment, TEnvironment_init
+  use dftbp_common_environment, only : destructProgramEnv, initProgramEnv, TGroupEnv
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
-  use dftbp_common_globalenv, only : destructGlobalEnv, initGlobalEnv, tIOProc
   use dftbp_io_message, only : error
   use dftbp_io_taggedoutput, only : TTaggedWriter, TTaggedWriter_init
   use dftbp_math_eigensolver, only : heev
   use dftbp_math_simplealgebra, only : invert33
   implicit none (type, external)
 
-  type(TEnvironment) :: env
+  !> Environment (allocatable, so that it can be finalized before MPI is finalized)
+  type(TGroupEnv) :: env
   logical :: tInitialized
   real(dp), allocatable :: tunnTot(:,:), ldosTot(:,:), conductance(:,:)
   real(dp), allocatable :: currLead(:)
@@ -34,8 +34,7 @@ program phonons
   type (TTaggedWriter) :: taggedWriter
   integer :: nProcs
 
-  call initGlobalEnv()
-  call TEnvironment_init(env)
+  call initProgramEnv(env)
   call printHeader(env%stdOut)
   call initProgramVariables(env)
   call TTaggedWriter_init(taggedWriter)
@@ -43,8 +42,8 @@ program phonons
   nProcs = 1
   write(env%stdOut,*)'Computing environment'
 #:if WITH_MPI
-  write(*,*)env%mpi%globalComm%rank, env%mpi%globalComm%size, tIOProc, env%mpi%globalComm%lead
-  nProcs = env%mpi%globalComm%size
+  write(*,*)env%mpi%comm%rank, env%mpi%comm%size, env%isGlobalLead, env%mpi%comm%lead
+  nProcs = env%mpi%comm%size
 #:else
   write(env%stdOut,*)'Not compiled with MPI enabled'
 #:endif
@@ -90,8 +89,7 @@ program phonons
   call destructProgramVariables(env%stdOut)
   write(env%stdOut, "(A)") "Program completed successfully"
   
-  call env%destruct()
-  call destructGlobalEnv()
+  call destructProgramEnv(env)
 
 
 contains
@@ -274,7 +272,7 @@ contains
     allocate(eigenValues(3*nAtomUnitCell))
 
     write(output,*) 'Computing Phonon Dispersion (units '//trim(outputUnits)//')'
-    if (tIOProc) then
+    if (env%isGlobalLead) then
       call openFile(fu, 'phononDispersion.dat', mode="w")
       if (tWriteTagged) then
         call openFile(ftag, autotestTag, mode="w")
@@ -313,7 +311,7 @@ contains
       ! take square root of modes (allowing for imaginary modes) and print
       eigenValues =  sign(sqrt(abs(eigenValues)),eigenValues)
 
-      if (tIOProc) then
+      if (env%isGlobalLead) then
         ModKPoint = ModKPoint + sqrt(dot_product(q-qold,q-qold))
         qold = q
         do ii = 1, 3*nAtomUnitCell
