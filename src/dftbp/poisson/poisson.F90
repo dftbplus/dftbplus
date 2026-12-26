@@ -135,11 +135,11 @@ module dftbp_poisson_poisson
    real(kind=dp), DIMENSION(1,1) :: fakeshift
    integer :: PoissFlag
 
+   if (active_id .and. .not. SavePot) return
+
    call env%globalTimer%startTimer(globalTimers%poisson)
 
    if (active_id) then
-
-     if(.not.SavePot) return
 
      write(env%stdOut,"('>> Saving Poisson output in potential.dat')")
 

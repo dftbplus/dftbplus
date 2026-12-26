@@ -304,6 +304,7 @@ contains
       end if
 
       if (tExitGeoOpt) then
+        call env%globalTimer%stopTimer(globalTimers%postSCC)
         exit geoOpt
       end if
 
@@ -1300,6 +1301,7 @@ contains
           & this%species, this%orb, this%iSparseStart, this%img2CentCell, this%potential,&
           & this%mdftb, allocated(this%reks), this%ints%hamiltonian, this%ints%iHamiltonian)
       tExitGeoOpt = .true.
+      call env%globalTimer%stopTimer(globalTimers%preSccInit)
       return
     end if
 
