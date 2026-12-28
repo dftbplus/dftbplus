@@ -6,27 +6,28 @@
 !--------------------------------------------------------------------------------------------------!
 
 #:include 'common.fypp'
+#:include 'error.fypp'
 
 !> Calculates the first and second derivatives of matrix elements
 program skderivs
   use dftbp_common_accuracy, only : dp, lc
   use dftbp_common_constants, only : maxL, shellNames
   use dftbp_common_environment, only : TEnvironment, TEnvironment_init
+  use dftbp_common_exceptions, only : reportExc, TDownFrame, TException,&
+      & TExceptionFrame
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_common_globalenv, only : destructGlobalEnv, ensureSerialRun, initGlobalEnv
   use dftbp_dftb_slakoeqgrid, only : getNIntegrals, getSKIntegrals, init, skEqGridNew, skEqGridOld,&
       & TSlakoEqGrid
   use dftbp_io_charmanip, only : i2c, unquote
-  use dftbp_io_hsdparser, only : parseHSD
+  use dftbp_io_hsdparser, only : parseHSD, THsdTree
   use dftbp_io_hsdutils, only : detailedError, getChild, getChildValue
   use dftbp_io_hsdutils2, only : warnUnprocessedNodes
   use dftbp_type_linkedlist, only : append, asArray, init, intoArray, len, TListInt, TListIntR1
   use dftbp_type_oldskdata, only : readFromFile, TOldSKData
   use dftbp_extlibs_xmlf90, only : append_to_string, assignment(=), char, fNode, resize_string,&
       & string
-implicit none (type, external)
-
-  type(TEnvironment) :: env
+  implicit none (type, external)
 
   !> Contains the data necessary for the main program
   type TInputData
@@ -39,20 +40,42 @@ implicit none (type, external)
   end type TInputData
 
 
-  !> input data for the calculation of the derivatives
-  type(TInputData) :: inp
+  type(TException), allocatable :: exc
+  integer :: stdOut, exitCode
 
-  call initGlobalEnv()
+  call initGlobalEnv(stdOut=stdOut)
   call ensureSerialRun()
-  call TEnvironment_init(env)
-
-  call parseHSDInput(env, inp, "skderivs_in.hsd", "skderivs_in")
-  call main(env, inp)
-
-  call env%destruct()
+  frameGuard: block
+    type(TDownFrame) :: downFrame
+    call runProgram(downFrame)
+    @:FEXCEPT_CATCH(downFrame, exc)
+  end block frameGuard
+  call reportExc(exc, stdOut, exitCode)
   call destructGlobalEnv()
+  if (exitCode /= 0) stop exitCode, quiet=.true.
 
 contains
+
+
+  !> Driver routine, running within the guarding exception frame
+  subroutine runProgram(upFrame)
+
+    !> Exception frame
+    class(TExceptionFrame), intent(inout) :: upFrame
+
+    type(TDownFrame) :: downFrame
+    type(TEnvironment) :: env
+    type(TInputData) :: inp
+
+    @:FEXCEPT_INIT_UP_FRAME(upFrame)
+
+    call TEnvironment_init(env)
+    call parseHSDInput(downFrame, env, inp, "skderivs_in.hsd", "skderivs_in")
+    @:FEXCEPT_PROPAGATE(downFrame, upFrame)
+    call main(env, inp)
+    call env%destruct()
+
+  end subroutine runProgram
 
 
   !> Does the main job of calculating derivatives and writing them to disc
@@ -153,7 +176,10 @@ contains
 
 
   !> Parses the HSD input
-  subroutine parseHSDInput(env, inp, hsdInputName, rootTag)
+  subroutine parseHSDInput(upFrame, env, inp, hsdInputName, rootTag)
+
+    !> Exception frame
+    class(TExceptionFrame), intent(inout) :: upFrame
 
     !> Environment
     type(TEnvironment), intent(in) :: env
@@ -167,7 +193,8 @@ contains
     !> name of the tag at the root of the tree
     character(*), intent(in) :: rootTag
 
-    type(fNode), pointer :: hsdTree, root, child
+    type(fNode), pointer :: root, child
+    type(THsdTree) :: hsdTree
     type(TOldSKData) :: skData12(1,1), skData21(1,1)
     character(lc) :: strTmp
     logical :: useOldInter
@@ -178,17 +205,21 @@ contains
     real(dp), allocatable :: skHam(:,:), skOver(:,:)
     integer :: skInterMeth, nInt, nSpecies
     integer :: ii, jj
+    type(TDownFrame) :: downFrame
+
+    @:FEXCEPT_INIT_UP_FRAME(upFrame)
 
     do ii = 1, maxL+1
       angShellOrdered(ii) = ii - 1
     end do
 
-    call parseHSD(rootTag, hsdInputName, root)
+    call parseHSD(downFrame, rootTag, hsdInputName, hsdTree)
+    @:FEXCEPT_PROPAGATE(downFrame, upFrame)
 
     write(env%stdout, "(A)") repeat("-", 80)
     write(env%stdout, "(A)") "Interpreting input file '" // hsdInputName // "'"
 
-    call getChild(hsdTree, rootTag, root)
+    call getChild(hsdTree%document, rootTag, root)
 
     !! First interaction
     call getChildValue(root, "File1", buffer)

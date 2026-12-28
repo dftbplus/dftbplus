@@ -162,6 +162,10 @@ if(WITH_MAGMA)
   target_link_libraries(dftbplus PUBLIC Magma::Magma)
 endif()
 
+target_link_libraries(dftbplus PUBLIC FExcept::fexcept)
+if(WITH_MPI)
+  target_link_libraries(dftbplus PUBLIC FExcept::fexcept_mpi)
+endif()
 
 # Installation
 

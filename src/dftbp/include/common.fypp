@@ -16,6 +16,8 @@
 #:set WITH_API = defined('WITH_API')
 #:set WITH_ASSERT = defined('WITH_ASSERT') or DEBUG > 0
 #:set WITH_MPI = defined('WITH_MPI')
+#! Switch for the FExcept optional MPI frames (fexcept_optmpi.fypp)
+#:set FEXCEPT_OPTMPI_WITH_MPI = 1 if WITH_MPI else 0
 #:set WITH_OMP = defined('WITH_OMP')
 #:set WITH_GPU = defined('WITH_GPU')
 #:set WITH_MAGMA = defined('WITH_MAGMA')

@@ -6,6 +6,7 @@
 !--------------------------------------------------------------------------------------------------!
 
 #:include 'common.fypp'
+#:include 'error.fypp'
 
 !> Contains the HSD (Human readable Structured Data) parser.
 !>
@@ -17,6 +18,7 @@
 !>
 !> For the specification of the HSD format see the sample input
 module dftbp_io_hsdparser
+  use dftbp_common_exceptions, only : TDownFrame, TExceptionFrame, TGeneralError
   use dftbp_common_file, only : closeFile, openFile, TFileDescr, TOpenOptions
   use dftbp_extlibs_xmlf90, only : appendChild, assignment(=), char, createDocumentNode,&
       & createElement, createTextNode, destroyNode, fnode, getAttribute, getAttributeNode,&
@@ -25,15 +27,36 @@ module dftbp_io_hsdparser
   use dftbp_io_charmanip, only : convertWhitespaces, getFirstOccurance, i2c, newline, tolower,&
       & trim2, unquote, unquotedIndex, unquotedScan, whiteSpaces
   use dftbp_io_linereader, only : TLineReader
-  use dftbp_io_message, only : error
   use dftbp_io_xmlutils, only : getFirstChildByName
   implicit none (type, external)
 
 
   private
   public :: parseHSD, dumpHSD, newline
+  public :: THsdTree
   public :: getNodeHSDName, getHSDPath
   public :: attrStart, attrEnd, attrFile, attrName, attrModifier, attrList
+
+
+  !> Owner of a tree representing an HSD document.
+  !!
+  !! The tree is destroyed when the instance is finalized, e.g. when it goes out of scope, also if
+  !! an exception is propagated through the routine owning it. It can be destroyed earlier by
+  !! calling destruct(). Can not be used in an assignment and should not be used in sourced
+  !! allocations.
+  !!
+  type :: THsdTree
+
+    !> Document node of the tree (unassociated, if the instance does not hold any tree)
+    type(fnode), pointer :: document => null()
+
+  contains
+    procedure :: destruct => THsdTree_destruct
+    procedure :: release => THsdTree_release
+    procedure, private :: THsdTree_assign
+    generic :: assignment(=) => THsdTree_assign
+    final :: THsdTree_final_
+  end type THsdTree
 
 
   !> Wrapper around the parsing function
@@ -146,7 +169,10 @@ contains
 
 
   !> Parser HSD format from a file
-  subroutine parseHSD_file(initRootName, file, xmlDoc)
+  subroutine parseHSD_file(upFrame, initRootName, file, hsdTree)
+
+    !> Exception frame
+    class(TExceptionFrame), intent(inout) :: upFrame
 
     !> Name of the root tag, which should contain the parsed tree
     character(len=*), intent(in) :: initRootName
@@ -154,26 +180,33 @@ contains
     !> Name of the file (used in error messages)
     character(len=*), intent(in) :: file
 
-    !> DOM-tree of the parsed input on exit
-    type(fnode), pointer :: xmlDoc
+    !> Tree of the parsed input on exit (in case of an exception, it may contain a partial tree)
+    type(THsdTree), intent(out) :: hsdTree
 
     type(TFileDescr) :: fd
+    type(TDownFrame) :: downFrame
     integer :: iostat
+
+    @:FEXCEPT_INIT_UP_FRAME(upFrame)
 
     ! Explicitely setting "stream" access to avoid record length issues
     call openFile(fd, file,&
         & options=TOpenOptions(status='old', action='read', access='stream'), iostat=iostat)
     if (iostat /= 0) then
-      call parsingError("Error in opening file '" // trim(file) //"'.", file, -1)
+      @:FEXCEPT_RAISE_ERROR(upFrame, TGeneralError(message="Could not open file '" // file // "'"))
     end if
-    call parseHSD_opened(initRootName, fd%unit, file, xmlDoc)
-    call closeFile(fd)
+    ! The file is closed by the finalizer of fd, if an exception is propagated
+    call parseHSD_opened(downFrame, initRootName, fd%unit, file, hsdTree)
+    @:FEXCEPT_PROPAGATE(downFrame, upFrame)
 
   end subroutine parseHSD_file
 
 
   !> Parses HSD format from an already opened file
-  subroutine parseHSD_opened(initRootName, fd, file, xmlDoc)
+  subroutine parseHSD_opened(upFrame, initRootName, fd, file, hsdTree)
+
+    !> Exception frame
+    class(TExceptionFrame), intent(inout) :: upFrame
 
     !> Name of the root tag, which should contain the parsed tree
     character(len=*), intent(in) :: initRootName
@@ -184,8 +217,8 @@ contains
     !> Name of the file (used in error messages)
     character(len=*), intent(in), optional :: file
 
-    !> DOM-tree of the parsed input on exit
-    type(fnode), pointer :: xmlDoc
+    !> Tree of the parsed input on exit (in case of an exception, it may contain a partial tree)
+    type(THsdTree), intent(out) :: hsdTree
 
     logical, parameter :: parsedTypes(nSeparator) = .true.
     type(fnode), pointer :: rootNode, returnedPlaceholder
@@ -193,6 +226,9 @@ contains
     integer :: curLine
     character(:), allocatable :: rootName, curFile, residual
     type(TLineReader) :: lineReader
+    type(TDownFrame) :: downFrame
+
+    @:FEXCEPT_INIT_UP_FRAME(upFrame)
 
     if (present(file)) then
       curFile = file
@@ -201,20 +237,26 @@ contains
     end if
 
     rootName = tolower(initRootName)
-    xmlDoc => createDocumentNode()
+    hsdTree%document => createDocumentNode()
     rootNode => createElement(trim(rootName))
-    returnedPlaceholder => appendChild(xmlDoc, rootNode)
+    returnedPlaceholder => appendChild(hsdTree%document, rootNode)
     curLine = 0
     lineReader = TLineReader(fd)
-    tFinished = parse_recursive(rootNode, 0, residual, .false., lineReader, curFile, 0, curLine,&
-        & parsedTypes, .false.)
+    call parse_recursive(downFrame, rootNode, 0, residual, .false., lineReader, curFile, 0,&
+        & curLine, parsedTypes, .false., tFinished)
+    ! All nodes created so far are attached to the tree, so a partial tree is freed together with
+    ! hsdTree, if an exception is propagated
+    @:FEXCEPT_PROPAGATE(downFrame, upFrame)
 
   end subroutine parseHSD_opened
 
 
-  !> Recursive parsing function for the HSD parser making the actual work
-  recursive function parse_recursive(curNode, depth, residual, tRightValue, lineReader, curFile,&
-      & fileDepth, curLine, parsedTypes, tNew) result (tFinished)
+  !> Recursive parsing routine for the HSD parser making the actual work
+  recursive subroutine parse_recursive(upFrame, curNode, depth, residual, tRightValue, lineReader,&
+      & curFile, fileDepth, curLine, parsedTypes, tNew, tFinished)
+
+    !> Exception frame
+    class(TExceptionFrame), intent(inout) :: upFrame
 
     !> Node which should contain parsed input
     type(fnode), pointer :: curNode
@@ -243,10 +285,11 @@ contains
     !> True for those separators, which should be parsed
     logical, intent(in) :: parsedTypes(nSeparator)
 
-    !> True, if parsing is done
+    !> True, if the current node has been newly created
     logical, intent(in) :: tNew
 
-    logical :: tFinished
+    !> True, if parsing is done
+    logical, intent(out) :: tFinished
 
     character(:), allocatable :: strLine, word
 
@@ -262,6 +305,9 @@ contains
     integer :: nTextLine
     integer :: iTmp
     integer :: nodetype
+    type(TDownFrame) :: downFrame
+
+    @:FEXCEPT_INIT_UP_FRAME(upFrame)
 
     tTagClosed = .false.
     tFinished = .false.
@@ -284,8 +330,8 @@ contains
           tTagClosed = .true.
           if (depth /= 0) then
             call getAttribute(curNode, attrStart, buffer)
-            call parsingError("Unexpected end of input (probably open node at line "&
-                & // char(buffer) // " or after).", curFile, curLine)
+            @:FEXCEPT_RAISE_ERROR(upFrame, parsingError_("Unexpected end of input (probably open&
+                & node at line " // char(buffer) // " or after).", curFile, curLine))
           end if
           !! If outermost file, we are ready
           if (fileDepth == 0) then
@@ -311,7 +357,8 @@ contains
       case (6)
         !! Block closing char on level zero is invalid
         if (depth == 0) then
-          call parsingError("Invalid block closing sign.", curFile, curLine)
+          @:FEXCEPT_RAISE_ERROR(upFrame, parsingError_("Invalid block closing sign.", curFile,&
+              & curLine))
         end if
         !! If block closing char is not first char of the line, text before it
         !! will be appended as text, and residual line reparsed in next cycle
@@ -332,7 +379,8 @@ contains
           strLine = strLine(:sepPos-1)
           tTagClosed = .true.
         else
-          call parsingError("Invalid assignment separator", curFile, curLine)
+          @:FEXCEPT_RAISE_ERROR(upFrame, parsingError_("Invalid assignment separator", curFile,&
+              & curLine))
         end if
       end select
 
@@ -343,15 +391,16 @@ contains
 
       !! Check for forbidden characters in the current line
       if (.not. (iType == 1 .or. iType == 2 .or. iType == 3)) then
-        call checkForbiddenChars(strLine, curFile, curLine)
+        call checkForbiddenChars(downFrame, strLine, curFile, curLine)
+        @:FEXCEPT_PROPAGATE(downFrame, upFrame)
       end if
 
       !! Process non-closing separators
       select case (iType)
       case(0)
         if (nodetype > 0) then
-          call parsingError("Node already contains subnodes, no text content&
-              & allowed any more", curFile, curLine)
+          @:FEXCEPT_RAISE_ERROR(upFrame, parsingError_("Node already contains subnodes, no text&
+              & content allowed any more", curFile, curLine))
         end if
         !! No separator found -> Add entire line as text
         !! If current node already contains text, prepend newline before
@@ -369,14 +418,15 @@ contains
 
       case(1)
         !! XML inclusion
-        call error("Mixed XML input in HSD input no longer supported")
+        @:FEXCEPT_RAISE_ERROR(upFrame,&
+            & TGeneralError(message="Mixed XML input in HSD input no longer supported"))
 
       case(2, 3)
         !! File inclusion operator -> append content of new file to current node
         if (associated(curNode)) then
           if (sepPos /= 1) then
-            call parsingError("Invalid character before file inclusion &
-                &operator", curFile, curLine)
+            @:FEXCEPT_RAISE_ERROR(upFrame, parsingError_("Invalid character before file inclusion&
+                & operator", curFile, curLine))
           end if
           strLine = adjustl(unquote(strLine))
           if (iType == 2) then
@@ -386,15 +436,16 @@ contains
           end if
 
           if (len_trim(word) == 0) then
-            call parsingError("No file name specified after the inclusion &
-                &operator.", curFile, curLine)
+            @:FEXCEPT_RAISE_ERROR(upFrame, parsingError_("No file name specified after the&
+                & inclusion operator.", curFile, curLine))
           end if
 
           ! Explicitely setting "stream" access to avoid record length issues
           call openFile(newFile, word,&
               & options=TOpenOptions(status='old', action='read', access='stream'), iostat=iostat)
           if (iostat /= 0) then
-            call parsingError("Error in opening file '" // trim(word) // "'.", curFile, curLine)
+            @:FEXCEPT_RAISE_ERROR(upFrame, parsingError_("Error in opening file '" // trim(word)&
+                & // "'.", curFile, curLine))
           end if
           newLineReader = TLineReader(newFile%unit)
           strLine = ""
@@ -408,31 +459,34 @@ contains
             newParsedTypes = (/ .false., .false., .false., .false., .false., &
                 &.false., .false. /)
           end if
-          tFinished = parse_recursive(curNode, 0, strLine, .false., newLineReader,&
-              & word, fileDepth + 1, newCurLine, newParsedTypes, .false.)
+          ! The file is closed by the finalizer of newFile, if an exception is propagated
+          call parse_recursive(downFrame, curNode, 0, strLine, .false., newLineReader, word,&
+              & fileDepth + 1, newCurLine, newParsedTypes, .false., tFinished)
+          @:FEXCEPT_PROPAGATE(downFrame, upFrame)
           call closeFile(newFile)
         end if
 
       case(4)
         !! Assignment
         if (nodetype < 0) then
-          call parsingError("Node already contains free text, no child nodes&
-              & allowed any more", curFile, curLine)
+          @:FEXCEPT_RAISE_ERROR(upFrame, parsingError_("Node already contains free text, no child&
+              & nodes allowed any more", curFile, curLine))
         end if
         word = adjustl(strLine(:sepPos-1))
         strLine = adjustl(strLine(sepPos+1:))
         if (len_trim(word) == 0) then
-          call parsingError("Missing field name on the left of the &
-              &assignment.", curFile, curLine)
+          @:FEXCEPT_RAISE_ERROR(upFrame, parsingError_("Missing field name on the left of the&
+              & assignment.", curFile, curLine))
         elseif (len_trim(strLine) == 0) then
-          call parsingError("Missing value on the right of the assignment.", &
-              &curFile, curLine)
+          @:FEXCEPT_RAISE_ERROR(upFrame, parsingError_("Missing value on the right of the&
+              & assignment.", curFile, curLine))
         elseif (nTextLine > 0) then
-          call parsingError("Unparsed text before current node", curFile, &
-              &curLine)
+          @:FEXCEPT_RAISE_ERROR(upFrame, parsingError_("Unparsed text before current node",&
+              & curFile, curLine))
         end if
         if (associated(curNode)) then
-          childNode => createChildNode(curNode, word, curLine, curFile)
+          call createChildNode(downFrame, curNode, word, curLine, curFile, childNode)
+          @:FEXCEPT_PROPAGATE(downFrame, upFrame)
           tNewNodeCreated = .true.
         else
           childNode => null()
@@ -440,22 +494,23 @@ contains
         !! Only block opening/closing sign and single child separator are parsed
         newParsedTypes = (/ .false., .false., .false., .false., .true., &
             &.true., .true. /)
-        tFinished = parse_recursive(childNode, depth+1, strLine, .true., lineReader,&
-            & curFile, fileDepth, curLine, newParsedTypes, tNewNodeCreated)
+        call parse_recursive(downFrame, childNode, depth+1, strLine, .true., lineReader, curFile,&
+            & fileDepth, curLine, newParsedTypes, tNewNodeCreated, tFinished)
+        @:FEXCEPT_PROPAGATE(downFrame, upFrame)
         residual = strLine
         nodetype = 1
 
       case(5)
         if (nodetype < 0) then
-          call parsingError("Node already contains free text, no child nodes&
-              & allowed any more", curFile, curLine)
+          @:FEXCEPT_RAISE_ERROR(upFrame, parsingError_("Node already contains free text, no child&
+              & nodes allowed any more", curFile, curLine))
         end if
         !! Block opening sign
         word = adjustl(strLine(:sepPos-1))
         strLine = adjustl(strLine(sepPos+1:))
         if (nTextLine > 0) then
-          call parsingError("Unparsed text before current node", curFile, &
-              &curLine)
+          @:FEXCEPT_RAISE_ERROR(upFrame, parsingError_("Unparsed text before current node",&
+              & curFile, curLine))
         end if
         if (associated(curNode)) then
           ! Currently node without name is allowed to support "= {" construct
@@ -466,7 +521,8 @@ contains
             !call parsingError("Node without name not allowed.", curFile,&
             !    & curLine)
           else
-            childNode => createChildNode(curNode, word, curLine, curFile)
+            call createChildNode(downFrame, curNode, word, curLine, curFile, childNode)
+            @:FEXCEPT_PROPAGATE(downFrame, upFrame)
             tNewNodeCreated = .true.
           end if
         else
@@ -474,8 +530,9 @@ contains
         end if
         newParsedTypes = (/ .true., .true., .true., .true., .true., .true., &
             &.true. /)
-        tFinished = parse_recursive(childNode, depth+1, strLine, .false., &
-            & lineReader, curFile, fileDepth, curLine, newParsedTypes, tNewNodeCreated)
+        call parse_recursive(downFrame, childNode, depth+1, strLine, .false., lineReader, curFile,&
+            & fileDepth, curLine, newParsedTypes, tNewNodeCreated, tFinished)
+        @:FEXCEPT_PROPAGATE(downFrame, upFrame)
         residual = strLine
         nodetype = 1
 
@@ -495,11 +552,14 @@ contains
       end if
     end if
 
-  end function parse_recursive
+  end subroutine parse_recursive
 
 
   !> Creates a child node with attributes related to the HSD input.
-  function createChildNode(parentNode, childName, curLine, file) result(newChild)
+  subroutine createChildNode(upFrame, parentNode, childName, curLine, file, newChild)
+
+    !> Exception frame
+    class(TExceptionFrame), intent(inout) :: upFrame
 
     !> Parent node containing of the child to be created
     type(fnode), pointer :: parentNode
@@ -521,6 +581,8 @@ contains
     logical :: tModifier, tCreate
     integer :: pos1, pos2, iType
     integer :: ii
+
+    @:FEXCEPT_INIT_UP_FRAME(upFrame)
 
     truncName = childName
     lowerName = tolower(childName)
@@ -548,12 +610,13 @@ contains
     pos2 = index(lowerName, sModifierClose)
     if (pos1 == 0) then
       if (pos2 /= 0) then
-        call parsingError("Unbalanced modifier opening sign.", file, curLine)
+        @:FEXCEPT_RAISE_ERROR(upFrame, parsingError_("Unbalanced modifier opening sign.", file,&
+            & curLine))
       end if
     else
       if (pos2 /= len_trim(lowerName)) then
-        call parsingError("Invalid character(s) after modifier closing sign.",&
-            &file, curLine)
+        @:FEXCEPT_RAISE_ERROR(upFrame, parsingError_("Invalid character(s) after modifier closing&
+            & sign.", file, curLine))
       end if
       !! Remove modifier from field name
       modifier = adjustl(truncName(pos1+1:pos2-1))
@@ -564,7 +627,7 @@ contains
 
     !! Check if field name is nonempty
     if (len_trim(lowerName) == 0) then
-      call parsingError("Missing field name", file, curLine)
+      @:FEXCEPT_RAISE_ERROR(upFrame, parsingError_("Missing field name", file, curLine))
     end if
 
     !! Create child according extension operator
@@ -591,8 +654,8 @@ contains
         !! We did not found a child with the same name
         select case (iType)
         case(1)
-          call parsingError("Containing block does not contain a(n) '" &
-              &// trim(truncName) // "' block yet.", file, curLine)
+          @:FEXCEPT_RAISE_ERROR(upFrame, parsingError_("Containing block does not contain a(n) '"&
+              & // trim(truncName) // "' block yet.", file, curLine))
         case(2)
           newChild => null()
           return
@@ -616,11 +679,14 @@ contains
       call setAttribute(newChild, attrModifier, trim(modifier))
     end if
 
-  end function createChildNode
+  end subroutine createChildNode
 
 
   !> Checks for forbidden characters and issue error message, if any found.
-  subroutine checkForbiddenChars(str, curFile, curLine)
+  subroutine checkForbiddenChars(upFrame, str, curFile, curLine)
+
+    !> Exception frame
+    class(TExceptionFrame), intent(inout) :: upFrame
 
     !> String to investigate
     character(len=*), intent(in) :: str
@@ -631,15 +697,17 @@ contains
     !> Number of the current line in the current file
     integer, intent(in) :: curLine
 
+    @:FEXCEPT_INIT_UP_FRAME(upFrame)
+
     if (scan(str, forbiddenChars) /= 0) then
-      call parsingError("Invalid character(s).", curFile, curLine)
+      @:FEXCEPT_RAISE_ERROR(upFrame, parsingError_("Invalid character(s).", curFile, curLine))
     end if
 
   end subroutine checkForbiddenChars
 
 
-  !> Issues a parsing error message containing file name and line number.
-  subroutine parsingError(message, file, line)
+  !> Returns a parsing error containing the file name and the line number.
+  function parsingError_(message, file, line) result(error)
 
     !> Parsing error message
     character(len=*), intent(in) :: message
@@ -650,22 +718,20 @@ contains
     !> Number of current line
     integer, intent(in) :: line
 
-    character(:), allocatable :: msgArray(:)
-    character(:), allocatable :: header
-    character(100) :: buffer
+    !> Error containing the message, the file name and the line number
+    type(TGeneralError) :: error
 
-    write(buffer, '(i0)') line
-    header = "HSD parser error: File '" // trim(file) // "', Line " // trim(buffer) // "."
-    allocate(character(max(len_trim(message), len(header))) :: msgArray(2))
-    msgArray(1) = header
-    msgArray(2) = message
-    call error(msgArray)
+    error = TGeneralError(message="HSD parser error: File '" // trim(file) // "', Line "&
+        & // i2c(line) // "." // newline // message)
 
-  end subroutine parsingError
+  end function parsingError_
 
 
   !> Dumps a HSD tree in a file.
-  subroutine dumpHSD_file(myDoc, file, subnode)
+  subroutine dumpHSD_file(upFrame, myDoc, file, subnode)
+
+    !> Exception frame
+    class(TExceptionFrame), intent(inout) :: upFrame
 
     !> The DOM tree
     type(fnode), pointer :: myDoc
@@ -680,14 +746,16 @@ contains
     type(TFileDescr) :: fd
     integer :: iostat
 
+    @:FEXCEPT_INIT_UP_FRAME(upFrame)
+
     ! Explicitely setting "stream" access to avoid record length issues
     call openFile(fd, file,&
         & options=TOpenOptions(status='replace', action='write', access='stream'), iostat=iostat)
     if (iostat /= 0) then
-      call parsingError("Error in opening file for the HSD output.", file, -1)
+      @:FEXCEPT_RAISE_ERROR(upFrame, TGeneralError(message="Error in opening file '" // trim(file)&
+          & // "' for the HSD output."))
     end if
     call dumpHSD_opened(myDoc, fd%unit, subnode)
-    call closeFile(fd)
 
   end subroutine dumpHSD_file
 
@@ -917,5 +985,62 @@ contains
 
   end subroutine getHSDPath_recursive
 
+
+  !> Destroys the tree (if any) held by the instance.
+  subroutine THsdTree_destruct(this)
+
+    !> Instance
+    class(THsdTree), intent(inout) :: this
+
+    if (associated(this%document)) then
+      call destroyNode(this%document)
+      this%document => null()
+    end if
+
+  end subroutine THsdTree_destruct
+
+
+  !> Hands over the ownership of the tree to a plain fnode pointer.
+  !!
+  !! The instance does not hold any tree afterwards, the caller is responsible for destroying the
+  !! returned document.
+  !!
+  subroutine THsdTree_release(this, document)
+
+    !> Instance
+    class(THsdTree), intent(inout) :: this
+
+    !> Document node of the tree (unassociated, if the instance did not hold any tree)
+    type(fnode), pointer, intent(out) :: document
+
+    document => this%document
+    this%document => null()
+
+  end subroutine THsdTree_release
+
+
+  !> Prevents copying of instances (which would result in multiple owners of the same tree).
+  subroutine THsdTree_assign(lhs, rhs)
+
+    !> Left hand side of the assignment
+    class(THsdTree), intent(inout) :: lhs
+
+    !> Right hand side of the assignment
+    class(THsdTree), intent(in) :: rhs
+
+    error stop "Internal error: THsdTree instances must not be copied"
+
+  end subroutine THsdTree_assign
+
+
+  !> Finalizes the instance by destroying the tree stored in it.
+  subroutine THsdTree_final_(this)
+
+    !> Instance
+    type(THsdTree), intent(inout) :: this
+
+    call this%destruct()
+
+  end subroutine THsdTree_final_
 
 end module dftbp_io_hsdparser

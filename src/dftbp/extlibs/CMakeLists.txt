@@ -8,6 +8,7 @@ set(sources-fpp
   ${curdir}/dftd4refs.F90
   ${curdir}/elpa.F90
   ${curdir}/elsiiface.F90
+  ${curdir}/fexcept.F90
   ${curdir}/lapack.F90
   ${curdir}/lebedev.F90
   ${curdir}/magma.F90

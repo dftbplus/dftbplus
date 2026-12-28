@@ -6,6 +6,7 @@
 !--------------------------------------------------------------------------------------------------!
 
 #:include 'common.fypp'
+#:include 'error.fypp'
 
 !> Program for plotting molecular orbitals as cube files.
 program waveplot
@@ -14,8 +15,11 @@ program waveplot
   use waveplot_molorb, only : getValue
   use dftbp_common_accuracy, only : dp
   use dftbp_common_environment, only : TEnvironment, TEnvironment_init
+  use dftbp_common_exceptions, only : syncReportExc, TException, TOptMpiDownFrame,&
+      & TOptMpiExceptionFrame
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
-  use dftbp_common_globalenv, only : destructGlobalEnv, initGlobalEnv
+  use dftbp_common_globalenv, only : destructGlobalEnv, globalOptMpiComm, initGlobalEnv
+  use dftbp_common_optmpicomm, only : TOptMpiComm
   use dftbp_dftb_periodic, only : getCellTranslations
   use dftbp_io_charmanip, only : i2c
   use dftbp_io_message, only : error, warning
@@ -25,392 +29,421 @@ program waveplot
 #:if WITH_MPI
   use dftbp_extlibs_mpifx, only : MPI_LOR, MPI_SUM, mpifx_allreduceip, mpifx_bcast
 #:endif
-
   implicit none (type, external)
 
-  !> Container of program variables
-  type(TProgramVariables), target :: wp
+  type(TException), allocatable :: exc
+  integer :: stdOut, exitCode
 
-  !> Environment settings
-  type(TEnvironment) :: env
+  call initGlobalEnv(stdOut=stdOut)
+  frameGuard: block
+    type(TOptMpiDownFrame) :: downFrame
+    call runProgram(downFrame, globalOptMpiComm)
+    @:FEXCEPT_OPTMPI_CATCH(downFrame, exc)
+  end block frameGuard
+  call syncReportExc(exc, stdOut, exitCode)
+  call destructGlobalEnv()
+  if (exitCode /= 0) stop exitCode, quiet=.true.
 
-  !> Pointer to real-valued grid
-  real(dp), pointer :: gridValReal(:,:,:)
+contains
 
-  !> Pointer to complex-valued grid
-  complex(dp), pointer :: gridValCmpl(:,:,:)
 
-  !> Arrays holding the volumetric data
-  real(dp), allocatable :: buffer(:,:,:), totChrg(:,:,:), atomicChrg(:,:,:,:), spinUp(:,:,:)
+  !> Driver routine, running within the guarding exception frame
+  subroutine runProgram(upFrame, optComm)
 
-  !> Occupation of orbitals
-  real(dp), allocatable :: orbitalOcc(:,:)
+    !> Exception frame
+    class(TOptMpiExceptionFrame), intent(inout) :: upFrame
 
-  !> Array holding temporary coordinate information
-  real(dp), allocatable :: coords(:,:)
+    !> Wrapped communicator for collective MPI routines (empty without MPI-support)
+    type(TOptMpiComm), intent(in) :: optComm
 
-  !> Array holding temporary species information
-  integer, allocatable :: species(:)
+    !> Container of program variables
+    type(TProgramVariables), target :: wp
 
-  !> Summation of all grid points
-  real(dp) :: sumTotChrg, sumChrg, sumAtomicChrg
+    !> Environment settings
+    type(TEnvironment) :: env
 
-  !> Indices of current level, K-point and spin
-  integer :: levelIndex(3)
+    !> Pointer to real-valued grid
+    real(dp), pointer :: gridValReal(:,:,:)
 
-  !> Onedimensional real-valued list of coordinate arrays
-  type(TListRealR1) :: coordList
+    !> Pointer to complex-valued grid
+    complex(dp), pointer :: gridValCmpl(:,:,:)
 
-  !> Onedimensional integer-valued list of atomic species indices
-  type(TListInt) :: speciesList
+    !> Arrays holding the volumetric data
+    real(dp), allocatable :: buffer(:,:,:), totChrg(:,:,:), atomicChrg(:,:,:,:), spinUp(:,:,:)
 
-  !> Auxiliary variables
-  integer :: i1, i2, i3, ioStat
-  integer :: iCell, iLevel, iKPoint, iSpin, iAtom, iSpecies, iAng, mAng, ind, nBox
-  logical :: tFinished, tPlotLevel, hasIoError
-  character(len=80) :: comments(2), fileName
-  real(dp) :: mDist, dist
-  real(dp) :: cellMiddle(3), boxMiddle(3), frac(3), cubeCorner(3), coord(3), shift(3)
-  real(dp) :: invBoxVecs(3,3), recVecs2p(3,3)
-  real(dp), allocatable :: cellVec(:,:), rCellVec(:,:)
+    !> Occupation of orbitals
+    real(dp), allocatable :: orbitalOcc(:,:)
 
-  call initGlobalEnv()
-  call TEnvironment_init(env)
+    !> Array holding temporary coordinate information
+    real(dp), allocatable :: coords(:,:)
 
-  ! Allocate resources
-  call TProgramVariables_init(wp, env)
+    !> Array holding temporary species information
+    integer, allocatable :: species(:)
 
-  write(env%stdOut, "(/,A,/)") "Starting main program"
+    !> Summation of all grid points
+    real(dp) :: sumTotChrg, sumChrg, sumAtomicChrg
 
-  ! Allocating buffer for general grid, total charge and spin up
-  allocate(buffer(wp%opt%nPoints(1), wp%opt%nPoints(2), wp%opt%nPoints(3)))
-  if (wp%opt%tCalcTotChrg) then
-    allocate(totChrg(wp%opt%nPoints(1), wp%opt%nPoints(2), wp%opt%nPoints(3)), source=0.0_dp)
-    if (wp%opt%tPlotTotSpin) then
-      allocate(spinUp(wp%opt%nPoints(1), wp%opt%nPoints(2), wp%opt%nPoints(3)), source=0.0_dp)
+    !> Indices of current level, K-point and spin
+    integer :: levelIndex(3)
+
+    !> Onedimensional real-valued list of coordinate arrays
+    type(TListRealR1) :: coordList
+
+    !> Onedimensional integer-valued list of atomic species indices
+    type(TListInt) :: speciesList
+
+    !> Auxiliary variables
+    integer :: i1, i2, i3, ioStat
+    integer :: iCell, iLevel, iKPoint, iSpin, iAtom, iSpecies, iAng, mAng, ind, nBox
+    logical :: tFinished, tPlotLevel, hasIoError
+    character(len=80) :: comments(2), fileName
+    real(dp) :: mDist, dist
+    real(dp) :: cellMiddle(3), boxMiddle(3), frac(3), cubeCorner(3), coord(3), shift(3)
+    real(dp) :: invBoxVecs(3,3), recVecs2p(3,3)
+    real(dp), allocatable :: cellVec(:,:), rCellVec(:,:)
+    type(TOptMpiDownFrame) :: downFrame
+
+    @:FEXCEPT_OPTMPI_INIT_UP_FRAME(upFrame, optComm%mpiComm%comm)
+
+    call TEnvironment_init(env)
+    ! Allocate resources
+    call TProgramVariables_init(wp, downFrame, optComm, env)
+    @:FEXCEPT_OPTMPI_SYNC_PROPAGATE(downFrame, upFrame)
+
+    write(env%stdOut, "(/,A,/)") "Starting main program"
+
+    ! Allocating buffer for general grid, total charge and spin up
+    allocate(buffer(wp%opt%nPoints(1), wp%opt%nPoints(2), wp%opt%nPoints(3)))
+    if (wp%opt%tCalcTotChrg) then
+      allocate(totChrg(wp%opt%nPoints(1), wp%opt%nPoints(2), wp%opt%nPoints(3)), source=0.0_dp)
+      if (wp%opt%tPlotTotSpin) then
+        allocate(spinUp(wp%opt%nPoints(1), wp%opt%nPoints(2), wp%opt%nPoints(3)), source=0.0_dp)
+      end if
     end if
-  end if
 
-  write(comments(1), "(A)") "Cube file generated by WAVEPLOT from data created by DFTB+"
+    write(comments(1), "(A)") "Cube file generated by WAVEPLOT from data created by DFTB+"
 
-  ! Repeat boxes if necessary
-  nBox = product(wp%opt%repeatBox)
-  if (nBox > 1) then
-    ! If tFillBox is off, coordinates must be repeated here.
-    ! Otherwise the part for filling with atoms will do that.
-    if (.not. wp%opt%tFillBox) then
-      allocate(coords(3, size(wp%input%geo%coords)))
-      allocate(species(size(wp%input%geo%species)))
-      coords(:,:) = wp%input%geo%coords
-      species(:) = wp%input%geo%species
-      deallocate(wp%input%geo%coords)
-      deallocate(wp%input%geo%species)
-      allocate(wp%input%geo%coords(3, nBox * wp%input%geo%nAtom))
-      allocate(wp%input%geo%species(nBox * wp%input%geo%nAtom))
-      ind = 0
-      do i1 = 0, wp%opt%repeatBox(1) - 1
-        do i2 = 0, wp%opt%repeatBox(2) - 1
-          do i3 = 0, wp%opt%repeatBox(3) - 1
-            shift(:) = matmul(wp%opt%boxVecs, real([i1, i2, i3], dp))
-            do iAtom = 1, wp%input%geo%nAtom
-              wp%input%geo%coords(:,ind+iAtom) = coords(:,iAtom) + shift
+    ! Repeat boxes if necessary
+    nBox = product(wp%opt%repeatBox)
+    if (nBox > 1) then
+      ! If tFillBox is off, coordinates must be repeated here.
+      ! Otherwise the part for filling with atoms will do that.
+      if (.not. wp%opt%tFillBox) then
+        allocate(coords(3, size(wp%input%geo%coords)))
+        allocate(species(size(wp%input%geo%species)))
+        coords(:,:) = wp%input%geo%coords
+        species(:) = wp%input%geo%species
+        deallocate(wp%input%geo%coords)
+        deallocate(wp%input%geo%species)
+        allocate(wp%input%geo%coords(3, nBox * wp%input%geo%nAtom))
+        allocate(wp%input%geo%species(nBox * wp%input%geo%nAtom))
+        ind = 0
+        do i1 = 0, wp%opt%repeatBox(1) - 1
+          do i2 = 0, wp%opt%repeatBox(2) - 1
+            do i3 = 0, wp%opt%repeatBox(3) - 1
+              shift(:) = matmul(wp%opt%boxVecs, real([i1, i2, i3], dp))
+              do iAtom = 1, wp%input%geo%nAtom
+                wp%input%geo%coords(:,ind+iAtom) = coords(:,iAtom) + shift
+              end do
+              wp%input%geo%species(ind+1:ind+wp%input%geo%nAtom) = species
+              ind = ind + wp%input%geo%nAtom
             end do
-            wp%input%geo%species(ind+1:ind+wp%input%geo%nAtom) = species
-            ind = ind + wp%input%geo%nAtom
+          end do
+        end do
+        wp%input%geo%nAtom = nBox * wp%input%geo%nAtom
+      end if
+      do i1 = 1, 3
+        wp%opt%boxVecs(:,i1) = wp%opt%boxVecs(:,i1) * real(wp%opt%repeatBox(i1), dp)
+      end do
+    end if
+
+    write(env%stdOut, "(A)") "Origin"
+    write(env%stdOut, "(2X,3(F0.5,1X))") wp%opt%origin
+    write(env%stdOut, "(A)") "Box"
+    do i1 = 1, 3
+      write(env%stdOut, "(2X,3(F0.5,1X))") wp%opt%boxVecs(:, i1)
+    end do
+    write(env%stdOut, "(A)") "Spatial resolution [1/Bohr]:"
+    write(env%stdOut, "(2X,3(F0.5,1X))") 1.0_dp / norm2(wp%loc%gridVec, dim=1)
+    write(env%stdOut, *)
+
+    ! Create density superposition of the atomic orbitals. Occupation is distributed equally on
+    ! orbitals with the same angular momentum.
+    if (wp%opt%tCalcAtomDens) then
+      allocate(atomicChrg(wp%opt%nPoints(1), wp%opt%nPoints(2), wp%opt%nPoints(3), 1))
+      allocate(orbitalOcc(wp%input%nOrb, 1))
+      if (env%tGlobalLead) then
+        ind = 1
+        do iAtom = 1, wp%input%geo%nAtom
+          iSpecies = wp%input%geo%species(iAtom)
+          do iAng = 1, size(wp%basis%basis(iSpecies)%angMoms)
+            mAng = 2 * wp%basis%basis(iSpecies)%angMoms(iAng) + 1
+            orbitalOcc(ind:ind + mAng - 1,1) = wp%basis%basis(iSpecies)%occupations(iAng)&
+                & / real(mAng, dp)
+            ind = ind + mAng
+          end do
+        end do
+        call getValue(wp%loc%molorb, wp%opt%gridOrigin, wp%loc%gridVec, orbitalOcc, atomicChrg,&
+            & addDensities=.true.)
+        sumAtomicChrg = sum(atomicChrg) * wp%loc%gridVol
+        buffer(:,:,:) = atomicChrg(:,:,:, 1)
+
+        if (wp%opt%tVerbose) then
+          write(env%stdOut, "('Total charge of atomic densities:',F12.6,/)") sumAtomicChrg
+        end if
+        if (wp%opt%tPlotAtomDens) then
+          write(comments(2), 9989) wp%input%identity
+  9989    format('Calc-Id:',I11,', atomdens')
+          fileName = "wp-atomdens.cube"
+          call writeCubeFile(wp%input%geo, wp%aNr%atomicNumbers, wp%loc%gridVec, wp%opt%gridOrigin,&
+              & buffer, fileName, env%stdOut, comments=comments, repeatBox=wp%opt%repeatBox,&
+              & ioStat=ioStat)
+          if (ioStat /= 0) then
+            call error("Error while writing file '" // trim(fileName) // "'.")
+          else
+            write(env%stdOut, "(A)") "File '" // trim(fileName) // "' written"
+          end if
+        end if
+      end if
+    #:if WITH_MPI
+      call mpifx_bcast(env%mpi%globalComm, atomicChrg)
+      call mpifx_bcast(env%mpi%globalComm, sumAtomicChrg)
+    #:endif
+    end if
+
+    if (wp%opt%tVerbose) then
+      write(env%stdOut, "(/,A5,' ',A6,' ',A6,' ',A7,' ',A11,' ',A11)") "Spin", "KPoint", "State",&
+          & "Action", "Norm", "W. Occup."
+    end if
+
+    ! Fold in coordinates
+    if (wp%opt%tFoldCoords) then
+      call invert33(invBoxVecs, wp%opt%boxVecs)
+      call invert33(recVecs2p, wp%input%geo%latVecs)
+      recVecs2p = reshape(recVecs2p, [3, 3], order=[2, 1])
+      call wp%boundaryCond%foldCoordsToCell(wp%input%geo%coords, wp%input%geo%latVecs)
+    end if
+
+    ! Fill the box with atoms
+    if (wp%opt%tFillBox) then
+      ! Shifting plotted region by integer lattice vectors, to have its center as close to the
+      ! center of the lattice unit cell as possible.
+      cellMiddle(:) = 0.5_dp * sum(wp%input%geo%latVecs, dim=2)
+      boxMiddle(:) = wp%opt%origin + 0.5_dp * sum(wp%opt%boxVecs, dim=2)
+      ! Workaround for intel 2021 ICE, replacing matmul(boxMiddle - cellMiddle, recVecs2p)
+      shift(:) = boxMiddle - cellMiddle
+      frac(:) = matmul(shift, recVecs2p)
+      wp%opt%origin(:) = wp%opt%origin - matmul(wp%input%geo%latVecs, real(anint(frac), dp))
+      wp%opt%gridOrigin(:) = wp%opt%gridOrigin - matmul(wp%input%geo%latVecs, real(anint(frac), dp))
+      ! We need all cells around, which could contain atoms in the sphere, drawn from the center of
+      ! the unit cell, containing the entire plotted region
+      mDist = 0.0_dp
+      do i1 = 0, 1
+        do i2 = 0, 1
+          do i3 = 0, 1
+            cubeCorner(:) = wp%opt%origin + matmul(wp%opt%boxVecs, real([i1, i2, i3], dp))
+            dist = norm2(cubeCorner - cellMiddle)
+            mDist = max(dist, mDist)
           end do
         end do
       end do
-      wp%input%geo%nAtom = nBox * wp%input%geo%nAtom
-    end if
-    do i1 = 1, 3
-      wp%opt%boxVecs(:,i1) = wp%opt%boxVecs(:,i1) * real(wp%opt%repeatBox(i1), dp)
-    end do
-  end if
-
-  write(env%stdOut, "(A)") "Origin"
-  write(env%stdOut, "(2X,3(F0.5,1X))") wp%opt%origin
-  write(env%stdOut, "(A)") "Box"
-  do i1 = 1, 3
-    write(env%stdOut, "(2X,3(F0.5,1X))") wp%opt%boxVecs(:, i1)
-  end do
-  write(env%stdOut, "(A)") "Spatial resolution [1/Bohr]:"
-  write(env%stdOut, "(2X,3(F0.5,1X))") 1.0_dp / norm2(wp%loc%gridVec, dim=1)
-  write(env%stdOut, *)
-
-  ! Create density superposition of the atomic orbitals. Occupation is distributed equally on
-  ! orbitals with the same angular momentum.
-  if (wp%opt%tCalcAtomDens) then
-    allocate(atomicChrg(wp%opt%nPoints(1), wp%opt%nPoints(2), wp%opt%nPoints(3), 1))
-    allocate(orbitalOcc(wp%input%nOrb, 1))
-    if (env%tGlobalLead) then
-      ind = 1
-      do iAtom = 1, wp%input%geo%nAtom
-        iSpecies = wp%input%geo%species(iAtom)
-        do iAng = 1, size(wp%basis%basis(iSpecies)%angMoms)
-          mAng = 2 * wp%basis%basis(iSpecies)%angMoms(iAng) + 1
-          orbitalOcc(ind:ind + mAng - 1,1) = wp%basis%basis(iSpecies)%occupations(iAng)&
-              & / real(mAng, dp)
-          ind = ind + mAng
+      call getCellTranslations(cellVec, rCellVec, wp%input%geo%latVecs, recVecs2p, mDist)
+      ! Check all atoms in the shifted cells, if they fall in the plotted region
+      call init(coordList)
+      call init(speciesList)
+      do iCell = 1, size(rCellVec, dim=2)
+        do iAtom = 1, wp%input%geo%nAtom
+          coord(:) = wp%input%geo%coords(:,iAtom) + rCellVec(:,iCell)
+          frac(:) = matmul(invBoxVecs, coord - wp%opt%origin)
+          if (all(frac > -1e-04_dp) .and. all(frac < 1.0_dp + 1e-04_dp)) then
+            call append(coordList, coord)
+            call append(speciesList, wp%input%geo%species(iAtom))
+          end if
         end do
       end do
-      call getValue(wp%loc%molorb, wp%opt%gridOrigin, wp%loc%gridVec, orbitalOcc, atomicChrg,&
-          & addDensities=.true.)
-      sumAtomicChrg = sum(atomicChrg) * wp%loc%gridVol
-      buffer(:,:,:) = atomicChrg(:,:,:, 1)
-
-      if (wp%opt%tVerbose) then
-        write(env%stdOut, "('Total charge of atomic densities:',F12.6,/)") sumAtomicChrg
-      end if
-      if (wp%opt%tPlotAtomDens) then
-        write(comments(2), 9989) wp%input%identity
-9989    format('Calc-Id:',I11,', atomdens')
-        fileName = "wp-atomdens.cube"
-        call writeCubeFile(wp%input%geo, wp%aNr%atomicNumbers, wp%loc%gridVec, wp%opt%gridOrigin,&
-            & buffer, fileName, env%stdOut, comments=comments, repeatBox=wp%opt%repeatBox,&
-            & ioStat=ioStat)
-        if (ioStat /= 0) then
-          call error("Error while writing file '" // trim(fileName) // "'.")
-        else
-          write(env%stdOut, "(A)") "File '" // trim(fileName) // "' written"
-        end if
-      end if
+      deallocate(wp%input%geo%coords)
+      deallocate(wp%input%geo%species)
+      wp%input%geo%nAtom = len(coordList)
+      allocate(wp%input%geo%coords(3, wp%input%geo%nAtom))
+      allocate(wp%input%geo%species(wp%input%geo%nAtom))
+      call asArray(coordList, wp%input%geo%coords)
+      call asArray(speciesList, wp%input%geo%species)
+      deallocate(cellVec)
+      deallocate(rCellVec)
     end if
-  #:if WITH_MPI
-    call mpifx_bcast(env%mpi%globalComm, atomicChrg)
-    call mpifx_bcast(env%mpi%globalComm, sumAtomicChrg)
-  #:endif
-  end if
 
-  if (wp%opt%tVerbose) then
-    write(env%stdOut, "(/,A5,' ',A6,' ',A6,' ',A7,' ',A11,' ',A11)") "Spin", "KPoint", "State",&
-        & "Action", "Norm", "W. Occup."
-  end if
-
-  ! Fold in coordinates
-  if (wp%opt%tFoldCoords) then
-    call invert33(invBoxVecs, wp%opt%boxVecs)
-    call invert33(recVecs2p, wp%input%geo%latVecs)
-    recVecs2p = reshape(recVecs2p, [3, 3], order=[2, 1])
-    call wp%boundaryCond%foldCoordsToCell(wp%input%geo%coords, wp%input%geo%latVecs)
-  end if
-
-  ! Fill the box with atoms
-  if (wp%opt%tFillBox) then
-    ! Shifting plotted region by integer lattice vectors, to have its center as close to the center
-    ! of the lattice unit cell as possible.
-    cellMiddle(:) = 0.5_dp * sum(wp%input%geo%latVecs, dim=2)
-    boxMiddle(:) = wp%opt%origin + 0.5_dp * sum(wp%opt%boxVecs, dim=2)
-    ! Workaround for intel 2021 ICE, replacing matmul(boxMiddle - cellMiddle, recVecs2p)
-    shift(:) = boxMiddle - cellMiddle
-    frac(:) = matmul(shift, recVecs2p)
-    wp%opt%origin(:) = wp%opt%origin - matmul(wp%input%geo%latVecs, real(anint(frac), dp))
-    wp%opt%gridOrigin(:) = wp%opt%gridOrigin - matmul(wp%input%geo%latVecs, real(anint(frac), dp))
-    ! We need all cells around, which could contain atoms in the sphere, drawn from the center of
-    ! the unit cell, containing the entire plotted region
-    mDist = 0.0_dp
-    do i1 = 0, 1
-      do i2 = 0, 1
-        do i3 = 0, 1
-          cubeCorner(:) = wp%opt%origin + matmul(wp%opt%boxVecs, real([i1, i2, i3], dp))
-          dist = norm2(cubeCorner - cellMiddle)
-          mDist = max(dist, mDist)
-        end do
-      end do
-    end do
-    call getCellTranslations(cellVec, rCellVec, wp%input%geo%latVecs, recVecs2p, mDist)
-    ! Check all atoms in the shifted cells, if they fall in the plotted region
-    call init(coordList)
-    call init(speciesList)
-    do iCell = 1, size(rCellVec, dim=2)
-      do iAtom = 1, wp%input%geo%nAtom
-        coord(:) = wp%input%geo%coords(:,iAtom) + rCellVec(:,iCell)
-        frac(:) = matmul(invBoxVecs, coord - wp%opt%origin)
-        if (all(frac > -1e-04_dp) .and. all(frac < 1.0_dp + 1e-04_dp)) then
-          call append(coordList, coord)
-          call append(speciesList, wp%input%geo%species(iAtom))
-        end if
-      end do
-    end do
-    deallocate(wp%input%geo%coords)
-    deallocate(wp%input%geo%species)
-    wp%input%geo%nAtom = len(coordList)
-    allocate(wp%input%geo%coords(3, wp%input%geo%nAtom))
-    allocate(wp%input%geo%species(wp%input%geo%nAtom))
-    call asArray(coordList, wp%input%geo%coords)
-    call asArray(speciesList, wp%input%geo%species)
-    deallocate(cellVec)
-    deallocate(rCellVec)
-  end if
-
-  ! Calculate the molecular orbitals and write them to the disk
-  tFinished = .false.
-  hasIoError = .false.
-  lpStates: do while (.not. tFinished)
-    ! Get the next grid and its parameters
-    if (wp%input%tRealHam) then
-      call next(env, wp%loc%grid, gridValReal, levelIndex, tFinished)
-    else
-      call next(env, wp%loc%grid, gridValCmpl, levelIndex, tFinished)
-    end if
-    iLevel = levelIndex(1)
-    iKPoint = levelIndex(2)
-    iSpin = levelIndex(3)
-
-    ! Build charge if needed for total charge or was explicitely required
-    tPlotLevel = any(wp%opt%plottedSpins == iSpin) &
-        &.and. any(wp%opt%plottedKPoints == iKPoint) .and. any(wp%opt%plottedLevels == iLevel)
-    if (wp%opt%tCalcTotChrg .or. (tPlotLevel .and. (wp%opt%tPlotChrg .or. wp%opt%tPlotChrgDiff)))&
-        & then
+    ! Calculate the molecular orbitals and write them to the disk
+    tFinished = .false.
+    hasIoError = .false.
+    lpStates: do while (.not. tFinished)
+      ! Get the next grid and its parameters
       if (wp%input%tRealHam) then
-        buffer(:,:,:) = gridValReal**2
+        call next(env, wp%loc%grid, gridValReal, levelIndex, tFinished)
       else
-        buffer(:,:,:) = abs(gridValCmpl)**2
+        call next(env, wp%loc%grid, gridValCmpl, levelIndex, tFinished)
       end if
-      if (wp%opt%tCalcTotChrg) then
-        totChrg(:,:,:) = totChrg + wp%input%occupations(iLevel, iKPoint, iSpin) * buffer
-      end if
-      sumChrg = sum(buffer) * wp%loc%gridVol
-      if (wp%opt%tVerbose) then
-        write(env%stdOut, "(I5,I7,I7,A8,F12.6,F12.6)") iSpin, iKPoint, iLevel, "calc", sumChrg,&
-            & wp%input%occupations(iLevel, iKPoint, iSpin)
-      end if
-    end if
+      iLevel = levelIndex(1)
+      iKPoint = levelIndex(2)
+      iSpin = levelIndex(3)
 
-    ! Save spin up density before processing first level for spin down
-    if (wp%opt%tPlotTotSpin .and. (iSpin == 1)) then
-      spinUp(:,:,:) = spinUp + wp%input%occupations(iLevel, iKPoint, iSpin) * buffer
-    end if
-
-    ! Build and dump desired properties of the current level
-    if (tPlotLevel) then
-      if (wp%opt%tPlotChrg) then
-        write(comments(2), 9990) wp%input%identity, iSpin, iKPoint, iLevel
-9990    format('Calc-Id:',I11,', Spin:',I2,', K-Point:',I6,', State:',I6, ', abs2')
-        fileName = "wp-" // i2c(iSpin) // "-" // i2c(iKPoint) // "-" // i2c(iLevel) // "-abs2.cube"
-        call writeCubeFile(wp%input%geo, wp%aNr%atomicNumbers, wp%loc%gridVec, wp%opt%gridOrigin,&
-            & buffer, fileName, env%stdOut, comments=comments, repeatBox=wp%opt%repeatBox,&
-            & ioStat=ioStat)
-        hasIoError = hasIoError .or. ioStat /= 0
-        if (ioStat == 0) write(env%stdOut, "(A)") "File '" // trim(fileName) // "' written"
-      end if
-
-      if (wp%opt%tPlotChrgDiff) then
-        buffer(:,:,:) = buffer - (sumChrg / sumAtomicChrg) * atomicChrg(:,:,:,1)
-        write(comments(2), 9995) wp%input%identity, iSpin, iKPoint, iLevel
-9995    format('Calc-Id:',I11,', Spin:',I2,', K-Point:',I6,', State:',I6, ', abs2diff')
-        fileName = "wp-" // i2c(iSpin) // "-" // i2c(iKPoint) // "-" // i2c(iLevel) //&
-            & "-abs2diff.cube"
-        call writeCubeFile(wp%input%geo, wp%aNr%atomicNumbers, wp%loc%gridVec, wp%opt%gridOrigin,&
-            & buffer, fileName, env%stdOut, comments=comments, repeatBox=wp%opt%repeatBox,&
-            & ioStat=ioStat)
-        hasIoError = hasIoError .or. ioStat /= 0
-        if (ioStat == 0) write(env%stdOut, "(A)") "File '" // trim(fileName) // "' written"
-      end if
-
-      if (wp%opt%tPlotReal) then
+      ! Build charge if needed for total charge or was explicitely required
+      tPlotLevel = any(wp%opt%plottedSpins == iSpin) &
+          &.and. any(wp%opt%plottedKPoints == iKPoint) .and. any(wp%opt%plottedLevels == iLevel)
+      if (wp%opt%tCalcTotChrg .or. (tPlotLevel .and. (wp%opt%tPlotChrg .or. wp%opt%tPlotChrgDiff)))&
+          & then
         if (wp%input%tRealHam) then
-          buffer(:,:,:) = gridValReal
+          buffer(:,:,:) = gridValReal**2
         else
-          buffer(:,:,:) = real(gridValCmpl, dp)
+          buffer(:,:,:) = abs(gridValCmpl)**2
         end if
-        write(comments(2), 9991) wp%input%identity, iSpin, iKPoint, iLevel
-9991    format('Calc-Id:',I11,', Spin:',I2,', K-Point:',I6,', State:',I6, ', real')
-        fileName = "wp-" // i2c(iSpin) // "-" // i2c(iKPoint) // "-" // i2c(iLevel) // "-real.cube"
-        call writeCubeFile(wp%input%geo, wp%aNr%atomicNumbers, wp%loc%gridVec, wp%opt%gridOrigin,&
-            & buffer, fileName, env%stdOut, comments=comments, repeatBox=wp%opt%repeatBox,&
-            & ioStat=ioStat)
-        hasIoError = hasIoError .or. ioStat /= 0
-        if (ioStat == 0) write(env%stdOut, "(A)") "File '" // trim(fileName) // "' written"
+        if (wp%opt%tCalcTotChrg) then
+          totChrg(:,:,:) = totChrg + wp%input%occupations(iLevel, iKPoint, iSpin) * buffer
+        end if
+        sumChrg = sum(buffer) * wp%loc%gridVol
+        if (wp%opt%tVerbose) then
+          write(env%stdOut, "(I5,I7,I7,A8,F12.6,F12.6)") iSpin, iKPoint, iLevel, "calc", sumChrg,&
+              & wp%input%occupations(iLevel, iKPoint, iSpin)
+        end if
       end if
 
-      if (wp%opt%tPlotImag) then
-        buffer(:,:,:) = aimag(gridValCmpl)
-        write(comments(2), 9992) wp%input%identity, iSpin, iKPoint, iLevel
-9992    format('Calc-Id:',I11,', Spin:',I2,', K-Point:',I6,', State:',I6, ', imag')
-        fileName = "wp-" // i2c(iSpin) // "-" // i2c(iKPoint) // "-" // i2c(iLevel) // "-imag.cube"
-        call writeCubeFile(wp%input%geo, wp%aNr%atomicNumbers, wp%loc%gridVec, wp%opt%gridOrigin,&
-            & buffer, fileName, env%stdOut, comments=comments, repeatBox=wp%opt%repeatBox,&
-            & ioStat=ioStat)
-        hasIoError = hasIoError .or. ioStat /= 0
-        if (ioStat == 0) write(env%stdOut, "(A)") "File '" // trim(fileName) // "' written"
+      ! Save spin up density before processing first level for spin down
+      if (wp%opt%tPlotTotSpin .and. (iSpin == 1)) then
+        spinUp(:,:,:) = spinUp + wp%input%occupations(iLevel, iKPoint, iSpin) * buffer
       end if
-    end if
-  end do lpStates
 
-#:if WITH_MPI
-  call mpifx_allreduceip(env%mpi%globalComm, hasIoError, MPI_LOR)
-#:endif
+      ! Build and dump desired properties of the current level
+      if (tPlotLevel) then
+        if (wp%opt%tPlotChrg) then
+          write(comments(2), 9990) wp%input%identity, iSpin, iKPoint, iLevel
+  9990    format('Calc-Id:',I11,', Spin:',I2,', K-Point:',I6,', State:',I6, ', abs2')
+          fileName = "wp-" // i2c(iSpin) // "-" // i2c(iKPoint) // "-" // i2c(iLevel)&
+              & // "-abs2.cube"
+          call writeCubeFile(wp%input%geo, wp%aNr%atomicNumbers, wp%loc%gridVec, wp%opt%gridOrigin,&
+              & buffer, fileName, env%stdOut, comments=comments, repeatBox=wp%opt%repeatBox,&
+              & ioStat=ioStat)
+          hasIoError = hasIoError .or. ioStat /= 0
+          if (ioStat == 0) write(env%stdOut, "(A)") "File '" // trim(fileName) // "' written"
+        end if
 
-  if (env%tGlobalLead .and. hasIoError) then
-    call error("At least one of the processes encountered an I/O error.")
-  end if
+        if (wp%opt%tPlotChrgDiff) then
+          buffer(:,:,:) = buffer - (sumChrg / sumAtomicChrg) * atomicChrg(:,:,:,1)
+          write(comments(2), 9995) wp%input%identity, iSpin, iKPoint, iLevel
+  9995    format('Calc-Id:',I11,', Spin:',I2,', K-Point:',I6,', State:',I6, ', abs2diff')
+          fileName = "wp-" // i2c(iSpin) // "-" // i2c(iKPoint) // "-" // i2c(iLevel) //&
+              & "-abs2diff.cube"
+          call writeCubeFile(wp%input%geo, wp%aNr%atomicNumbers, wp%loc%gridVec, wp%opt%gridOrigin,&
+              & buffer, fileName, env%stdOut, comments=comments, repeatBox=wp%opt%repeatBox,&
+              & ioStat=ioStat)
+          hasIoError = hasIoError .or. ioStat /= 0
+          if (ioStat == 0) write(env%stdOut, "(A)") "File '" // trim(fileName) // "' written"
+        end if
 
-  ! Dump total charge, if required
-  if (wp%opt%tCalcTotChrg) then
+        if (wp%opt%tPlotReal) then
+          if (wp%input%tRealHam) then
+            buffer(:,:,:) = gridValReal
+          else
+            buffer(:,:,:) = real(gridValCmpl, dp)
+          end if
+          write(comments(2), 9991) wp%input%identity, iSpin, iKPoint, iLevel
+  9991    format('Calc-Id:',I11,', Spin:',I2,', K-Point:',I6,', State:',I6, ', real')
+          fileName = "wp-" // i2c(iSpin) // "-" // i2c(iKPoint) // "-" // i2c(iLevel)&
+              & // "-real.cube"
+          call writeCubeFile(wp%input%geo, wp%aNr%atomicNumbers, wp%loc%gridVec, wp%opt%gridOrigin,&
+              & buffer, fileName, env%stdOut, comments=comments, repeatBox=wp%opt%repeatBox,&
+              & ioStat=ioStat)
+          hasIoError = hasIoError .or. ioStat /= 0
+          if (ioStat == 0) write(env%stdOut, "(A)") "File '" // trim(fileName) // "' written"
+        end if
+
+        if (wp%opt%tPlotImag) then
+          buffer(:,:,:) = aimag(gridValCmpl)
+          write(comments(2), 9992) wp%input%identity, iSpin, iKPoint, iLevel
+  9992    format('Calc-Id:',I11,', Spin:',I2,', K-Point:',I6,', State:',I6, ', imag')
+          fileName = "wp-" // i2c(iSpin) // "-" // i2c(iKPoint) // "-" // i2c(iLevel)&
+              & // "-imag.cube"
+          call writeCubeFile(wp%input%geo, wp%aNr%atomicNumbers, wp%loc%gridVec, wp%opt%gridOrigin,&
+              & buffer, fileName, env%stdOut, comments=comments, repeatBox=wp%opt%repeatBox,&
+              & ioStat=ioStat)
+          hasIoError = hasIoError .or. ioStat /= 0
+          if (ioStat == 0) write(env%stdOut, "(A)") "File '" // trim(fileName) // "' written"
+        end if
+      end if
+    end do lpStates
+
   #:if WITH_MPI
-    call mpifx_allreduceip(env%mpi%globalComm, totChrg, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%globalComm, hasIoError, MPI_LOR)
   #:endif
-    sumTotChrg = sum(totChrg) * wp%loc%gridVol
-  end if
-  if (env%tGlobalLead .and. wp%opt%tPlotTotChrg) then
-    write(comments(2), 9993) wp%input%identity
-9993 format('Calc-Id:',I11,', abs2')
-    fileName = "wp-abs2.cube"
-    call writeCubeFile(wp%input%geo, wp%aNr%atomicNumbers, wp%loc%gridVec, wp%opt%gridOrigin,&
-        & totChrg, fileName, env%stdOut, comments=comments, repeatBox=wp%opt%repeatBox,&
-        & ioStat=ioStat)
-    if (ioStat /= 0) then
-      call error("Error while writing file '" // trim(fileName) // "'.")
-    else
-      write(env%stdOut, "(A)") "File '" // trim(fileName) // "' written"
+
+    if (env%tGlobalLead .and. hasIoError) then
+      call error("At least one of the processes encountered an I/O error.")
     end if
-    if (wp%opt%tVerbose) then
-      write(env%stdOut, "(/,'Total charge:',F12.6,/)") sumTotChrg
+
+    ! Dump total charge, if required
+    if (wp%opt%tCalcTotChrg) then
+    #:if WITH_MPI
+      call mpifx_allreduceip(env%mpi%globalComm, totChrg, MPI_SUM)
+    #:endif
+      sumTotChrg = sum(totChrg) * wp%loc%gridVol
     end if
-  end if
-
-  ! Dump total charge difference
-  if (env%tGlobalLead .and. wp%opt%tPlotTotDiff) then
-    buffer(:,:,:) = totChrg - (sumTotChrg / sumAtomicChrg) * atomicChrg(:,:,:,1)
-    write(comments(2), 9994) wp%input%identity
-9994 format('Calc-Id:',I11,', abs2diff')
-    fileName = 'wp-abs2diff.cube'
-    call writeCubeFile(wp%input%geo, wp%aNr%atomicNumbers, wp%loc%gridVec, wp%opt%gridOrigin,&
-        & buffer, fileName, env%stdOut, comments=comments, repeatBox=wp%opt%repeatBox,&
-        & ioStat=ioStat)
-    if (ioStat /= 0) then
-      call error("Error while writing file '" // trim(fileName) // "'.")
-    else
-      write(env%stdOut, "(A)") "File '" // trim(fileName) // "' written"
+    if (env%tGlobalLead .and. wp%opt%tPlotTotChrg) then
+      write(comments(2), 9993) wp%input%identity
+  9993 format('Calc-Id:',I11,', abs2')
+      fileName = "wp-abs2.cube"
+      call writeCubeFile(wp%input%geo, wp%aNr%atomicNumbers, wp%loc%gridVec, wp%opt%gridOrigin,&
+          & totChrg, fileName, env%stdOut, comments=comments, repeatBox=wp%opt%repeatBox,&
+          & ioStat=ioStat)
+      if (ioStat /= 0) then
+        call error("Error while writing file '" // trim(fileName) // "'.")
+      else
+        write(env%stdOut, "(A)") "File '" // trim(fileName) // "' written"
+      end if
+      if (wp%opt%tVerbose) then
+        write(env%stdOut, "(/,'Total charge:',F12.6,/)") sumTotChrg
+      end if
     end if
-  end if
 
-#:if WITH_MPI
-  ! Collect spin polarisation
-  if (wp%opt%tPlotTotSpin) then
-    call mpifx_allreduceip(env%mpi%globalComm, spinUp, MPI_SUM)
-  end if
-#:endif
-
-  if (env%tGlobalLead .and. wp%opt%tPlotTotSpin) then
-    buffer(:,:,:) = 2.0_dp * spinUp - totChrg
-    write(comments(2), 9996) wp%input%identity
-9996 format('Calc-Id:',I11,', spinpol')
-    fileName = 'wp-spinpol.cube'
-    call writeCubeFile(wp%input%geo, wp%aNr%atomicNumbers, wp%loc%gridVec, wp%opt%gridOrigin,&
-        & buffer, fileName, env%stdOut, comments=comments, repeatBox=wp%opt%repeatBox,&
-        & ioStat=ioStat)
-    if (ioStat /= 0) then
-      call error("Error while writing file '" // trim(fileName) // "'.")
-    else
-      write(env%stdOut, "(A)") "File '" // trim(fileName) // "' written"
+    ! Dump total charge difference
+    if (env%tGlobalLead .and. wp%opt%tPlotTotDiff) then
+      buffer(:,:,:) = totChrg - (sumTotChrg / sumAtomicChrg) * atomicChrg(:,:,:,1)
+      write(comments(2), 9994) wp%input%identity
+  9994 format('Calc-Id:',I11,', abs2diff')
+      fileName = 'wp-abs2diff.cube'
+      call writeCubeFile(wp%input%geo, wp%aNr%atomicNumbers, wp%loc%gridVec, wp%opt%gridOrigin,&
+          & buffer, fileName, env%stdOut, comments=comments, repeatBox=wp%opt%repeatBox,&
+          & ioStat=ioStat)
+      if (ioStat /= 0) then
+        call error("Error while writing file '" // trim(fileName) // "'.")
+      else
+        write(env%stdOut, "(A)") "File '" // trim(fileName) // "' written"
+      end if
     end if
-  end if
 
-  call env%destruct()
-  call destructGlobalEnv()
+  #:if WITH_MPI
+    ! Collect spin polarisation
+    if (wp%opt%tPlotTotSpin) then
+      call mpifx_allreduceip(env%mpi%globalComm, spinUp, MPI_SUM)
+    end if
+  #:endif
 
-contains
+    if (env%tGlobalLead .and. wp%opt%tPlotTotSpin) then
+      buffer(:,:,:) = 2.0_dp * spinUp - totChrg
+      write(comments(2), 9996) wp%input%identity
+  9996 format('Calc-Id:',I11,', spinpol')
+      fileName = 'wp-spinpol.cube'
+      call writeCubeFile(wp%input%geo, wp%aNr%atomicNumbers, wp%loc%gridVec, wp%opt%gridOrigin,&
+          & buffer, fileName, env%stdOut, comments=comments, repeatBox=wp%opt%repeatBox,&
+          & ioStat=ioStat)
+      if (ioStat /= 0) then
+        call error("Error while writing file '" // trim(fileName) // "'.")
+      else
+        write(env%stdOut, "(A)") "File '" // trim(fileName) // "' written"
+      end if
+    end if
+
+    call env%destruct()
+
+  end subroutine runProgram
+
 
   !> Writes a 3D function as cube file.
   subroutine writeCubeFile(geo, atomicNumbers, gridVecs, origin, gridVal, fileName, output,&

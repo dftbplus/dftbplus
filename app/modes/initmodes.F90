@@ -6,10 +6,12 @@
 !--------------------------------------------------------------------------------------------------!
 
 #:include 'common.fypp'
+#:include 'error.fypp'
 
 !> Contains the routines for initialising modes.
 module modes_initmodes
   use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_exceptions, only : TDownFrame, TExceptionFrame
   use dftbp_common_accuracy, only : dp, lc
   use dftbp_common_atomicmass, only : getAtomicMass
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
@@ -19,11 +21,11 @@ module modes_initmodes
 #:endif
   use dftbp_common_release, only : releaseYear
   use dftbp_common_unitconversion, only : massUnits
-  use dftbp_extlibs_xmlf90, only : char, destroyNode, destroyNodeList, fnode, fNodeList, getItem1,&
+  use dftbp_extlibs_xmlf90, only : char, destroyNodeList, fnode, fNodeList, getItem1,&
       & getLength, getNodeName, string, textNodeName
   use dftbp_io_charmanip, only : i2c, newline, tolower, unquote
   use dftbp_io_formatout, only : printDftbHeader
-  use dftbp_io_hsdparser, only : dumpHSD, parseHSD
+  use dftbp_io_hsdparser, only : dumpHSD, parseHSD, THsdTree
   use dftbp_io_hsdutils, only : detailedError, detailedWarning, getChild, getChildren,&
       & getChildValue, getSelectedAtomIndices, getSelectedIndices
   use dftbp_io_hsdutils2, only : convertUnitHsd, getNodeName2, setUnprocessed, warnUnprocessedNodes
@@ -145,13 +147,17 @@ contains
 
 
   !> Initialise program variables
-  subroutine initProgramVariables(env)
+  subroutine initProgramVariables(upFrame, env)
+
+    !> Exception frame
+    class(TExceptionFrame), intent(inout) :: upFrame
 
     !> Environment
     type(TEnvironment), intent(in) :: env
 
     type(TOldSKData) :: skData
-    type(fnode), pointer :: root, node, tmp, hsdTree
+    type(fnode), pointer :: root, node, tmp
+    type(THsdTree) :: hsdTree
     type(fnode), pointer :: value, child, child2
     type(TListRealR1) :: realBufferList
     type(TListReal) :: realBuffer
@@ -168,13 +174,17 @@ contains
     character(len=:), allocatable :: strOut, strJoin, hessianFile
     type(TFileDescr) :: file
     integer :: iErr
+    type(TDownFrame) :: downFrame
+
+    @:FEXCEPT_INIT_UP_FRAME(upFrame)
 
     !! Write header
     call printDftbHeader(env%stdOut, '(MODES '// version //')', releaseYear)
 
     !! Read in input file as HSD
-    call parseHSD(rootTag, hsdInput, hsdTree)
-    call getChild(hsdTree, rootTag, root)
+    call parseHSD(downFrame, rootTag, hsdInput, hsdTree)
+    @:FEXCEPT_PROPAGATE(downFrame, upFrame)
+    call getChild(hsdTree%document, rootTag, root)
 
     write(env%stdOut, "(A)") "Interpreting input file '" // hsdInput // "'"
     write(env%stdOut, "(A)") repeat("-", 80)
@@ -396,12 +406,12 @@ contains
 
     !! Finish parsing, dump parsed and processed input
     if (tWriteHSD) then
-      call dumpHSD(hsdTree, hsdParsedInput)
+      call dumpHSD(downFrame, hsdTree%document, hsdParsedInput)
+      @:FEXCEPT_PROPAGATE(downFrame, upFrame)
       write(env%stdOut, "(A)") "Processed input written as HSD to '" // hsdParsedInput // "'"
     end if
     write(env%stdOut, "(A)") repeat("-", 80)
     write(env%stdOut, *)
-    call destroyNode(hsdTree)
 
   end subroutine initProgramVariables
 

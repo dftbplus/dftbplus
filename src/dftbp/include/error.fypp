@@ -9,6 +9,8 @@
 #:if not defined("_ERROR_FYPP_")
 #:set _ERROR_FYPP_
 
+#:include "common.fypp"
+
 
 #!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 #! Error string handling wrappers for returns from routines
@@ -104,6 +106,12 @@
   end if
 #:enddef PROPAGATE_ERROR
 
+#! Exception handling macros of FExcept (serial frames: FEXCEPT_*, frames in code with optional MPI
+#! parallelism: FEXCEPT_OPTMPI_*, MPI-only frames: FEXCEPT_MPI_*)
+#:include "fexcept_optmpi.fypp"
+#:if WITH_MPI
+#:include "fexcept_mpi.fypp"
+#:endif
 
 #:endif
 #:endmute

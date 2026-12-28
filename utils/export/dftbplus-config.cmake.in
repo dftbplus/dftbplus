@@ -46,6 +46,10 @@ if(NOT TARGET DftbPlus::DftbPlus)
     find_dependency(CustomLapack)
   endif()
 
+  if(NOT TARGET FExcept::fexcept)
+    find_dependency(FExcept)
+  endif()
+
   if(DftbPlus_WITH_MPI)
     if(NOT TARGET ScalapackFx::ScalapackFx)
       find_dependency(ScalapackFx)

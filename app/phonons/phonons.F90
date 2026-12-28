@@ -6,6 +6,7 @@
 !--------------------------------------------------------------------------------------------------!
 
 #:include 'common.fypp'
+#:include 'error.fypp'
 
 program phonons
   use phonons_initphonons, only : atomicMasses, autotestTag, destructProgramVariables, dynMatrix,&
@@ -17,84 +18,115 @@ program phonons
   use dftbp_common_accuracy, only : dp, lc
   use dftbp_common_constants, only : Bohr__AA, Hartree__cm, Hartree__eV, Hartree__J, hbar, pi
   use dftbp_common_environment, only : TEnvironment, TEnvironment_init
+  use dftbp_common_exceptions, only : syncReportExc, TException, TOptMpiDownFrame,&
+      & TOptMpiExceptionFrame
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
-  use dftbp_common_globalenv, only : destructGlobalEnv, initGlobalEnv, tIOProc
+  use dftbp_common_globalenv, only : destructGlobalEnv, globalOptMpiComm, initGlobalEnv, tIOProc
+  use dftbp_common_optmpicomm, only : TOptMpiComm
   use dftbp_io_message, only : error
   use dftbp_io_taggedoutput, only : TTaggedWriter, TTaggedWriter_init
   use dftbp_math_eigensolver, only : heev
   use dftbp_math_simplealgebra, only : invert33
   implicit none (type, external)
 
-  type(TEnvironment) :: env
-  logical :: tInitialized
-  real(dp), allocatable :: tunnTot(:,:), ldosTot(:,:), conductance(:,:)
-  real(dp), allocatable :: currLead(:)
-  logical :: twriteLDOS
-  logical :: twriteTunn
-  type (TTaggedWriter) :: taggedWriter
-  integer :: nProcs
+  type(TException), allocatable :: exc
+  integer :: stdOut, exitCode
 
-  call initGlobalEnv()
-  call TEnvironment_init(env)
-  call printHeader(env%stdOut)
-  call initProgramVariables(env)
-  call TTaggedWriter_init(taggedWriter)
-
-  nProcs = 1
-  write(env%stdOut,*)'Computing environment'
-#:if WITH_MPI
-  write(*,*)env%mpi%globalComm%rank, env%mpi%globalComm%size, tIOProc, env%mpi%globalComm%lead
-  nProcs = env%mpi%globalComm%size
-#:else
-  write(env%stdOut,*)'Not compiled with MPI enabled'
-#:endif
-
-  if (tCompModes) then
-    if (nProcs > 1) then
-      call error("Mode calculation is not parallel yet. Run just on 1 node")
-      call destructProgramVariables(env%stdOut)
-    end if
-    call ComputeModes(env%stdOut)
-  end if
-
-  if (tPhonDispersion) then
-    if (nProcs > 1) then
-      call error("Phonon dispersion is not parallel yet. Run just on 1 node")
-      call destructProgramVariables(env%stdOut)
-    end if
-    call PhononDispersion(env%stdOut, taggedWriter)
-  end if
-
-  if (tTransport) then
-    twriteTunn = .true.
-    twriteLDOS = .true.
-    call negf_init(env, transpar, tundos, tInitialized)
-    call init_tun_proj(selTypeModes, geo%nAtom)
-
-    if (.not. tInitialized) then
-      call error("libnegf not initialized")
-    end if
-
-    call negf_init_str(env%stdOut, geo%nAtom, transpar, neighbourList%iNeighbour, nNeighbour,&
-        & img2CentCell)
-
-    call calc_phonon_current(env, dynMatrix, tunnTot, ldosTot, currLead, conductance, &
-        & twriteTunn, twriteLDOS)
-
-    if (tWriteTagged) then
-      call writeTaggedOut(taggedWriter, tunnTot, ldosTot, conductance)
-    end if
-
-  end if
-
-  call destructProgramVariables(env%stdOut)
-  write(env%stdOut, "(A)") "Program completed successfully"
-  
-  call env%destruct()
+  call initGlobalEnv(stdOut=stdOut)
+  frameGuard: block
+    type(TOptMpiDownFrame) :: downFrame
+    call runProgram(downFrame, globalOptMpiComm)
+    @:FEXCEPT_OPTMPI_CATCH(downFrame, exc)
+  end block frameGuard
+  call syncReportExc(exc, stdOut, exitCode)
   call destructGlobalEnv()
-
+  if (exitCode /= 0) stop exitCode, quiet=.true.
 
 contains
+
+
+  !> Driver routine, running within the guarding exception frame
+  subroutine runProgram(upFrame, optComm)
+
+    !> Exception frame
+    class(TOptMpiExceptionFrame), intent(inout) :: upFrame
+
+    !> Wrapped communicator for collective MPI routines (empty without MPI-support)
+    type(TOptMpiComm), intent(in) :: optComm
+
+    type(TEnvironment) :: env
+    logical :: tInitialized
+    real(dp), allocatable :: tunnTot(:,:), ldosTot(:,:), conductance(:,:)
+    real(dp), allocatable :: currLead(:)
+    logical :: twriteLDOS
+    logical :: twriteTunn
+    type (TTaggedWriter) :: taggedWriter
+    integer :: nProcs
+    type(TOptMpiDownFrame) :: downFrame
+
+    @:FEXCEPT_OPTMPI_INIT_UP_FRAME(upFrame, optComm%mpiComm%comm)
+
+    call TEnvironment_init(env)
+    call printHeader(env%stdOut)
+    call initProgramVariables(downFrame, optComm, env)
+    @:FEXCEPT_OPTMPI_SYNC_PROPAGATE(downFrame, upFrame)
+    call TTaggedWriter_init(taggedWriter)
+
+    nProcs = 1
+    write(env%stdOut,*)'Computing environment'
+  #:if WITH_MPI
+    write(*,*)env%mpi%globalComm%rank, env%mpi%globalComm%size, tIOProc, env%mpi%globalComm%lead
+    nProcs = env%mpi%globalComm%size
+  #:else
+    write(env%stdOut,*)'Not compiled with MPI enabled'
+  #:endif
+
+    if (tCompModes) then
+      if (nProcs > 1) then
+        call error("Mode calculation is not parallel yet. Run just on 1 node")
+        call destructProgramVariables(env%stdOut)
+      end if
+      call ComputeModes(env%stdOut)
+    end if
+
+    if (tPhonDispersion) then
+      if (nProcs > 1) then
+        call error("Phonon dispersion is not parallel yet. Run just on 1 node")
+        call destructProgramVariables(env%stdOut)
+      end if
+      call PhononDispersion(env%stdOut, taggedWriter)
+    end if
+
+    if (tTransport) then
+      twriteTunn = .true.
+      twriteLDOS = .true.
+      call negf_init(env, transpar, tundos, tInitialized)
+      call init_tun_proj(selTypeModes, geo%nAtom)
+
+      if (.not. tInitialized) then
+        call error("libnegf not initialized")
+      end if
+
+      call negf_init_str(env%stdOut, geo%nAtom, transpar, neighbourList%iNeighbour, nNeighbour,&
+          & img2CentCell)
+
+      call calc_phonon_current(env, dynMatrix, tunnTot, ldosTot, currLead, conductance, &
+          & twriteTunn, twriteLDOS)
+
+      if (tWriteTagged) then
+        call writeTaggedOut(taggedWriter, tunnTot, ldosTot, conductance)
+      end if
+
+    end if
+
+    call destructProgramVariables(env%stdOut)
+    write(env%stdOut, "(A)") "Program completed successfully"
+  
+
+    call env%destruct()
+
+  end subroutine runProgram
+
 
   subroutine printHeader(output)
 
