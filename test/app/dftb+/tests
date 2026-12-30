@@ -607,6 +607,7 @@ scc/SiC64+V_dynforce                   #? (MPI_PROCS <= 4 and MPI_PROCS % 2 == 0
 
 transport/CH4                          #? WITH_TRANSPORT and MPI_PROCS <= 4
 transport/GaAs                         #? WITH_TRANSPORT and MPI_PROCS <= 4
+transport/GaAs_soc                     #? WITH_TRANSPORT and MPI_PROCS <= 4
 transport/CH4-poisson                  #? WITH_TRANSPORT and MPI_PROCS <= 4
 poisson/CH4-poisson                    #? WITH_POISSON and MPI_PROCS <= 4
 poisson/CH4-selShell                   #? WITH_POISSON and not WITH_MPI
@@ -638,6 +639,7 @@ transport/SiH-chain_semiInf            #? WITH_TRANSPORT and MPI_PROCS <= 2 and 
 transport/local-curr                   #? WITH_TRANSPORT and MPI_PROCS <= 4 and LONG_TEST
 transport/polyacetylene_semiInf        #? WITH_TRANSPORT and MPI_PROCS <= 4
 transport/H-sheet_end                  #? WITH_TRANSPORT and MPI_PROCS <= 4
+transport/Fe2_dualLS                   #? MPI_PROCS <= 2
 
 pp-RPA/ethene                          #? not WITH_MPI
 pp-RPA/benzene_TammDancoff             #? not WITH_MPI

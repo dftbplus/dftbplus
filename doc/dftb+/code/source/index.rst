@@ -12,6 +12,7 @@ Welcome to DFTB+ code design's documentation!
 
    buildsystem.rst
    fortranpatterns.rst
+   datastructures.rst
    testing.rst
    
 
