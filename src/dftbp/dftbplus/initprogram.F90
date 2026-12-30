@@ -2156,7 +2156,7 @@ contains
   #:if WITH_TRANSPORT
     ! Check for incompatible options if this is a transport calculation
     if (this%transpar%nCont > 0 .or. this%isAContactCalc) then
-      if (this%nSpin > 2 .and. .not.this%tDualSpinOrbit) then
+      if (this%tSpinOrbit .and. .not.this%tDualSpinOrbit) then
         call error("non-collinear transport calculations only work with dual SOC")
       end if
       if (this%tExtChrg) then
