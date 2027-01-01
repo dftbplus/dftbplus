@@ -7284,6 +7284,14 @@ contains
     end do
 
     extendedGeometryNeighbourList%nAtom0 = nAtom + sum(nExtraContAtoms)
+    deallocate(extendedGeometryNeighbourList%neighbourList%nNeighbour)
+    allocate(extendedGeometryNeighbourList%neighbourList%nNeighbour(&
+        & extendedGeometryNeighbourList%nAtom0), source=0)
+    !deallocate(extendedGeometryNeighbourList%neighbourList%iNeighbour)
+    !allocate(extendedGeometryNeighbourList%neighbourList%iNeighbour(&
+    !    & 0, extendedGeometryNeighbourList%nAtom0), source=0)
+    !extendedGeometryNeighbourList%iCellVec(:) = 1
+
     allocate(extendedGeometryNeighbourList%coord0(3, extendedGeometryNeighbourList%nAtom0),&
         & source=0.0_dp)
     allocate(extendedGeometryNeighbourList%Species0(extendedGeometryNeighbourList%nAtom0), source=0)
@@ -7292,7 +7300,7 @@ contains
     extendedGeometryNeighbourList%Species0(:nAtom) = species0
 
     ! Store extra atoms on ends of contacts
-    iStructOffSet = nAtom
+    iStructOffSet = nAtom + 1
     do iCont = 1, transpar%ncont
       iStart = transpar%contacts(iCont)%idxrange(1)
       iEnd = transpar%contacts(iCont)%idxrange(2)
@@ -7301,15 +7309,15 @@ contains
       ! Vector pointing into contact, away from device:
       contactVector(:) = coord0(:,iStart2) - coord0(:,iStart)
       do iRepeat = 1, nRepeat(iCont)
-        extendedGeometryNeighbourList%Species0(iStructOffSet+1:iStructOffSet+nContAt) =&
+        extendedGeometryNeighbourList%Species0(iStructOffSet:iStructOffSet+nContAt-1) =&
             & species0(transpar%contacts(iCont)%idxrange(1):transpar%contacts(iCont)%idxrange(1)&
             & + nContAt-1)
-        extendedGeometryNeighbourList%coord0(:, iStructOffSet+1:iStructOffSet+nContAt) =&
+        extendedGeometryNeighbourList%coord0(:, iStructOffSet:iStructOffSet+nContAt-1) =&
             & coord0(:,transpar%contacts(iCont)%idxrange(1):transpar%contacts(iCont)%idxrange(1)&
             & + nContAt-1)
-        do iAt = iStructOffSet+1, iStructOffSet+nContAt
+        do iAt = iStructOffSet, iStructOffSet+nContAt - 1
           extendedGeometryNeighbourList%coord0(:, iAt) =&
-              & extendedGeometryNeighbourList%coord0(:, iAt) + real(iRepeat,dp) * contactVector
+              & extendedGeometryNeighbourList%coord0(:, iAt) + real(iRepeat+1,dp) * contactVector
         end do
         iStructOffSet = iStructOffSet + nContAt
       end do

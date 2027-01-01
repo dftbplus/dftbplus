@@ -2642,8 +2642,9 @@ contains
       call updateNeighbourListAndSpecies(env, extendedGeometryNeighbourList%coord,&
           & extendedGeometryNeighbourList%species, extendedGeometryNeighbourList%img2CentCell,&
           & extendedGeometryNeighbourList%iCellVec, extendedGeometryNeighbourList%neighbourList,&
-          & extendedGeometryNeighbourList%nAllAtom, coord0Fold, species0,&
-          & extendedGeometryNeighbourList%cutOff, rCellVec, errStatus)
+          & extendedGeometryNeighbourList%nAllAtom, extendedGeometryNeighbourList%coord0,&
+          & extendedGeometryNeighbourList%species0, extendedGeometryNeighbourList%cutOff,&
+          & rCellVec(:,:1), errStatus)
       @:PROPAGATE_ERROR(errStatus)
     end if
 

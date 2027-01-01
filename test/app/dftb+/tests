@@ -638,6 +638,7 @@ transport/SiH-chain_semiInf            #? WITH_TRANSPORT and MPI_PROCS <= 2 and 
 transport/local-curr                   #? WITH_TRANSPORT and MPI_PROCS <= 4 and LONG_TEST
 transport/polyacetylene_semiInf        #? WITH_TRANSPORT and MPI_PROCS <= 4
 transport/H-sheet_end                  #? WITH_TRANSPORT and MPI_PROCS <= 4
+dispersion/transport_uff               #? WITH_TRANSPORT and MPI_PROCS < 2
 
 pp-RPA/ethene                          #? not WITH_MPI
 pp-RPA/benzene_TammDancoff             #? not WITH_MPI
