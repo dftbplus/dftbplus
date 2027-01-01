@@ -104,6 +104,18 @@ module dftbp_dftb_periodic
     !> Neighbour list instance
     type(TNeighbourList), allocatable :: neighbourList
 
+    !> Atoms in the geometry
+    integer, allocatable :: nAtom0
+
+    !> Coordinates of atoms
+    real(dp), allocatable :: coord0(:,:)
+
+    !> Species of atoms
+    integer, allocatable :: species0(:)
+
+    !> Cutoff for which geometry was extended, if relevant
+    real(dp), allocatable :: cutOff
+
     !> Number of all interacting atoms, including periodic images
     integer :: nAllAtom
 
@@ -221,10 +233,10 @@ contains
 
 
   !> Calculates the translation vectors for cells, which could contain atoms interacting with any of
-  !> the atoms in the central cell.
-  !> This subroutine uses a simple guess to get the necessary translation vectors. This results in a
-  !> set of vectors which could for very asymmetric cells a large amount bigger than the real
-  !> necessary one.
+  !! the atoms in the central cell.
+  !! This subroutine uses a simple guess to get the necessary translation vectors. This results in a
+  !! set of vectors which could for very asymmetric cells a large amount bigger than the real
+  !! necessary one.
   subroutine getCellTranslations(cellVec, rCellVec, latVec, recVec2p, cutoff, boundaryConds)
 
     !> Returns cell translation vectors in relative coordinates.
@@ -265,11 +277,11 @@ contains
 
 
   !> Returns a set which definitely contains all the points of a 3D grid which are nearer to the
-  !> origin than a given distance.
-  !> Without the onlyInside parameter, the returned set of lattice points shape a
-  !> parallelepipedon. With the onlyInside parameter its not necessarily the case.
-  !> Refine the algorithm with the help of a new routine which can calculate the minimal distance
-  !> between two arbitrary cells.
+  !! origin than a given distance.
+  !! Without the onlyInside parameter, the returned set of lattice points shape a
+  !! parallelepipedon. With the onlyInside parameter its not necessarily the case.
+  !! Refine the algorithm with the help of a new routine which can calculate the minimal distance
+  !! between two arbitrary cells.
   subroutine getLatticePoints(latPoint, latVec, recVec2p, dist, boundaryConds, posExtension,&
       & negExtension, onlyInside, reduceByInversion, withoutOrigin)
 
@@ -451,7 +463,7 @@ contains
     real(dp), allocatable, intent(inout) :: coord(:,:)
 
     !> Returns for all objects the index of an object in the central cell which the object is mapped
-    !> on to.
+    !! on to.
     integer, allocatable, intent(inout) :: img2CentCell(:)
 
     !> Returns the index of the translating superlattice vector for each object.
@@ -829,7 +841,7 @@ contains
   #:endif
 
     !> This is done only for task 0 on the node due to MPI shared memory: Copy to the actual
-    !> neighbour arrays.
+    !! neighbour arrays.
     if (copyData) then
       @:ASSERT(nMaxNeighbours <= size(iNeighbour, dim=1))
       @:ASSERT(nMaxNeighbours <= size(neighDist, dim=1))
@@ -1152,14 +1164,14 @@ contains
 
 
   !> Creates a K-points sampling, equivalent to folding of a reciprocal point of a super lattice.
-  !> The routine calculates those reciprocal lattice points of the super lattice, which are inside
-  !> the Brillouin zone of the original lattice. The resulting points are then all shifted by
-  !> sum(shift(i)*B(i)) where B(i) are the reciprocal lattice vectors of the super lattice.
-  !> Finally, points equivalent by inversion are reduced, unless specified otherwise.
+  !! The routine calculates those reciprocal lattice points of the super lattice, which are inside
+  !! the Brillouin zone of the original lattice. The resulting points are then all shifted by
+  !! sum(shift(i)*B(i)) where B(i) are the reciprocal lattice vectors of the super lattice.
+  !! Finally, points equivalent by inversion are reduced, unless specified otherwise.
   subroutine getSuperSampling(coeffs, shifts, kPoints, kWeights, reduceByInversion)
 
     !> Coefficients of the lattice vectors in the linear combination for the super lattice vectors
-    !> (should be integer values)
+    !! (should be integer values)
     real(dp), intent(in) :: coeffs(:,:)
 
     !> Shift of the grid along the three small reciprocal lattice vectors (between 0.0 and 1.0)

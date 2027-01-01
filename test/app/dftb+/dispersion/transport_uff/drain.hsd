@@ -1,0 +1,54 @@
+Geometry = GenFormat {
+    <<< "supercell.gen"
+}
+
+Transport {
+    Device {
+        AtomRange = 1 2
+    }
+    Contact {
+        Id = "source"
+        AtomRange = 3 4
+    }
+    Contact {
+        Id = "drain"
+        AtomRange = 5 6
+    }
+    Task = ContactHamiltonian {
+        ContactId = "drain"
+    }
+}
+
+Hamiltonian = DFTB {
+    SCC = Yes
+    SCCTolerance = 1E-8
+    MaxAngularMomentum = {
+        H = s
+    }
+    Filling = Fermi {
+        Temperature [Kelvin] = 300
+    }
+    SlaterKosterFiles = Type2Filenames {
+        Prefix = {slakos/origin/transtest/}
+        Separator = "-"
+        Suffix = ".skf"
+    }
+    KPointsAndWeights = SupercellFolding {
+        1 0 0
+        0 1 0
+        0 0 10
+        0.0 0.0 0.5
+    }
+}
+
+Parallel{
+    # Reduce block size to allow multiple processors testing
+    Blacs{BlockSize=2}  
+    # Allow OMP threads explicitely to test for hybrid parallelisation with
+    # MPI-binary. (Check the manual before using this in production runs!)
+    UseOmpThreads = Yes
+}
+
+ParserOptions = {
+    ParserVersion = 15
+}

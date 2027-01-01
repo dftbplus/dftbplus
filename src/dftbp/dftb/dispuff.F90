@@ -233,8 +233,9 @@ contains
     type(TStatus), intent(out) :: stat
 
     integer, allocatable :: nNeigh(:)
+    real(dp), allocatable :: tmpEgy(:), tmpGrad(:,:)
 
-    allocate(nNeigh(this%nAtom))
+    allocate(nNeigh(size(neigh%nNeighbour)))
     call getNrOfNeighboursForAll(env%stdOut, nNeigh, neigh, this%rCutoff)
     if (this%tPeriodic) then
       call getDispEnergyAndGrad_cluster(env, this%nAtom, coords, species0, nNeigh,&
@@ -246,9 +247,13 @@ contains
           & neigh%neighDist2, img2CentCell, this%c6, this%eta, this%vol, this%gLatPoints,&
           & this%energies, this%gradients, this%stress)
     else
+      allocate(tmpEgy(size(nNeigh)))
+      allocate(tmpGrad(3,size(nNeigh)))
       call getDispEnergyAndGrad_cluster(env, this%nAtom, coords, species0, nNeigh,&
           & neigh%iNeighbour, neigh%neighDist2, img2CentCell, this%c6, this%c12, this%cPoly,&
-          & this%r0, this%energies, this%gradients)
+          & this%r0, tmpEgy, tmpGrad)
+      this%energies(:) = tmpEgy(:size(this%energies))
+      this%gradients(:,:) = tmpGrad(:, :size(this%energies))
     end if
 
     this%coordsUpdated = .true.
@@ -452,10 +457,9 @@ contains
 
     call distributeRangeWithWorkload(env, 1, nAtom, nNeighbourSK, iterIndices)
 
-    allocate(localEnergies(nAtom), localDeriv(3, nAtom), localSigma(3, 3))
-    localEnergies(:) = 0.0_dp
-    localDeriv(:,:) = 0.0_dp
-    localSigma(:,:) = 0.0_dp
+    allocate(localEnergies(size(energies)), source=0.0_dp)
+    allocate(localDeriv(3, size(energies)), source=0.0_dp)
+    allocate(localSigma(3, 3), source=0.0_dp)
 
     !$omp parallel do default(none) schedule(runtime) &
     !$omp reduction(+:localEnergies, localDeriv, localSigma) &
