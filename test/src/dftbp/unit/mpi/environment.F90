@@ -123,6 +123,85 @@ contains
   $:END_TEST()
 
 
+  $:TEST("isChildOf")
+    type(TGroupEnv) :: env
+    type(TEnvPartition) :: envPart, subPart
+    integer :: worldRank, worldSize
+
+    call initLibraryEnv_(env, worldRank, worldSize)
+    call env%partition(getNGroups_(worldSize), envPart)
+    call envPart%group%partition(1, subPart)
+
+    @:CHECK(envPart%group%isChildOf(env))
+    @:CHECK(envPart%cross%isChildOf(env))
+    @:CHECK(subPart%group%isChildOf(envPart%group))
+    @:CHECK(subPart%cross%isChildOf(envPart%group))
+
+    ! Neither the environment itself, nor its parent or grandchildren are children
+    @:CHECK(.not. env%isChildOf(env))
+    @:CHECK(.not. env%isChildOf(envPart%group))
+    @:CHECK(.not. subPart%group%isChildOf(env))
+  $:END_TEST()
+
+
+  $:TEST("equalLayoutParents")
+    type(TGroupEnv) :: env
+    type(TEnvPartition) :: envPart1, envPart2, subPart
+    integer :: worldRank, worldSize, nGroups
+
+    call initLibraryEnv_(env, worldRank, worldSize)
+    nGroups = getNGroups_(worldSize)
+    call env%partition(nGroups, envPart1)
+    call env%partition(nGroups, envPart2)
+    call envPart1%group%partition(1, subPart)
+
+    ! Only the partitioned environment is the parent, not the one with the same layout
+    @:CHECK(subPart%group%isChildOf(envPart1%group))
+    @:CHECK(.not. subPart%group%isChildOf(envPart2%group))
+  $:END_TEST()
+
+
+  $:TEST("mixedPartition")
+    type(TGroupEnv) :: env
+    type(TEnvPartition) :: envPart1, envPart2, mixedPart
+    integer :: worldRank, worldSize, nGroups
+
+    call initLibraryEnv_(env, worldRank, worldSize)
+    nGroups = getNGroups_(worldSize)
+    call env%partition(nGroups, envPart1)
+    call env%partition(nGroups, envPart2)
+    @:CHECK(envPart1%isPartitionOf(env))
+    @:CHECK(envPart2%isPartitionOf(env))
+
+    ! Group and cross environments from different partitionings do not form a partition
+    call move_alloc(envPart1%group, mixedPart%group)
+    call move_alloc(envPart2%cross, mixedPart%cross)
+    @:CHECK(mixedPart%group%isChildOf(env))
+    @:CHECK(mixedPart%cross%isChildOf(env))
+    @:CHECK(.not. mixedPart%isPartitionOf(env))
+  $:END_TEST()
+
+
+  $:TEST("separateInstances")
+    type(TGroupEnv) :: env1, env2
+    type(TEnvPartition) :: envPart1, envPart2
+    integer :: worldRank, worldSize, nGroups
+
+    call initLibraryEnv_(env1, worldRank, worldSize)
+    call initLibraryEnv_(env2, worldRank, worldSize)
+    nGroups = getNGroups_(worldSize)
+    call env1%partition(nGroups, envPart1)
+    call env2%partition(nGroups, envPart2)
+
+    @:CHECK(envPart1%isPartitionOf(env1))
+    @:CHECK(envPart2%isPartitionOf(env2))
+    @:CHECK(.not. envPart1%isPartitionOf(env2))
+    @:CHECK(.not. envPart2%isPartitionOf(env1))
+    @:CHECK(.not. envPart1%group%isChildOf(env2))
+    @:CHECK(.not. envPart2%cross%isChildOf(env1))
+  $:END_TEST()
+
+
   $:TEST("sharedTimer")
     type(TGroupEnv) :: env
     type(TEnvPartition) :: envPart

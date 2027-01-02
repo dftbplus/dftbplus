@@ -483,6 +483,8 @@ contains
     ! need distributed matrix descriptors
     integer :: desc(DLEN_), nn
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     nn = denseDesc%fullSize
     call scalafx_getdescriptor(groupEnv%blacs%orbitalGrid, nn, nn, groupEnv%blacs%rowBlockSize,&
         & groupEnv%blacs%columnBlockSize, desc)

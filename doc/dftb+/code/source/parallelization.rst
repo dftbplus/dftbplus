@@ -196,6 +196,17 @@ Naming and ordering conventions:
 
      @:ASSERT(envPart%isPartitionOf(env))
 
+* A routine receiving ``(env, groupEnv)`` or ``(env, crossEnv)`` asserts
+  that the second one was created by partitioning the first one:
+
+  .. code-block:: Fortran
+     :force:
+
+     @:ASSERT(groupEnv%isChildOf(env))
+
+Both checks identify the environments uniquely (not by their layout), also if
+several partitions or several DFTB+ instances exist within a process.
+
 Inside a routine, a communicator is only taken from the environment of the
 current region (``env%mpi%comm``, ``groupEnv%mpi%comm``, ...). Never store
 communicators or communicator handles in module variables.

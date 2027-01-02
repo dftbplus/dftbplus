@@ -1576,6 +1576,8 @@ contains
     !> Error status
     type(TStatus), intent(inout) :: errStatus
 
+    @:ASSERT(crossEnv%isChildOf(env))
+
     call env%globalTimer%startTimer(globalTimers%hybridXcH)
 
     select case(this%hybridXcAlg)
@@ -2512,6 +2514,8 @@ contains
 
     !! Auxiliary variable
     integer :: ii
+
+    @:ASSERT(crossEnv%isChildOf(env))
 
     squareSize = size(densityMatrix%deltaRhoInCplx, dim=1)
     nS = size(densityMatrix%iKiSToiGlobalKS, dim=2)
@@ -4651,6 +4655,8 @@ contains
     !> Error status
     type(TStatus), intent(inout) :: errStatus
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     if (isPeriodic) then
       call this%tabulateCamdGammaEval0_gamma(env)
     else
@@ -5653,6 +5659,8 @@ contains
 
     !! Auxiliary variables
     integer :: ii, jj, iOrb1, iOrb2
+
+    @:ASSERT(groupEnv%isChildOf(env))
 
     nLocCol = size(overlap, dim=1)
     nLocRow = size(overlap, dim=2)

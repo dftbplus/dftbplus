@@ -380,6 +380,8 @@ contains
     !> Energies of all solved states
     real(dp), intent(inout), allocatable :: allExcEnergies(:)
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     if (this%tInit) then
       @:ASSERT(size(orb%nOrbAtom) == this%nAtom)
       call LinRespGrad_old(env, groupEnv, this, denseDesc, eigVec, eigVal, sccCalc, dqAt,&
@@ -490,6 +492,8 @@ contains
     real(dp), intent(inout), allocatable :: naturalOrbs(:,:,:)
 
     real(dp), allocatable :: shiftPerAtom(:), shiftPerL(:,:)
+
+    @:ASSERT(groupEnv%isChildOf(env))
 
     if (this%tInit) then
       @:ASSERT(this%nAtom == size(orb%nOrbAtom))

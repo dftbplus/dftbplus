@@ -248,6 +248,8 @@ contains
         & mnaupd, mnaup2, mnaitr, mneigh, mnapps, mngets, mneupd,&
         & mcaupd, mcaup2, mcaitr, mceigh, mcapps, mcgets, mceupd
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     call env%globalTimer%startTimer(globalTimers%lrSetup)
 
     if (this%iLinRespSolver == linrespSolverTypes%arpack) then
@@ -1047,6 +1049,8 @@ contains
     character(lc) :: tmpStr
     type(TFileDescr) :: fdArnoldiTest
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     if (lr%isTDA) then
       write(env%stdOut,'(A)') ' '
       write(env%stdOut,'(A)') '>> Using Tamm-Dancoff Approximation in Linear Response'
@@ -1456,6 +1460,8 @@ contains
     character(lc) :: tmpStr
 
     logical :: didConverge
+
+    @:ASSERT(groupEnv%isChildOf(env))
 
     ! Local chunk of RPA vectors have this size under MPI
     nLoc = fGlobal - iGlobal + 1
@@ -2364,6 +2370,8 @@ contains
     real(dp) :: rhs2(size(rhs)), rkm1(size(rhs)), zkm1(size(rhs)), pkm1(size(rhs)), apk(size(rhs))
     real(dp) :: rs, alphakm1, tmp1, tmp2, bkm1
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     call distributeRangeInChunks(env, 1, rpa%nxov_rd, iGlobal, fGlobal)
 
     nxov = rpa%nxov_rd
@@ -2831,6 +2839,8 @@ contains
     integer :: ia, i, j, a, b, ab, ij, m, n, mu, nu, xyz, iAt1, iAt2, ka
     integer :: indalpha, indalpha1, indbeta, indbeta1, soo(2), svv(2)
     integer :: iSp1, iSp2, iSpin, nSpin, nOrb, iGlobal, fGlobal
+
+    @:ASSERT(groupEnv%isChildOf(env))
 
     nSpin = size(grndEigVecs, dim=3)
     nOrb = orb%nOrb
@@ -5002,6 +5012,8 @@ contains
     integer :: ia, i, j, a, b, ab, ij, m, n, mu, nu, xyz, iAt1, iAt2, ka
     integer :: indalpha, indalpha1, indbeta, indbeta1, soo(2), svv(2)
     integer :: iSp1, iSp2, iSpin, nSpin, iState, nOrb, iGlobal, fGlobal
+
+    @:ASSERT(groupEnv%isChildOf(env))
 
     nSpin = size(grndEigVecs, dim=3)
     nOrb = orb%nOrb

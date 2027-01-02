@@ -7522,6 +7522,8 @@ contains
 
     type(TSccInput) :: sccInput
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     call move_alloc(coulombInput, sccInput%coulombInput)
     call move_alloc(shortGammaInput, sccInput%shortGammaInput)
     call move_alloc(poissonInput, sccInput%poissonInput)

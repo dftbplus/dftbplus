@@ -387,6 +387,8 @@ contains
 
     real(dp) :: beta
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     beta = 1.0_dp / tempElec
 
     write(env%stdOut,*)
@@ -735,6 +737,8 @@ contains
     type(TFileDescr) :: fd
 
     real(dp) :: beta
+
+    @:ASSERT(groupEnv%isChildOf(env))
 
     beta = 1.0_dp / tempElec
 
@@ -1146,6 +1150,8 @@ contains
     real(dp), allocatable :: dgammaTmp(:,:)
 
     real(dp) :: beta
+
+    @:ASSERT(groupEnv%isChildOf(env))
 
     beta = 1.0_dp / tempElec
 
@@ -1653,6 +1659,8 @@ contains
 
     type(blocklist) :: blocks
     integer :: blockSize, iLoc
+
+    @:ASSERT(groupEnv%isChildOf(env))
 
     nn = denseDesc%fullSize
     call scalafx_getdescriptor(groupEnv%blacs%orbitalGrid, nn, nn, groupEnv%blacs%rowBlockSize,&
@@ -2647,6 +2655,8 @@ contains
 
     ! temporary dumy variables for perturbation routine, as overlap not changing
     real(dp), allocatable :: dOver(:), eCiReal(:,:,:)
+
+    @:ASSERT(groupEnv%isChildOf(env))
 
     tSccCalc = allocated(sccCalc)
 

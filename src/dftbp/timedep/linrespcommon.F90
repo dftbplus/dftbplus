@@ -500,6 +500,7 @@ contains
     ! for later use to change HFX contribution
     real(dp), allocatable :: qv(:,:)
 
+    @:ASSERT(groupEnv%isChildOf(env))
     @:ASSERT(size(vin) == size(vout))
 
     ! The dimension is guessed from input vector
@@ -1178,6 +1179,8 @@ contains
     integer :: nmat, nOrb, iOff
     integer :: ia, iAGlb, iAt, iSp, iSh, iOrb, ii, jj, ss, sindx(2), iSpin, nSpin
     real(dp) :: degeneracy, partTrace
+
+    @:ASSERT(groupEnv%isChildOf(env))
 
     if (present(indexOffSet)) then
       iOff = indexOffSet

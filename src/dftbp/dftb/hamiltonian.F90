@@ -213,6 +213,8 @@ contains
     integer, pointer :: pSpecies0(:)
     integer :: nAtom, nSpin
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     nAtom = size(qInput, dim=2)
     nSpin = size(qInput, dim=3)
     pSpecies0 => species(1:nAtom)

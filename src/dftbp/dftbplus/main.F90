@@ -2599,6 +2599,8 @@ contains
     !! sparsity pattern
     integer :: sparseSize
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     coord0Fold(:,:) = coord0
 
     call boundaryCond%foldCoordsToCell(coord0Fold, latVec)
@@ -4177,6 +4179,8 @@ contains
 
     integer :: iKS, iK, iSpin
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     rhoPrim(:,:) = 0.0_dp
 
     do iKS = 1, parallelKS%nLocalKS
@@ -4383,6 +4387,8 @@ contains
     !! K-point-spin composite index and k-point/spin index
     integer :: iKS, iK, iSpin
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     rhoPrim(:,:) = 0.0_dp
 
     if (allocated(densityMatrix%deltaRhoOutCplx)) then
@@ -4556,6 +4562,8 @@ contains
     integer :: nAtom
     integer :: iKS, iK
     logical :: tImHam
+
+    @:ASSERT(groupEnv%isChildOf(env))
 
     nAtom = size(orb%nOrbAtom)
     tImHam = allocated(iRhoPrim)
@@ -5429,6 +5437,8 @@ contains
 
     !! K-point-spin composite index and k-point/spin index
     integer :: iKS, iK, iSpin
+
+    @:ASSERT(groupEnv%isChildOf(env))
 
     nSpin = size(qOutput, dim=3)
 
@@ -6619,6 +6629,8 @@ contains
 
     integer :: nSpin
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     nSpin = size(ints%hamiltonian, dim=2)
 
     if (nSpin == 4) then
@@ -6715,6 +6727,8 @@ contains
     real(dp), allocatable :: work2(:,:)
     integer :: nLocalRows, nLocalCols
     integer :: iKS, iS, info
+
+    @:ASSERT(groupEnv%isChildOf(env))
 
     nLocalRows = size(eigvecsReal, dim=1)
     nLocalCols = size(eigvecsReal, dim=2)
@@ -6953,6 +6967,8 @@ contains
     integer :: nLocalRows, nLocalCols
     integer :: iKS, iS, iK, info
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     nLocalRows = size(eigvecsCplx, dim=1)
     nLocalCols = size(eigvecsCplx, dim=2)
 
@@ -7190,6 +7206,8 @@ contains
     !! k-point and composite index (iK, iS)
     integer :: iK, iKS
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     if (forceType /= forceTypes%orig) then
       @:RAISE_ERROR(errStatus, -1, "Alternative force evaluation methods are not supported for&
           & Pauli hamiltonians at the moment.")
@@ -7409,6 +7427,8 @@ contains
     real(dp), allocatable :: tmpDerivs(:,:), dQ(:,:,:), dipoleAtom(:,:)
     logical :: tImHam, tExtChrg, tSccCalc
     integer :: nAtom, iAt
+
+    @:ASSERT(groupEnv%isChildOf(env))
 
     tSccCalc = allocated(sccCalc)
     tImHam = allocated(iRhoPrim)
@@ -8753,6 +8773,8 @@ contains
 
     integer :: iL
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     call env%globalTimer%startTimer(globalTimers%densityMatrix)
 
     if (reks%tForces) then
@@ -9059,6 +9081,8 @@ contains
 
     integer, pointer :: pSpecies0(:)
     integer :: sparseSize, nAtom, nSpin, iL, tmpL, rsL
+
+    @:ASSERT(groupEnv%isChildOf(env))
 
     sparseSize = size(ints%overlap,dim=1)
     nAtom = size(reks%qOutputL,dim=2)

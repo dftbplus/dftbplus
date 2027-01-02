@@ -1193,6 +1193,8 @@ contains
     integer :: iPol
     logical :: tWriteAutotest
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     tWriteAutotest = this%tWriteAutotest
     this%iCall = 1
 
@@ -1397,6 +1399,8 @@ contains
     integer :: iStep
     real(dp) :: timeElec
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     call env%globalTimer%startTimer(globalTimers%elecDynInit)
 
     call initializeDynamics(this, env, groupEnv, boundaryCond, coord, orb, neighbourList,&
@@ -1573,6 +1577,8 @@ contains
 
     ! Multipole expansion
     type(TMdftb), allocatable :: mdftb
+
+    @:ASSERT(groupEnv%isChildOf(env))
 
   #:if WITH_SCALAPACK
     nLocalRows = size(H1, dim=1)
@@ -2008,6 +2014,8 @@ contains
     integer :: iAt, iSpin, iOrb1, iOrb2, nOrb, iKS, iK, ii
     real(dp), allocatable :: tmp(:,:)
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     qq(:,:,:) = 0.0_dp
 
     if (this%tRealHS) then
@@ -2277,6 +2285,8 @@ contains
 
     ! Multipole expansion
     type(TMdftb), allocatable :: mdftb
+
+    @:ASSERT(groupEnv%isChildOf(env))
 
     ! if Forces are calculated, rhoPrim has already been calculated
     ! check allways that calcEnergy is called AFTER getForces
@@ -3748,6 +3758,8 @@ contains
     integer :: desc(DLEN_), nn
   #:endif
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     select case(this%hamiltonianType)
     case default
       @:ASSERT(.false.)
@@ -4663,6 +4675,8 @@ contains
     integer :: ii, jj, nOrb1, nOrb2, iOrig, iStart1, iStart2, iOrb, iKS
     complex(dp), allocatable :: T4(:,:)
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     this%startTime = 0.0_dp
 
     this%speciesAll = speciesAll
@@ -5087,6 +5101,8 @@ contains
     logical :: tProbeFrameWrite
     integer :: iKS
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     this%time = iStep * this%dt + this%startTime
 
     if (this%tIons) then
@@ -5340,6 +5356,8 @@ contains
 
     real(dp) :: coord0Fold(3, this%nAtom)
     integer :: nAllAtom
+
+    @:ASSERT(groupEnv%isChildOf(env))
 
     coord0Fold(:,:) = coord
     call boundaryCond%foldCoordsToCell(coord0Fold, this%latVec)

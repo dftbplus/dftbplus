@@ -61,6 +61,13 @@ module dftbp_common_environment
     !> Rank within the own group (starting with 0)
     integer :: myRank = -1
 
+    !> Identifies the level uniquely within the environments derived from the same global one
+    !!
+    !! Rank-local (equal levels may have different ids on different ranks), only used to check
+    !! whether two environments on the same rank are related.
+    !!
+    integer, private :: id = 0
+
   end type TGroupLevel
 
 
@@ -109,8 +116,15 @@ module dftbp_common_environment
     !!
     type(TTimerArray), pointer :: globalTimer => null()
 
-    !> Whether the instance owns the global timer (and must release it on finalization)
-    logical, private :: ownsGlobalTimer_ = .false.
+    !> Highest level id used so far (see TGroupLevel)
+    !!
+    !! Owned and shared the same way as the global timer. As every global environment has its own
+    !! counter, its address also identifies the instance the environment belongs to.
+    !!
+    integer, pointer, private :: levelCounter_ => null()
+
+    !> Whether the instance owns the shared data (global timer, level counter) and must release it
+    logical, private :: ownsSharedData_ = .false.
 
   #:if WITH_MAGMA
     !> Global GPU settings
@@ -166,6 +180,7 @@ module dftbp_common_environment
 
   contains
     procedure :: partition => TGroupEnv_partition
+    procedure :: isChildOf => TGroupEnv_isChildOf
     procedure :: cleanShutdown => TGroupEnv_cleanShutdown
     procedure :: destruct => TGroupEnv_destruct
   #:if WITH_SCALAPACK
@@ -213,6 +228,10 @@ module dftbp_common_environment
 
   !> Actual values for partitionTypes
   type(TPartitionTypesEnum_), parameter :: partitionTypes = TPartitionTypesEnum_()
+
+
+  !> Id of the global level, all further levels have higher ids
+  integer, parameter :: globalLevelId_ = 1
 
 
 contains
@@ -342,21 +361,23 @@ contains
     else
       this%stdOut = globalStdOut
     end if
-    call this%setLevels_([TGroupLevel(nGroups=1, myGroup=0, groupSize=1, myRank=0)])
+    call this%setLevels_([TGroupLevel(nGroups=1, myGroup=0, groupSize=1, myRank=0,&
+        & id=globalLevelId_)])
+    allocate(this%levelCounter_, source=globalLevelId_)
     allocate(this%globalTimer)
-    this%ownsGlobalTimer_ = .true.
+    this%ownsSharedData_ = .true.
     call TTimerArray_init(this%globalTimer, globalTimerItems, this%stdOut, maxLevel=0)
 
   end subroutine TLocalEnv_init
 
 
-  !> Releases the global timer, if owned by the instance.
+  !> Releases the shared data (global timer, level counter), if owned by the instance.
   subroutine TLocalEnv_final(this)
 
     !> Instance
     type(TLocalEnv), intent(inout) :: this
 
-    if (this%ownsGlobalTimer_) deallocate(this%globalTimer)
+    if (this%ownsSharedData_) deallocate(this%globalTimer, this%levelCounter_)
 
   end subroutine TLocalEnv_final
 
@@ -395,7 +416,7 @@ contains
     !> File unit into which the table should be written
     integer, intent(in) :: unit
 
-    @:ASSERT(this%ownsGlobalTimer_)
+    @:ASSERT(this%ownsSharedData_)
 
     call TTimerArray_init(this%globalTimer, globalTimerItems, unit, maxLevel=timingLevel,&
         & header=header)
@@ -499,7 +520,7 @@ contains
     call comm%init(dupComm)
     call TOwnedComm_init(this%mpi, comm)
     call this%setLevels_([TGroupLevel(nGroups=1, myGroup=0, groupSize=comm%size,&
-        & myRank=comm%rank)])
+        & myRank=comm%rank, id=globalLevelId_)])
   #:endif
 
   end subroutine TGroupEnv_init
@@ -561,7 +582,7 @@ contains
     !> Type of the partitioning (partitionTypes%contiguous (default) or partitionTypes%topological)
     integer, intent(in), optional :: partitionType
 
-    type(TGroupLevel) :: groupLevel
+    type(TGroupLevel) :: groupLevel, crossLevel
     integer :: groupSize, myGroup, myRank, partitionType_
   #:if WITH_MPI
     type(mpifx_comm) :: newComm
@@ -582,11 +603,18 @@ contains
     case default
       call error("Internal error: invalid type for partitioning an environment")
     end select
-    groupLevel = TGroupLevel(nGroups=nGroups, myGroup=myGroup, groupSize=groupSize, myRank=myRank)
+
+    ! The cross level has the transposed layout. Its id directly follows the one of the group level
+    ! (TEnvPartition_isPartitionOf() relies on it).
+    groupLevel = TGroupLevel(nGroups=nGroups, myGroup=myGroup, groupSize=groupSize, myRank=myRank,&
+        & id=this%levelCounter_ + 1)
+    crossLevel = TGroupLevel(nGroups=groupSize, myGroup=myRank, groupSize=nGroups, myRank=myGroup,&
+        & id=this%levelCounter_ + 2)
+    this%levelCounter_ = this%levelCounter_ + 2
 
     allocate(envPart%group, envPart%cross)
     call initChild_(this, groupLevel, envPart%group)
-    call initChild_(this, transposed_(groupLevel), envPart%cross)
+    call initChild_(this, crossLevel, envPart%cross)
   #:if WITH_MPI
     call this%mpi%comm%split(groupLevel%myGroup, groupLevel%myRank, newComm)
     call attachComm_(envPart%group, newComm)
@@ -595,6 +623,38 @@ contains
   #:endif
 
   end subroutine TGroupEnv_partition
+
+
+  !> Whether the instance was created by partitioning a given environment (for consistency checks).
+  !!
+  !! True if the instance is exactly one level below env. This holds for the group and the cross
+  !! environments of all partitions of env, but not for those of other environments, even if they
+  !! have the same layout.
+  !!
+  pure function TGroupEnv_isChildOf(this, env) result(isChild)
+
+    !> Instance
+    class(TGroupEnv), intent(in) :: this
+
+    !> Environment the instance should have been created from
+    class(TLocalEnv), intent(in) :: env
+
+    !> Whether the instance is a child of env
+    logical :: isChild
+
+    integer :: nLevel
+
+    isChild = allocated(this%groupLevels) .and. allocated(env%groupLevels)
+    if (.not. isChild) return
+    ! Level ids are only unique among the environments sharing the same counter
+    isChild = associated(this%levelCounter_, env%levelCounter_)
+    if (.not. isChild) return
+    nLevel = size(env%groupLevels)
+    isChild = size(this%groupLevels) == nLevel + 1
+    if (.not. isChild) return
+    isChild = this%groupLevels(nLevel)%id == env%groupLevels(nLevel)%id
+
+  end function TGroupEnv_isChildOf
 
 
   !> Prints a message and stops the code cleanly.
@@ -656,9 +716,8 @@ contains
 
   !> Whether the instance is a partition of a given environment (for consistency checks).
   !!
-  !! True if both components are allocated, the position data of both continue the one of env and
-  !! the levels added by the partitioning are transposed to each other. Different partitionings with
-  !! the same layout can not be distinguished.
+  !! True if both components are allocated, are children of env and were created together by the
+  !! same partitioning.
   !!
   pure function TEnvPartition_isPartitionOf(this, env) result(isPartition)
 
@@ -675,14 +734,11 @@ contains
 
     isPartition = allocated(this%group) .and. allocated(this%cross)
     if (.not. isPartition) return
-    nLevel = size(env%groupLevels)
-    isPartition = size(this%group%groupLevels) == nLevel + 1&
-        & .and. size(this%cross%groupLevels) == nLevel + 1
+    isPartition = this%group%isChildOf(env) .and. this%cross%isChildOf(env)
     if (.not. isPartition) return
-    isPartition = all(isSameLevel_(this%group%groupLevels(:nLevel), env%groupLevels))&
-        & .and. all(isSameLevel_(this%cross%groupLevels(:nLevel), env%groupLevels))&
-        & .and. isSameLevel_(this%cross%groupLevels(nLevel + 1),&
-        & transposed_(this%group%groupLevels(nLevel + 1)))
+    nLevel = size(env%groupLevels)
+    isPartition = this%cross%groupLevels(nLevel + 1)%id&
+        & == this%group%groupLevels(nLevel + 1)%id + 1
 
   end function TEnvPartition_isPartitionOf
 
@@ -797,8 +853,8 @@ contains
   !> Initializes an environment created by partitioning a parent one.
   !!
   !! The child gets the position data of the parent plus the new level. It shares the global timer
-  !! of the parent (if any) and has no BLACS grids. With MPI, the communicator of the new level must
-  !! be attached afterwards (attachComm_()).
+  !! and the level counter of the parent and has no BLACS grids. With MPI, the communicator of the
+  !! new level must be attached afterwards (attachComm_()).
   !!
   subroutine initChild_(parent, level, child)
 
@@ -813,6 +869,7 @@ contains
 
     child%stdOut = parent%stdOut
     child%globalTimer => parent%globalTimer
+    child%levelCounter_ => parent%levelCounter_
     child%isLibraryRun = parent%isLibraryRun
   #:if WITH_MAGMA
     child%gpu = parent%gpu
@@ -844,39 +901,6 @@ contains
   end subroutine attachComm_
 
 #:endif
-
-
-  !> Returns the cross level belonging to a group level (transposed layout).
-  pure function transposed_(groupLevel) result(crossLevel)
-
-    !> Group level
-    type(TGroupLevel), intent(in) :: groupLevel
-
-    !> Corresponding cross level
-    type(TGroupLevel) :: crossLevel
-
-    crossLevel = TGroupLevel(nGroups=groupLevel%groupSize, myGroup=groupLevel%myRank,&
-        & groupSize=groupLevel%nGroups, myRank=groupLevel%myGroup)
-
-  end function transposed_
-
-
-  !> Whether two levels describe the same position.
-  elemental function isSameLevel_(level1, level2) result(isSame)
-
-    !> First level
-    type(TGroupLevel), intent(in) :: level1
-
-    !> Second level
-    type(TGroupLevel), intent(in) :: level2
-
-    !> Whether the levels are equal
-    logical :: isSame
-
-    isSame = level1%nGroups == level2%nGroups .and. level1%myGroup == level2%myGroup&
-        & .and. level1%groupSize == level2%groupSize .and. level1%myRank == level2%myRank
-
-  end function isSameLevel_
 
 
   !> Stops with an error if the ranks can not be partitioned into the given number of groups.

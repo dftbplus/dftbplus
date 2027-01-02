@@ -340,6 +340,8 @@ module dftbp_reks_reksinterface
     real(dp), allocatable :: Qmat(:,:)
     integer :: ist, ia, ib, nstHalf, fac
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     nstHalf = this%nstates * (this%nstates-1) / 2
 
     allocate(Qmat(orb%nOrb,orb%nOrb))
@@ -717,6 +719,8 @@ module dftbp_reks_reksinterface
     real(dp) :: fac
     integer :: sparseSize, nSpin, tmpLu, tmpLd, iL
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     sparseSize = size(this%getDenseAO,dim=1)
     nSpin = size(this%fillingL,dim=2)
 
@@ -892,6 +896,8 @@ module dftbp_reks_reksinterface
     real(dp), allocatable :: lcDerivs(:,:,:)
 
     integer :: nAtom, iL
+
+    @:ASSERT(groupEnv%isChildOf(env))
 
     nAtom = size(this%gradL,dim=2)
 

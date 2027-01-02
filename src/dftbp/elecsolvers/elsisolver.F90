@@ -379,6 +379,8 @@ contains
     character(lc) :: buffer
     integer :: version(3)
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     call elsi_get_version(version(1), version(2), version(3))
     call supportedVersionNumber(env%stdOut, TVersion(version(1), version(2), version(3)))
 
@@ -1025,6 +1027,8 @@ contains
     integer :: nSpin
     integer :: iKS, iK, iS
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     ! as each spin and k-point combination forms a separate group for this solver, then iKS = 1
     iKS = 1
     iK = parallelKS%localKS(1, iKS)
@@ -1196,6 +1200,8 @@ contains
 
     !> Storage for dense overlap matrix (complex case)
     complex(dp), intent(inout), allocatable :: SSqrCplx(:,:)
+
+    @:ASSERT(groupEnv%isChildOf(env))
 
   #:if WITH_ELSI
 
@@ -2051,6 +2057,8 @@ contains
 
     real(dp), allocatable :: EDMnzValLocal(:)
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     ERhoPrim(:) = 0.0_dp
     if (this%isSparse) then
       allocate(EDMnzValLocal(this%elsiCsc%nnzLocal))
@@ -2146,6 +2154,8 @@ contains
     complex(dp), allocatable :: EDMnzValLocal(:)
     integer :: iK
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     ERhoPrim(:) = 0.0_dp
     ! iKS always 1
     iK = parallelKS%localKS(1, 1)
@@ -2233,6 +2243,8 @@ contains
     complex(dp), intent(inout), allocatable :: SSqrCplx(:,:)
 
     integer :: iK
+
+    @:ASSERT(groupEnv%isChildOf(env))
 
     if (this%isSparse) then
       call error("EDensity via sparse ELSI solver not supported for Pauli-matrices")

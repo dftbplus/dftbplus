@@ -252,6 +252,7 @@ contains
     !> Orbital information
     type(TOrbitals), intent(in) :: orb
 
+    @:ASSERT(groupEnv%isChildOf(env))
     @:ASSERT(.not. this%tInitialised)
     @:ASSERT(allocated(input%extCharges) .or. .not. allocated(input%blurWidths))
     @:ASSERT(any(implementedBoundaryConds_ == input%boundaryCond))
@@ -367,6 +368,7 @@ contains
     !> Neighbour list for the atoms.
     type(TNeighbourList), intent(in) :: neighList
 
+    @:ASSERT(groupEnv%isChildOf(env))
     @:ASSERT(this%tInitialised)
 
     this%coord = coord
@@ -518,6 +520,7 @@ contains
     !> Mapping on atoms in the central cell
     integer, intent(in) :: img2CentCell(:)
 
+    @:ASSERT(groupEnv%isChildOf(env))
     @:ASSERT(this%tInitialised)
 
     select case (this%elstatType)
