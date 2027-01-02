@@ -11,7 +11,6 @@
 !> Routines implementing the (one-center approximation) multipole expansion for 2nd order DFTB
 module dftbp_dftb_mdftb
   use dftbp_common_accuracy, only : dp, lc
-  use dftbp_common_environment, only : TEnvironment
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_nonscc, only : TNonSccDiff
   use dftbp_dftb_periodic, only : TNeighbourList, getNrOfNeighbours

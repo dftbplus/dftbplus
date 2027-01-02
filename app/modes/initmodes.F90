@@ -9,7 +9,7 @@
 
 !> Contains the routines for initialising modes.
 module modes_initmodes
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_accuracy, only : dp, lc
   use dftbp_common_atomicmass, only : getAtomicMass
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
@@ -148,7 +148,7 @@ contains
   subroutine initProgramVariables(env)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     type(TOldSKData) :: skData
     type(fnode), pointer :: root, node, tmp, hsdTree
@@ -410,7 +410,7 @@ contains
   subroutine readGeometry(env, geonode, geo)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node containing the geometry
     type(fnode), pointer :: geonode
@@ -447,7 +447,7 @@ contains
   subroutine getInputMasses(env, node, geo, masses)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Relevant node of input data
     type(fnode), pointer :: node

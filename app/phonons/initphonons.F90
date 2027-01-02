@@ -11,10 +11,9 @@ module phonons_initphonons
   use dftbp_common_accuracy, only : dp, lc, mc
   use dftbp_common_atomicmass, only : getAtomicMass
   use dftbp_common_constants, only : amu__au
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv, TGroupEnv
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
   use dftbp_common_filesystem, only : findFile, getParamSearchPaths, joinPathsPrettyErr
-  use dftbp_common_globalenv, only : tIoProc
   use dftbp_common_status, only : TStatus
   use dftbp_common_unitconversion, only : energyUnits, lengthUnits
   use dftbp_dftb_periodic, only : getCellTranslations, getNrOfNeighboursForAll, getSuperSampling,&
@@ -192,7 +191,7 @@ contains
   subroutine initProgramVariables(env)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     ! locals
     type(fnode), pointer :: hsdTree, root, node, tmp
@@ -201,7 +200,6 @@ contains
     integer :: iAt
     logical :: tBadKPoints
     real(dp), allocatable :: speciesMass(:)
-    integer :: nGroups
     type(TParserflags) :: parserFlags
     type(TListIntR1) :: li1
 
@@ -209,11 +207,6 @@ contains
 
     write(env%stdOut, "(/, A)") "Starting initialization..."
     write(env%stdOut, "(A80)") repeat("-", 80)
-
-    nGroups = 1
-#:if WITH_MPI
-    call env%initMpi(nGroups)
-#:endif
 
     !! Read in input file as HSD or XML.
     write(env%stdOut, "(A)") "Interpreting input file '" // hsdInput // "'"
@@ -226,9 +219,10 @@ contains
     call getChildValue(root, "Options", tmp, "", child=child, &
         &list=.true., allowEmptyValue=.true.)
     call readOptions(child, parserFlags)
+    tWriteTagged = tWriteTagged .and. env%isGlobalLead
 
     call getChild(root, "Geometry", tmp)
-    call readGeometry(env, tmp, geo)
+    call readGeometry(env%TLocalEnv, tmp, geo)
 
     ! Read Transport block
     ! This defines system partitioning
@@ -236,7 +230,7 @@ contains
     call getChild(root, "Transport", child, requested=.false.)
     if (associated(child)) then
       tTransport = .true.
-      call readTransportGeometry(env, child, geo, transpar)
+      call readTransportGeometry(env%TLocalEnv, child, geo, transpar)
     end if
 
     call getChildValue(root, "Atoms", buffer2, "1:-1", child=child)
@@ -346,7 +340,7 @@ contains
       end select
     end if
 
-    call buildNeighbourList(env)
+    call buildNeighbourList(env%TLocalEnv)
 
     call getChildValue(root, "Analysis", tmp, "", child=child, list=.true., &
         &allowEmptyValue=.true., dontMarkProcessed=.true.)
@@ -355,7 +349,7 @@ contains
       if (tPhonDispersion) then
          call detailedError(root, "Analysis and PhononDispersion cannot coexist")
       end if
-      call readAnalysis(env, child, geo, tundos, transpar)
+      call readAnalysis(env%TLocalEnv, child, geo, tundos, transpar)
     endif
 
     !! Issue warning about unprocessed nodes
@@ -363,7 +357,7 @@ contains
     call warnUnprocessedNodes(env%stdOut, root, parserFlags%tIgnoreUnprocessed )
 
     !! Dump processed tree in HSD and XML format
-    if (tIoProc .and. parserFlags%tWriteHSD) then
+    if (env%isGlobalLead .and. parserFlags%tWriteHSD) then
       call dumpHSD(hsdTree, hsdParsedInput)
       write(env%stdOut, '(/,/,A)') "Processed input in HSD format written to '" &
           &// hsdParsedInput // "'"
@@ -417,7 +411,6 @@ contains
     end if
 
     call getChildValue(node, "WriteAutotestTag", tWriteTagged, .false.)
-    tWriteTagged = tWriteTagged .and. tIoProc
     call getChildValue(node, "WriteHSDInput", flags%tWriteHSD, .true.)
     call getChildValue(node, "StopAfterParsing", flags%tStop, .false.)
 
@@ -431,7 +424,7 @@ contains
   subroutine readGeometry(env, geonode, geo)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node containing the geometry
     type(fnode), pointer :: geonode
@@ -466,7 +459,7 @@ contains
   subroutine readTransportGeometry(env, root, geom, tp)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     type(fnode), pointer :: root
     type(TGeometry), intent(inout) :: geom
@@ -548,7 +541,7 @@ contains
   subroutine readContacts(env, pNodeList, contacts, geom, upload)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     type(fnodeList), pointer :: pNodeList
     type(ContactInfo), allocatable, dimension(:), intent(inout) :: contacts
@@ -1141,7 +1134,7 @@ contains
   subroutine readAnalysis(env, node, geo, tundos, transpar)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     type(fnode), pointer :: node
     type(TGeometry), intent(in) :: geo
@@ -1188,7 +1181,7 @@ contains
   subroutine readPDOSRegions(env, children, geo, iAtInregion, regionLabels)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     type(fnodeList), pointer :: children
     type(TGeometry), intent(in) :: geo
@@ -1223,7 +1216,7 @@ contains
   subroutine readTunAndDos(env, root, geo, tundos, transpar, temperature)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     type(fnode), pointer :: root
     type(TGeometry), intent(in) :: geo
@@ -1449,7 +1442,7 @@ contains
   subroutine buildNeighbourList(env)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     integer ::  iAtom, jAtom, jj, PL1, PL2
     !* First guess for nr. of neighbors.

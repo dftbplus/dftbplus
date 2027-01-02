@@ -10,8 +10,7 @@
 module test_dftb_periodic
   use fortuno_serial, only : suite => serial_suite_item, test_list
   use dftbp_common_accuracy, only : dp, minNeighDist
-  use dftbp_common_environment, only : TEnvironment, TEnvironment_init
-  use dftbp_common_globalenv, only : destructGlobalEnv, initGlobalEnv
+  use dftbp_common_environment, only : TLocalEnv, TLocalEnv_init
   use dftbp_common_status, only : TStatus
   use dftbp_dftb_periodic, only : allocateNeighbourArrays, distributeAtoms, fillNeighbourArrays,&
       & reallocateArrays2, TNeighbourList, TNeighbourlist_init, updateNeighbourList
@@ -22,9 +21,7 @@ module test_dftb_periodic
   public :: tests
 
   type :: test_env
-    type(TEnvironment) :: env
-  contains
-    final :: final_test_env
+    type(TLocalEnv) :: env
   end type test_env
 
 contains
@@ -34,23 +31,10 @@ contains
   subroutine init_test_env(this)
     type(test_env), intent(out) :: this
 
-    integer :: stdOut
-
-    call initGlobalEnv(stdOut=stdOut)
-    print *, "STDOUT: ", stdOut
-    call TEnvironment_init(this%env, stdOut=stdOut)
+    call TLocalEnv_init(this%env)
 
   end subroutine init_test_env
 
-
-  !> Finalizes the test environment
-  subroutine final_test_env(this)
-    type(test_env), intent(inout) :: this
-
-    call this%env%destruct()
-    call destructGlobalEnv()
-
-  end subroutine final_test_env
 
 
   $:TEST("singleRank")

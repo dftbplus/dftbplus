@@ -10,7 +10,7 @@
 !> Routines to make socket contact with an external code and
 !! communicate data back and forward from DFTB+ to the external code.
 module dftbp_io_ipisocket
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_accuracy, only : dp, lc, rdp
   use dftbp_extlibs_fsockets, only : close_socket, connect_inet_socket, connect_unix_socket,&
       & readbuffer, writebuffer
@@ -109,7 +109,7 @@ contains
     type(IpiSocketComm), intent(out) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Input data.
     type(IpiSocketCommInp), intent(in) :: input
@@ -156,7 +156,7 @@ contains
   function construct(env, input) result(this)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Input data
     type(IpiSocketCommInp), intent(in) :: input
@@ -180,7 +180,7 @@ contains
     class(IpiSocketComm), intent(in) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Atomic coordinates.
     real(dp), intent(inout) :: coord(:,:)
@@ -285,7 +285,7 @@ contains
     class(IpiSocketComm), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Total energy
     real(dp), intent(in) :: energy

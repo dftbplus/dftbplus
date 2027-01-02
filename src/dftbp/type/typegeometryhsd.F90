@@ -7,7 +7,7 @@
 
 !> Routines to read/write a TGeometry type in HSD and XML format.
 module dftbp_type_typegeometryhsd
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_accuracy, only : dp, lc, mc
   use dftbp_common_atomicmass, only : getAtomicSymbol
   use dftbp_common_constants, only : AA__Bohr, avogadConst, Bohr__AA, pi
@@ -218,7 +218,7 @@ contains
   subroutine readTGeometryGen(env, node, geo)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node containing the geometry in Gen format
     type(fnode), pointer :: node
@@ -238,7 +238,7 @@ contains
   subroutine readTGeometryGen_help(env, node, geo, text)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to parse (only needed to produce proper error messages)
     type(fnode), pointer :: node
@@ -519,7 +519,7 @@ contains
   subroutine readTGeometryVasp(env, node, geo)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node containing the geometry in Gen format
     type(fnode), pointer :: node
@@ -539,7 +539,7 @@ contains
   subroutine readTGeometryVasp_help(env, node, geo, text)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to parse (only needed to produce proper error messages)
     type(fnode), pointer :: node
@@ -720,7 +720,7 @@ contains
   subroutine readTGeometryLammps(env, node, geo)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node containing the geometry in Gen format
     type(fnode), pointer :: node
@@ -752,7 +752,7 @@ contains
   subroutine readTGeometryLammps_help(env, node, geo, commandInput, dataInput)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to parse (only needed to produce proper error messages)
     type(fnode), pointer :: node
@@ -1048,7 +1048,7 @@ contains
   subroutine setupPeriodicGeometry(env, node, geo)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Node to parse (only needed to produce proper error messages)
     type(fnode), pointer :: node

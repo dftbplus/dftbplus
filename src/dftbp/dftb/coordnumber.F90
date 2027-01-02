@@ -9,7 +9,7 @@
 
 !> Coordination number implementation
 module dftbp_dftb_coordnumber
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_accuracy, only : dp
   use dftbp_common_constants, only : AA__Bohr, pi, symbolToNumber
   use dftbp_dftb_periodic, only : getNrOfNeighboursForAll, TNeighbourList
@@ -324,7 +324,7 @@ contains
     class(TCNCont), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> List of neighbours to atoms
     type(TNeighbourList), intent(in) :: neighList

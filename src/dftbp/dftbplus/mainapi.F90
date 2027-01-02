@@ -11,7 +11,7 @@
 module dftbp_dftbplus_mainapi
   use dftbp_common_accuracy, only : dp, mc
   use dftbp_common_coherence, only : checkExactCoherence, checkToleranceCoherence
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv, TGroupEnv
   use dftbp_common_status, only : TStatus
   use dftbp_geometry_boundarycond, only : boundaryCondsEnum
   use dftbp_dftb_periodic, only : setNeighbourListOrig => setNeighbourList
@@ -64,7 +64,7 @@ contains
   subroutine setGeometry(env, main, coords, latVecs, coordOrigin)
 
     !> Instance of computational environment
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Instance of DFTB+ calculator
     type(TDftbPlusMain), intent(inout) :: main
@@ -119,7 +119,7 @@ contains
       & coordNeighbours, neighbour2CentCell)
 
     !> Instance of computational environment
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Instance of DFTB+ calculator
     type(TDftbPlusMain), target, intent(inout) :: main
@@ -166,7 +166,7 @@ contains
   subroutine getEnergy(env, main, merminEnergy)
 
     !> Instance of computational environment
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Instance of DFTB+ calculator
     type(TDftbPlusMain), intent(inout) :: main
@@ -187,7 +187,7 @@ contains
   subroutine getGradients(env, main, gradients)
 
     !> Instance of computational environment
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Instance of DFTB+ calculator
     type(TDftbPlusMain), intent(inout) :: main
@@ -200,7 +200,7 @@ contains
     @:ASSERT(size(gradients,1) == 3)
 
     if (.not. main%tForces) then
-      call genericGradientInit(env, main, oldSettings)
+      call genericGradientInit(env%TLocalEnv, main, oldSettings)
     end if
 
     call recalcGeometry(env, main)
@@ -218,7 +218,7 @@ contains
   subroutine getStressTensor(env, main, stress)
 
     !> Instance of computational environment
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Instance of DFTB+ calculator
     type(TDftbPlusMain), intent(inout) :: main
@@ -236,7 +236,7 @@ contains
     end if
 
     if (.not. main%tStress) then
-      call genericGradientInit(env, main, oldSettings)
+      call genericGradientInit(env%TLocalEnv, main, oldSettings)
       main%tLatticeChanged = .true.
       main%tStress = .true.
     end if
@@ -256,7 +256,7 @@ contains
   subroutine genericGradientInit(env, main, oldSettings)
 
     !> Instance of computational environment
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> DFTB+ instance
     type(TDftbPlusMain), intent(inout) :: main
@@ -331,7 +331,7 @@ contains
   subroutine getGrossCharges(env, main, atomCharges)
 
     !> Instance of computational environment
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Instance of DFTB+ calculator
     type(TDftbPlusMain), intent(inout) :: main
@@ -354,7 +354,7 @@ contains
   subroutine getCM5Charges(env, main, atomCharges)
 
     !> Instance of computational environment
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Instance of DFTB+ calculator
     type(TDftbPlusMain), intent(inout) :: main
@@ -399,7 +399,7 @@ contains
   subroutine setRefCharges(env, main, q0)
 
     !> Computational enviroment instance
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Instance of DFTB+ calculator
     type(TDftbPlusMain), intent(inout) :: main
@@ -446,7 +446,7 @@ contains
   subroutine setElectronNumber(env, main, nrChrg, nrSpinPol)
 
     !> Computational enviroment instance
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Instance of DFTB+ calculator
     type(TDftbPlusMain), intent(inout) :: main
@@ -482,7 +482,7 @@ contains
   subroutine getElStatPotential(env, main, pot, locations, gradients)
 
     !> Instance of computational environment
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Instance of DFTB+ calculator
     type(TDftbPlusMain), intent(inout) :: main
@@ -647,7 +647,7 @@ contains
   subroutine getExtChargeGradients(env, main, chargeGradients)
 
     !> Instance of computational environment
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Instance of DFTB+ calculator
     type(TDftbPlusMain), intent(inout) :: main
@@ -661,7 +661,7 @@ contains
     @:ASSERT(all(shape(chargeGradients) == [3, main%nExtChrg]))
 
     if (.not.main%tForces .or. .not.allocated(main%chrgForces)) then
-      call genericGradientInit(env, main, oldSettings)
+      call genericGradientInit(env%TLocalEnv, main, oldSettings)
       if (main%tPeriodic) main%tLatticeChanged = .true.
     end if
 
@@ -754,7 +754,7 @@ contains
   function checkSpeciesNames(env, main, inputSpeciesName) result(tSpeciesNameChanged)
 
     !> Instance of computational environment
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Instance of DFTB+ calculator
     type(TDftbPlusMain), intent(inout) :: main
@@ -792,7 +792,7 @@ contains
   subroutine updateDataDependentOnSpeciesOrdering(env, main, inputSpecies)
 
     !> Instance of computational environment
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Instance of DFTB+ calculator
     type(TDftbPlusMain), intent(inout) :: main
@@ -847,7 +847,7 @@ contains
         & main%qShell0)
     call initElectronNumber(main%q0, main%nrChrg, main%nrSpinPol, main%nSpin, main%orb,&
         & main%nEl0, main%nEl)
-    call main%initializeCharges(env, errStatus)
+    call main%initializeCharges(env%TLocalEnv, errStatus)
     if (errStatus%hasError()) then
       call error(errStatus%message)
     end if
@@ -860,7 +860,7 @@ contains
   subroutine initializeTimeProp(env, main, dt, tdFieldThroughAPI, tdCoordsAndVelosThroughAPI)
 
     !> Instance of computational environment
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Instance of DFTB+ calculator
     type(TDftbPlusMain), intent(inout) :: main
@@ -889,13 +889,13 @@ contains
 
       main%electronDynamics%dt = dt
       main%electronDynamics%iCall = 1
-      call initializeDynamics(main%electronDynamics, main%boundaryCond, main%coord0, main%orb,&
-          & main%neighbourList, main%nNeighbourSK, main%symNeighbourList, main%nNeighbourCamSym,&
-          & main%denseDesc%iAtomStart, main%iSparseStart, main%img2CentCell, main%skHamCont,&
-          & main%skOverCont, main%ints, env, main%coord, main%H0, main%spinW, main%tDualSpinOrbit,&
-          & main%xi, main%thirdOrd, main%dftbU, main%onSiteElements, main%refExtPot,&
-          & main%solvation, main%eFieldScaling, main%hybridXc, main%referenceN0, main%q0,&
-          & main%repulsive, main%iAtInCentralRegion, main%densityMatrix, main%eigvecsReal,&
+      call initializeDynamics(main%electronDynamics, env, main%envPart%group, main%boundaryCond,&
+          & main%coord0, main%orb, main%neighbourList, main%nNeighbourSK, main%symNeighbourList,&
+          & main%nNeighbourCamSym, main%denseDesc%iAtomStart, main%iSparseStart, main%img2CentCell,&
+          & main%skHamCont, main%skOverCont, main%ints, main%coord, main%H0, main%spinW,&
+          & main%tDualSpinOrbit, main%xi, main%thirdOrd, main%dftbU, main%onSiteElements,&
+          & main%refExtPot, main%solvation, main%eFieldScaling, main%hybridXc, main%referenceN0,&
+          & main%q0, main%repulsive, main%iAtInCentralRegion, main%densityMatrix, main%eigvecsReal,&
           & main%eigvecsCplx, main%filling, main%qDepExtPot, main%tFixEf, main%Ef, main%latVec,&
           & main%invLatVec, main%iCellVec, main%rCellVec, main%cellVec, main%species, errStatus)
       if (errStatus%hasError()) then
@@ -913,7 +913,7 @@ contains
   subroutine finalizeTimeProp(env, main)
 
     !> Instance of computational environment
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Instance of DFTB+ calculator
     type(TDftbPlusMain), intent(inout) :: main
@@ -931,7 +931,7 @@ contains
       & coordOut, force, occ)
 
     !> DFTB+ computational environment
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Instance of DFTB+ calculator
     type(TDftbPlusMain), intent(inout) :: main
@@ -960,14 +960,14 @@ contains
     type(TStatus) :: errStatus
 
     if (main%electronDynamics%tPropagatorsInitialized) then
-      call doTdStep(main%electronDynamics, main%boundaryCond, iStep, main%coord0, main%orb,&
-          & main%neighbourList, main%nNeighbourSK, main%symNeighbourList, main%nNeighbourCamSym,&
-          & main%denseDesc%iAtomStart, main%iSparseStart, main%img2CentCell, main%skHamCont,&
-          & main%skOverCont, main%ints, env, main%coord, main%q0, main%referenceN0, main%spinW,&
-          & main%tDualSpinOrbit, main%xi, main%thirdOrd, main%dftbU, main%onSiteElements,&
-          & main%refExtPot, main%solvation, main%eFieldScaling, main%hybridXc, main%repulsive,&
-          & main%iAtInCentralRegion, main%tFixEf, main%Ef, main%electronicSolver, main%qDepExtPot,&
-          & errStatus)
+      call doTdStep(main%electronDynamics, env, main%envPart%group, main%boundaryCond, iStep,&
+          & main%coord0, main%orb, main%neighbourList, main%nNeighbourSK, main%symNeighbourList,&
+          & main%nNeighbourCamSym, main%denseDesc%iAtomStart, main%iSparseStart, main%img2CentCell,&
+          & main%skHamCont, main%skOverCont, main%ints, main%coord, main%q0, main%referenceN0,&
+          & main%spinW, main%tDualSpinOrbit, main%xi, main%thirdOrd, main%dftbU,&
+          & main%onSiteElements, main%refExtPot, main%solvation, main%eFieldScaling, main%hybridXc,&
+          & main%repulsive, main%iAtInCentralRegion, main%tFixEf, main%Ef, main%electronicSolver,&
+          & main%qDepExtPot, errStatus)
 
       if (errStatus%hasError()) then
         call error(errStatus%message)
@@ -1079,7 +1079,7 @@ contains
   subroutine getChargeDerivatives(env, main, dqdx, dxAtoms, dqdxExt, dxExtCharges)
 
     !> DFTB+ computational environment
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Instance
     type(TDftbPlusMain), intent(inout) :: main
@@ -1112,7 +1112,7 @@ contains
       end if
 
       if (.not. main%tForces) then
-        call genericGradientInit(env, main, oldSettings)
+        call genericGradientInit(env%TLocalEnv, main, oldSettings)
         call recalcGeometry(env, main)
       end if
 
@@ -1221,7 +1221,7 @@ contains
   subroutine updateBLACSDecomposition(env, main)
 
     !> Instance of computational environment
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Instance of DFTB+ calculator
     type(TDftbPlusMain), intent(inout) :: main
@@ -1229,8 +1229,8 @@ contains
 
     ! Specificaly, denseDesc uses orb%nOrbAtom
     call main%getDenseDescCommon()
-    call getDenseDescBlacs(env, env%blacs%rowBlockSize, env%blacs%columnBlockSize,&
-        & main%denseDesc, main%isSparseReorderRequired)
+    call getDenseDescBlacs(main%envPart%group, main%envPart%group%blacs%rowBlockSize,&
+        & main%envPart%group%blacs%columnBlockSize, main%denseDesc, main%isSparseReorderRequired)
 
   end subroutine updateBLACSDecomposition
 
@@ -1244,7 +1244,7 @@ contains
       & SSqrReal, eigVecsReal)
 
     !> Instance of computational environment
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Instance of DFTB+ calculator
     type(TDftbPlusMain), intent(in) :: main
@@ -1277,7 +1277,8 @@ contains
     nLocalKS = size(main%parallelKS%localKS, dim=2)
 
     !Get nLocalRows and nLocalCols
-    call scalafx_getlocalshape(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, nLocalRows, nLocalCols)
+    call scalafx_getlocalshape(main%envPart%group%blacs%orbitalGrid, denseDesc%blacsOrbSqr,&
+        & nLocalRows, nLocalCols)
 
     if (main%t2Component .or. .not. main%tRealHS) then
       ! Complex
@@ -1310,7 +1311,7 @@ contains
   subroutine recalcGeometry(env, main)
 
     !> Instance of computational environment
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Instance of DFTB+ calculator
     type(TDftbPlusMain), intent(inout) :: main

@@ -10,7 +10,7 @@
 !> Contains the interface to the ELPA solver
 module dftbp_elecsolvers_elpa
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TGroupEnv
 #:if WITH_ELPA
   use dftbp_extlibs_elpa, only : elpa_allocate, elpa_autotune_deallocate, elpa_autotune_t,&
       & elpa_deallocate, elpa_init, elpa_t, elpa_uninit, ELPA_AUTOTUNE_DOMAIN_COMPLEX,&
@@ -20,6 +20,7 @@ module dftbp_elecsolvers_elpa
   use dftbp_extlibs_elpa, only : elpa_autotune_t, elpa_t
 #:endif
 #:if WITH_MPI
+  use dftbp_common_commbinding, only : TCommBinding
   use dftbp_extlibs_mpifx, only : mpifx_bcast, mpifx_comm
 #:endif
 #:if WITH_SCALAPACK
@@ -108,11 +109,11 @@ module dftbp_elecsolvers_elpa
     !> MPI communicator to use for redistribution
     type(mpifx_comm) :: redistributeComm
 
-    !> MPI communicator of all ranks in the current group
-    type(mpifx_comm) :: groupComm
+    !> Binding to the communicator of the process group the solver was initialised for
+    type(TCommBinding) :: commBinding
   #:endif
 
-    !> MPI rank number of redistributeComm%leadrank in the groupComm communicator
+    !> MPI rank number of redistributeComm%leadrank in the group communicator
     integer :: redistributeLead
 
     !> BLACS context
@@ -166,8 +167,8 @@ contains
     !> Instance
     type(TElpa), intent(out) :: this
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: env
 
     !> Input structure read from config file
     type(TElpaInp), intent(inout) :: inp
@@ -183,6 +184,7 @@ contains
 
   #:if WITH_ELPA
 
+    call this%commBinding%bind(env%mpi%comm)
     this%matrixSize = nBasisFn
     this%contextOrig = env%blacs%orbitalGrid%ctxt
 
@@ -199,7 +201,7 @@ contains
     end if
 
     if (inp%redistributeFactor /= 1 .or. allocated(inp%redistributeRanks)) then
-      call this%initRedistribute(inp%redistributeFactor, inp%redistributeRanks, env%mpi%groupComm)
+      call this%initRedistribute(inp%redistributeFactor, inp%redistributeRanks, env%mpi%comm)
 
       if (.not. this%joinElpaCalls) then
         this%desc(:) = 0
@@ -216,7 +218,7 @@ contains
     if (this%redistributing) then
       call this%initConfig(this%redistributeGrid, this%redistributeComm, env%blacs%rowBlockSize)
     else
-      call this%initConfig(env%blacs%orbitalGrid, env%mpi%groupComm, env%blacs%rowBlockSize)
+      call this%initConfig(env%blacs%orbitalGrid, env%mpi%comm, env%blacs%rowBlockSize)
     end if
 
     if (timingLevel < 0) then
@@ -224,7 +226,7 @@ contains
       if (this%redistributing) then
         this%printTimings = this%redistributeComm%lead
       else
-        this%printTimings = env%mpi%groupComm%lead
+        this%printTimings = env%mpi%comm%lead
       end if
     end if
 
@@ -307,7 +309,7 @@ contains
 
 
   !> Initialize matrix redistribution
-  subroutine TElpa_initRedistribute(this, nprocStep, ranks, groupComm)
+  subroutine TElpa_initRedistribute(this, nprocStep, ranks, comm)
 
     !> Instance
     class(TElpa), intent(inout) :: this
@@ -319,8 +321,8 @@ contains
     !> Which processes to choose from the group communicator
     integer, allocatable, intent(inout) :: ranks(:)
 
-    !> Group communicator from which a new communicator will be created
-    type(mpifx_comm), intent(in) :: groupComm
+    !> Communicator of the process group from which a new communicator will be created
+    type(mpifx_comm), intent(in) :: comm
 
     integer :: np_rows, np_cols, row, col
     integer :: nprocs, splitkey, rankkey, iproc
@@ -328,13 +330,13 @@ contains
     integer, allocatable :: gridmap(:,:)
 
     if (.not. allocated(ranks)) then
-      if (nprocStep < 1 .or. modulo(groupComm%size, nprocStep) /= 0) then
+      if (nprocStep < 1 .or. modulo(comm%size, nprocStep) /= 0) then
         call error("Invalid value for number of processes in ELPA redistribution")
       end if
 
-      nprocs = groupComm%size / nprocStep
+      nprocs = comm%size / nprocStep
       allocate(ranks(nprocs))
-      ranks(1) = groupComm%leadrank
+      ranks(1) = comm%leadrank
       do iproc = 2, nprocs
         ranks(iproc) = ranks(iproc - 1) + nprocStep
       end do
@@ -343,7 +345,7 @@ contains
     nprocs = size(ranks)
 
     do iproc = 1, nprocs
-      if (ranks(iproc) < 0 .or. ranks(iproc) >= groupComm%size) then
+      if (ranks(iproc) < 0 .or. ranks(iproc) >= comm%size) then
         call error("Invalid value for rank in ELPA redistribution")
       end if
     end do
@@ -361,7 +363,7 @@ contains
     do row = 1, np_rows
       do col = 1, np_cols
         gridmap(row, col) = ranks(iproc)
-        if (ranks(iproc) == groupComm%rank) then
+        if (ranks(iproc) == comm%rank) then
           splitkey = 1
         end if
         iproc = iproc + 1
@@ -369,13 +371,13 @@ contains
     end do
 
     ! Ranks in the grid map are relative to the group communicator
-    call this%redistributeGrid%initmappedgrids(gridmap, context=groupComm%id)
+    call this%redistributeGrid%initmappedgrids(gridmap, context=comm%id)
 
     if (splitkey == 1) then
       rankkey = this%redistributeGrid%iproc
     end if
 
-    call groupComm%split(splitkey, rankkey, this%redistributeComm, status)
+    call comm%split(splitkey, rankkey, this%redistributeComm, status)
     if (status /= 0) then
       call error("Error during communicator setup for ELPA redistribution")
     end if
@@ -383,7 +385,6 @@ contains
     this%joinElpaCalls = splitkey == 1
     this%redistributing = .true.
     this%redistributeLead = ranks(1)
-    this%groupComm = groupComm
 
   end subroutine TElpa_initRedistribute
 
@@ -480,10 +481,13 @@ contains
 
 #:for DTYPE, NAME in [('complex', 'Complex'), ('real', 'Real')]
   !> Solve the eigenproblem (${DTYPE}$ case)
-  subroutine TElpa_solve${NAME}$(this, HSqr, SSqr, eigenVals, eigenVecs, hasCholesky)
+  subroutine TElpa_solve${NAME}$(this, env, HSqr, SSqr, eigenVals, eigenVecs, hasCholesky)
 
     !> Instance
     class(TElpa), intent(inout) :: this
+
+    !> Environment of the current process group (the one the solver was initialised for)
+    type(TGroupEnv), intent(in) :: env
 
     !> Hamiltonian
     ${DTYPE}$(dp), intent(inout) :: HSqr(:,:)
@@ -505,6 +509,7 @@ contains
 
   #:if WITH_ELPA
 
+    @:ASSERT(this%commBinding%isBoundTo(env%mpi%comm))
     previousStateExists = .false.
     if (this%autotuning .and. this%joinElpaCalls) then
       if (.not. associated(this%autotune)) then
@@ -591,7 +596,7 @@ contains
       end if
       call blacsfx_gemr2d(this%matrixSize, this%matrixSize, this%eigenvectors${NAME}$, 1, 1,&
           & this%desc, eigenVecs, 1, 1, this%descOrig, this%contextOrig)
-      call mpifx_bcast(this%groupComm, eigenVals, this%redistributeLead)
+      call mpifx_bcast(env%mpi%comm, eigenVals, this%redistributeLead)
       if (this%joinElpaCalls) then
         call this%handle%timer_stop("ELPA redistribute")
       end if

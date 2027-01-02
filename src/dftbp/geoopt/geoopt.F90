@@ -7,7 +7,7 @@
 
 !> General interface for the optimization algorithms
 module dftbp_geoopt_geoopt
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_accuracy, only : dp
   use dftbp_geoopt_conjgrad, only : init, next, reset, TConjGrad
   use dftbp_geoopt_deprecated_steepdesc, only : init, next, reset, TSteepDescDepr
@@ -178,7 +178,7 @@ contains
     type(Tgeoopt), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Function value for last point returned by this routine
     real(dp), intent(in) :: fx

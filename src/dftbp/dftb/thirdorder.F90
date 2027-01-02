@@ -9,7 +9,7 @@
 
 !> Routines implementing the full 3rd order DFTB.
 module dftbp_dftb_thirdorder
-  use dftbp_common_environment, only : TEnvironment
+  use dftbp_common_environment, only : TLocalEnv
   use dftbp_common_accuracy, only : dp, minHubDiff, tolSameDist
   use dftbp_dftb_charges, only : getSummedCharges
   use dftbp_dftb_periodic, only : getNrOfNeighbours, TNeighbourList
@@ -152,7 +152,7 @@ contains
     class(TThirdOrder), intent(inout) :: this
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Neighbour list
     type(TNeighbourList), intent(in) :: neighList

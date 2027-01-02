@@ -11,10 +11,10 @@
 !> The main routines for DFTB+
 module dftbp_dftbplus_main
   use dftbp_common_accuracy, only : dp, elecTolMax, tolSameDist
+  use dftbp_common_buildconfig, only : withMpi
   use dftbp_common_constants, only : pi
-  use dftbp_common_environment, only : globalTimers, TEnvironment
+  use dftbp_common_environment, only : globalTimers, TLocalEnv, TGroupEnv, TEnvPartition
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
-  use dftbp_common_globalenv, only : withMpi
   use dftbp_common_hamiltoniantypes, only : hamiltonianTypes
   use dftbp_common_status, only : TStatus
   use dftbp_derivs_numderivs2, only : dipoleAdd, getHessianMatrix, next, polAdd, TNumderivs
@@ -163,7 +163,7 @@ contains
     type(TDftbPlusMain), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Geometry steps so far
     integer :: iGeoStep
@@ -218,7 +218,7 @@ contains
 
     ! Main geometry loop
     geoOpt: do iGeoStep = 0, this%nGeoSteps
-      tWriteRestart = env%tGlobalLead .and. needsRestartWriting(this%geometryChanges%isgeoopt .or.&
+      tWriteRestart = env%isGlobalLead .and. needsRestartWriting(this%geometryChanges%isgeoopt .or.&
           & allocated(this%geoOpt), this%geometryChanges%tMd, iGeoStep, this%nGeoSteps,&
           & this%restartFreq)
 
@@ -257,6 +257,7 @@ contains
 
       end do lpDets
 
+      call env%globalTimer%startTimer(globalTimers%postSCC)
       call this%deltaDftb%postProcessDets(this%dftbEnergy, this%qOutput, this%qDets,&
           & this%qBlockOut, this%qBlockDets, this%dipoleMoment, this%totalStress,&
           & this%tripletStress, this%mixedStress, this%derivs, this%tripletDerivs, this%mixedDerivs)
@@ -270,7 +271,7 @@ contains
       end if
 
       if (this%tWriteDetailedOut .and. this%deltaDftb%nDeterminant() > 1) then
-        call writeDetailedOut2Dets(env, this%fdDetailedOut, userOut, tAppendDetailedOut,&
+        call writeDetailedOut2Dets(env%TLocalEnv, this%fdDetailedOut, userOut, tAppendDetailedOut,&
             & this%dftbEnergy, this%electronicSolver, this%deltaDftb, this%q0, this%orb,&
             & this%qOutput, this%qDets, this%qBlockDets, this%species, this%iAtInCentralRegion,&
             & this%tPrintMulliken, this%cm5Cont, this%tPrintForces, this%tStress,&
@@ -303,6 +304,7 @@ contains
       end if
 
       if (tExitGeoOpt) then
+        call env%globalTimer%stopTimer(globalTimers%postSCC)
         exit geoOpt
       end if
 
@@ -310,8 +312,8 @@ contains
           & this%geometryChanges%tLatOpt, this%indMovedAtom)
     #:if WITH_SOCKETS
       if (this%tSocket) then
-        call sendEnergyAndForces(env, this%socket, this%dftbEnergy(this%deltaDftb%iFinal),&
-            & this%derivs, this%totalStress, this%cellVol)
+        call sendEnergyAndForces(env%TLocalEnv, this%socket,&
+            & this%dftbEnergy(this%deltaDftb%iFinal), this%derivs, this%totalStress, this%cellVol)
       end if
     #:endif
 
@@ -331,7 +333,7 @@ contains
 
       if ((this%writeBondPopul .or. this%writeBondEnergy .or. this%writeBondOrder) .and.&
           & .not. this%tRestartNoSC) then
-        call getBondInfo(this, env)
+        call getBondInfo(this, env%TLocalEnv)
       end if
 
       if (this%tDipole.and.allocated(this%derivDriver)) then
@@ -368,7 +370,7 @@ contains
     call env%globalTimer%startTimer(globalTimers%postGeoOpt)
 
   #:if WITH_SOCKETS
-    if (this%tSocket .and. env%tGlobalLead) then
+    if (this%tSocket .and. env%isGlobalLead) then
       call this%socket%shutdown()
     end if
   #:endif
@@ -379,7 +381,7 @@ contains
 
     tGeomEnd = this%geometryChanges%tMd .or. tGeomEnd .or. this%geometryChanges%tDerivs
 
-    if (env%tGlobalLead) then
+    if (env%isGlobalLead) then
       if (this%tWriteDetailedOut) then
         call writeDetailedOut7(this%fdDetailedOut%unit,&
             & this%geometryChanges%isgeoopt .or. allocated(this%geoOpt), tGeomEnd,&
@@ -398,7 +400,7 @@ contains
       end if
     end if
 
-    if (env%tGlobalLead .and. this%geometryChanges%tDerivs) then
+    if (env%isGlobalLead .and. this%geometryChanges%tDerivs) then
       if (this%tDipole) then
         if (this%doPerturbEachGeom) then
           call getHessianMatrix(this%derivDriver, pDynMatrix, pDipDerivMatrix, pPolDerivMatrix)
@@ -451,15 +453,15 @@ contains
 
     ! Here time propagation is called
     if (allocated(this%electronDynamics)) then
-      call runDynamics(this%electronDynamics, this%boundaryCond, this%eigvecsReal, this%H0,&
-          & this%species, this%q0, this%referenceN0, this%ints, this%filling, this%neighbourList,&
-          & this%nNeighbourSK, this%symNeighbourList, this%nNeighbourCamSym,&
-          & this%denseDesc%iAtomStart, this%iSparseStart, this%img2CentCell, this%orb, this%coord0,&
-          & this%spinW, this%repulsive, env, this%tDualSpinOrbit, this%xi, this%thirdOrd,&
-          & this%solvation, this%eFieldScaling, this%hybridXc, this%qDepExtPot, this%dftbU,&
-          & this%iAtInCentralRegion, this%tFixEf, this%Ef, this%coord, this%onsiteElements,&
-          & this%skHamCont, this%skOverCont, this%latVec, this%invLatVec, this%iCellVec,&
-          & this%rCellVec, this%cellVec, this%electronicSolver, this%densityMatrix,&
+      call runDynamics(this%electronDynamics, env, this%envPart%group, this%boundaryCond,&
+          & this%eigvecsReal, this%H0, this%species, this%q0, this%referenceN0, this%ints,&
+          & this%filling, this%neighbourList, this%nNeighbourSK, this%symNeighbourList,&
+          & this%nNeighbourCamSym, this%denseDesc%iAtomStart, this%iSparseStart, this%img2CentCell,&
+          & this%orb, this%coord0, this%spinW, this%repulsive, this%tDualSpinOrbit, this%xi,&
+          & this%thirdOrd, this%solvation, this%eFieldScaling, this%hybridXc, this%qDepExtPot,&
+          & this%dftbU, this%iAtInCentralRegion, this%tFixEf, this%Ef, this%coord,&
+          & this%onsiteElements, this%skHamCont, this%skOverCont, this%latVec, this%invLatVec,&
+          & this%iCellVec, this%rCellVec, this%cellVec, this%electronicSolver, this%densityMatrix,&
           & this%eigvecsCplx, this%taggedWriter, this%refExtPot, errStatus)
       if (errStatus%hasError()) then
         call error(errStatus%message)
@@ -468,7 +470,7 @@ contains
 
   #:if WITH_TRANSPORT
 
-    if (env%tGlobalLead .and. this%isAContactCalc) then
+    if (env%isGlobalLead .and. this%isAContactCalc) then
       ! Note: shift and charges are saved in QM representation (not UD)
       call writeContactShifts(env%stdOut, this%transpar%contacts(this%transpar%taskContInd)%name,&
           & this%orb, this%potential%coulombShell, this%qOutput, this%Ef, this%qBlockOut,&
@@ -476,23 +478,23 @@ contains
     end if
 
     if (this%tLocalCurrents) then
-      call this%negfInt%local_currents(env, this%parallelKS%localKS, this%ints%hamiltonian,&
-          & this%ints%overlap, this%neighbourList, this%nNeighbourSK, this%cutOff%skCutoff,&
-          & this%denseDesc%iAtomStart, this%iSparseStart, this%img2CentCell, this%iCellVec,&
-          & this%cellVec, this%rCellVec, this%orb, this%kPoint, this%kWeight, this%coord0Fold,&
-          & this%species0, this%speciesName, this%mu, this%lCurrArray, errStatus)
+      call this%negfInt%local_currents(env, this%envPart, this%parallelKS%localKS,&
+          & this%ints%hamiltonian, this%ints%overlap, this%neighbourList, this%nNeighbourSK,&
+          & this%cutOff%skCutoff, this%denseDesc%iAtomStart, this%iSparseStart, this%img2CentCell,&
+          & this%iCellVec, this%cellVec, this%rCellVec, this%orb, this%kPoint, this%kWeight,&
+          & this%coord0Fold, this%species0, this%speciesName, this%mu, this%lCurrArray, errStatus)
       if (errStatus%hasError()) then
         call error(errStatus%message)
       end if
     end if
 
     if (this%tTunn) then
-      call this%negfInt%calc_current(env, this%parallelKS%localKS, this%ints%hamiltonian,&
-          & this%ints%overlap, this%neighbourList%iNeighbour, this%nNeighbourSK,&
-          & this%densedesc%iAtomStart, this%iSparseStart, this%img2CentCell, this%iCellVec,&
-          & this%cellVec, this%orb, this%kPoint, this%kWeight, this%tunneling, this%current,&
-          & this%ldos, this%leadCurrents, this%writeTunn, this%tWriteLDOS, this%regionLabelLDOS,&
-          & this%mu)
+      call this%negfInt%calc_current(env, this%envPart, this%parallelKS%localKS,&
+          & this%ints%hamiltonian, this%ints%overlap, this%neighbourList%iNeighbour,&
+          & this%nNeighbourSK, this%densedesc%iAtomStart, this%iSparseStart, this%img2CentCell,&
+          & this%iCellVec, this%cellVec, this%orb, this%kPoint, this%kWeight, this%tunneling,&
+          & this%current, this%ldos, this%leadCurrents, this%writeTunn, this%tWriteLDOS,&
+          & this%regionLabelLDOS, this%mu)
     end if
 
   #:endif
@@ -504,7 +506,7 @@ contains
       end if
     end if
 
-    if (env%tGlobalLead .and. this%tWriteDetailedOut) then
+    if (env%isGlobalLead .and. this%tWriteDetailedOut) then
       call closeFile(this%fdDetailedOut)
     end if
 
@@ -516,12 +518,12 @@ contains
       if (this%nSpin > 2) then
         call error("Pipek-Mezey localisation not implemented for non-colinear DFTB")
       end if
-      call calcPipekMezeyLocalisation(env, this%pipekMezey, this%tPrintEigvecsTxt, this%nEl,&
-          & this%filling, this%ints, this%kPoint, this%neighbourList, this%nNeighbourSk,&
-          & this%denseDesc, this%iSparseStart, this%img2CentCell, this%iCellVec, this%cellVec,&
-          & this%runId, this%orb, this%species, this%speciesName, this%parallelKS, localisation,&
-          & this%eigvecsReal, this%SSqrReal, this%eigvecsCplx, this%SSqrCplx, this%tHelical,&
-          & this%coord)
+      call calcPipekMezeyLocalisation(env, this%envPart, this%pipekMezey,&
+          & this%tPrintEigvecsTxt, this%nEl, this%filling, this%ints, this%kPoint,&
+          & this%neighbourList, this%nNeighbourSk, this%denseDesc, this%iSparseStart,&
+          & this%img2CentCell, this%iCellVec, this%cellVec, this%runId, this%orb, this%species,&
+          & this%speciesName, this%parallelKS, localisation, this%eigvecsReal, this%SSqrReal,&
+          & this%eigvecsCplx, this%SSqrCplx, this%tHelical, this%coord)
     end if
 
     if (this%tWriteAutotest.and..not.this%tRestartNoSC) then
@@ -678,7 +680,7 @@ contains
   subroutine processPotentials(env, this, iSccIter, updateScc, q, qBlock, qiBlock, errStatus)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Global variables
     type(TDftbPlusMain), intent(inout) :: this
@@ -725,10 +727,10 @@ contains
 
       call getChargePerShell(q, this%orb, this%species, this%chargePerShell)
 
-      call addChargePotentials(env, this%scc, this%tblite, updateScc, q, this%q0,&
-          & this%chargePerShell, this%orb, this%multipoleInp, this%species, this%neighbourList,&
-          & this%img2CentCell, this%spinW, this%solvation, this%thirdOrd, this%dispersion,&
-          & this%potential, errStatus)
+      call addChargePotentials(env, this%envPart%group, this%scc, this%tblite, updateScc, q,&
+          & this%q0, this%chargePerShell, this%orb, this%multipoleInp, this%species,&
+          & this%neighbourList, this%img2CentCell, this%spinW, this%solvation, this%thirdOrd,&
+          & this%dispersion, this%potential, errStatus)
       @:PROPAGATE_ERROR(errStatus)
 
       if (allocated(this%mdftb)) then
@@ -767,7 +769,7 @@ contains
   subroutine processOutputCharges(env, this)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Global variables
     type(TDftbPlusMain), intent(inout) :: this
@@ -786,8 +788,9 @@ contains
           allocate(SSqrReal, mold=this%sSqrReal)
         end if
       #:if WITH_SCALAPACK
-        call unpackHSRealBlacs(env%blacs, this%ints%overlap, this%neighbourList%iNeighbour,&
-            & this%nNeighbourSK, this%iSparseStart, this%img2CentCell, this%denseDesc, SSqrReal)
+        call unpackHSRealBlacs(this%envPart%group%blacs, this%ints%overlap,&
+            & this%neighbourList%iNeighbour, this%nNeighbourSK, this%iSparseStart,&
+            & this%img2CentCell, this%denseDesc, SSqrReal)
       #:else
         call unpackHS(SSqrReal, this%ints%overlap, this%neighbourList%iNeighbour,&
             & this%nNeighbourSK, this%denseDesc%iAtomStart, this%iSparseStart, this%img2CentCell)
@@ -798,11 +801,11 @@ contains
           call error("Non-collinear hybrids not implemented yet for MPI enabled builds")
         end if
         if (this%tPeriodic) then
-          call denseSubtractDensityOfAtomsRealPeriodicBlacs(env, this%parallelKS, this%q0,&
-              & this%denseDesc, SSqrReal, this%densityMatrix%deltaRhoOut)
+          call denseSubtractDensityOfAtomsRealPeriodicBlacs(this%envPart%group, this%parallelKS,&
+              & this%q0, this%denseDesc, SSqrReal, this%densityMatrix%deltaRhoOut)
         else
-          call denseSubtractDensityOfAtomsRealNonperiodicBlacs(env, this%parallelKS, this%q0,&
-              & this%denseDesc, this%densityMatrix%deltaRhoOut)
+          call denseSubtractDensityOfAtomsRealNonperiodicBlacs(this%envPart%group, this%parallelKS,&
+              & this%q0, this%denseDesc, this%densityMatrix%deltaRhoOut)
         end if
       #:else
         if (this%t2Component) then
@@ -823,12 +826,12 @@ contains
         end if
 
         if (this%hybridXc%hybridXcAlg == hybridXcAlgo%matrixBased) then
-          call denseSubtractDensityOfAtomsCmplxPeriodicGlobal(env, this%ints, this%denseDesc,&
-              & this%neighbourList, this%kPoint, this%densityMatrix%iKiSToiGlobalKS,&
-              & this%nNeighbourSK, this%iCellVec, this%cellVec, this%iSparseStart,&
-              & this%img2CentCell, this%q0, this%densityMatrix%deltaRhoOutCplx)
+          call denseSubtractDensityOfAtomsCmplxPeriodicGlobal(env%TLocalEnv, this%ints,&
+              & this%denseDesc, this%neighbourList, this%kPoint,&
+              & this%densityMatrix%iKiSToiGlobalKS, this%nNeighbourSK, this%iCellVec, this%cellVec,&
+              & this%iSparseStart, this%img2CentCell, this%q0, this%densityMatrix%deltaRhoOutCplx)
         else
-          call denseSubtractDensityOfAtomsCmplxPeriodic(env, this%ints, this%denseDesc,&
+          call denseSubtractDensityOfAtomsCmplxPeriodic(env%TLocalEnv, this%ints, this%denseDesc,&
               & this%parallelKS, this%neighbourList, this%kPoint, this%nNeighbourSK, this%iCellVec,&
               & this%cellVec, this%iSparseStart, this%img2CentCell, this%q0,&
               & this%densityMatrix%deltaRhoOutCplx)
@@ -840,7 +843,7 @@ contains
               & this%densityMatrix%deltaRhoOutCplxHS)
         #:if WITH_MPI
           ! Distribute all square, real-space density matrices to all nodes via global summation
-          call mpifx_allreduceip(env%mpi%interGroupComm, this%densityMatrix%deltaRhoOutCplxHS,&
+          call mpifx_allreduceip(this%envPart%cross%mpi%comm, this%densityMatrix%deltaRhoOutCplxHS,&
               & MPI_SUM)
         #:endif
         end if
@@ -887,7 +890,7 @@ contains
     type(TDftbPlusMain), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     real(dp), allocatable :: bondPop(:,:), bondEner(:,:), bondOrder(:,:)
 
@@ -914,7 +917,7 @@ contains
     end if
   #:endif
 
-    if (env%tGlobalLead) then
+    if (env%isGlobalLead) then
       call writeBondInfo(bondPop, bondEner, bondOrder, this%tWriteAutotest, autotestTag,&
           & this%tWriteResultsTag, resultsTag, this%taggedWriter)
     end if
@@ -927,7 +930,7 @@ contains
       & tStopScc, errStatus)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Global variables
     type(TDftbPlusMain), intent(inout) :: this
@@ -987,22 +990,22 @@ contains
             @:PROPAGATE_ERROR(errStatus)
 
           else
-            call getNextInputDensityReal(env, this%parallelKS, this%SSqrReal, this%ints,&
-                & this%neighbourList, this%nNeighbourSK, this%denseDesc, this%iSparseStart,&
-                & this%img2CentCell, this%chrgMixerReal, this%qOutput, this%orb, this%tHelical,&
-                & this%species0, this%species, this%coord, iGeoStep, iSccIter, this%minSccIter,&
-                & this%maxSccIter, this%sccTol, tStopScc, this%tReadChrg, this%q0, this%hybridXc,&
-                & this%qInput, sccErrorQ, tConverged, this%densityMatrix, this%qBlockIn,&
-                & this%qBlockOut, errStatus)
+            call getNextInputDensityReal(env, this%envPart, this%parallelKS,&
+                & this%SSqrReal, this%ints, this%neighbourList, this%nNeighbourSK, this%denseDesc,&
+                & this%iSparseStart, this%img2CentCell, this%chrgMixerReal, this%qOutput,&
+                & this%orb, this%tHelical, this%species0, this%species, this%coord, iGeoStep,&
+                & iSccIter, this%minSccIter, this%maxSccIter, this%sccTol, tStopScc,&
+                & this%tReadChrg, this%q0, this%hybridXc, this%qInput, sccErrorQ, tConverged,&
+                & this%densityMatrix, this%qBlockIn, this%qBlockOut, errStatus)
           end if
           @:PROPAGATE_ERROR(errStatus)
         else
-          call getNextInputDensityCplx(env, this%ints, this%neighbourList, this%nNeighbourSK,&
-              & this%denseDesc, this%iSparseStart, this%img2CentCell, this%chrgMixerReal,&
-              & this%chrgMixerCmplx, this%qOutput, this%orb, this%parallelKS, this%kPoint,&
-              & this%kWeight, iGeoStep, iSccIter, this%minSccIter, this%maxSccIter, this%sccTol,&
-              & tStopScc, this%tReadChrg, this%checkStopHybridCalc, this%q0, this%iCellVec,&
-              & this%cellVec, this%hybridXc, this%qInput, sccErrorQ, tConverged,&
+          call getNextInputDensityCplx(env, this%envPart%group, this%ints, this%neighbourList,&
+              & this%nNeighbourSK, this%denseDesc, this%iSparseStart, this%img2CentCell,&
+              & this%chrgMixerReal, this%chrgMixerCmplx, this%qOutput, this%orb, this%parallelKS,&
+              & this%kPoint, this%kWeight, iGeoStep, iSccIter, this%minSccIter, this%maxSccIter,&
+              & this%sccTol, tStopScc, this%tReadChrg, this%checkStopHybridCalc, this%q0,&
+              & this%iCellVec, this%cellVec, this%hybridXc, this%qInput, sccErrorQ, tConverged,&
               & this%densityMatrix, this%qBlockIn, this%qBlockOut)
         end if
       end if
@@ -1011,7 +1014,7 @@ contains
           & diffElec)
       if (this%tNegf) call printSccHeader(env%stdOut)
 
-      tWriteSccRestart = env%tGlobalLead .and. needsSccRestartWriting(this%restartFreq,&
+      tWriteSccRestart = env%isGlobalLead .and. needsSccRestartWriting(this%restartFreq,&
           & iGeoStep, iSccIter, this%minSccIter, this%maxSccIter, this%geometryChanges%tMd,&
           & this%geometryChanges%isgeoopt .or. allocated(this%geoOpt),&
           & this%geometryChanges%tDerivs, tConverged, this%tReadChrg, tStopScc) .and.&
@@ -1106,7 +1109,7 @@ contains
     type(TDftbPlusMain), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Current geometry step
     integer, intent(in) :: iGeoStep
@@ -1181,22 +1184,22 @@ contains
     end if
 
     if (this%tCoordsChanged) then
-      call handleCoordinateChange(env, this%boundaryCond, this%coord0, this%latVec, this%invLatVec,&
-          & this%species0, this%cutOff, this%orb, this%tPeriodic, this%tRealHS, this%tHelical,&
-          & this%scc, this%tblite, this%repulsive, this%dispersion, this%solvation,&
-          & this%areSolventNeighboursSym, this%thirdOrd, this%hybridXc, this%reks, this%mdftb,&
-          & this%img2CentCell, this%iCellVec, this%neighbourList, this%symNeighbourList,&
-          & this%nAllAtom, this%coord0Fold, this%coord, this%species, this%cellVec, this%rCellVec,&
-          & this%denseDesc, this%nNeighbourSk, this%nNeighbourCam, this%nNeighbourCamSym,&
-          & this%ints, this%H0, this%rhoPrim, this%iRhoPrim, this%ERhoPrim, this%iSparseStart,&
-          & this%cm5Cont, this%skOverCont, this%areNeighSetExternal, errStatus)
+      call handleCoordinateChange(env, this%envPart%group, this%boundaryCond, this%coord0,&
+          & this%latVec, this%invLatVec, this%species0, this%cutOff, this%orb, this%tPeriodic,&
+          & this%tRealHS, this%tHelical, this%scc, this%tblite, this%repulsive, this%dispersion,&
+          & this%solvation, this%areSolventNeighboursSym, this%thirdOrd, this%hybridXc, this%reks,&
+          & this%mdftb, this%img2CentCell, this%iCellVec, this%neighbourList,&
+          & this%symNeighbourList, this%nAllAtom, this%coord0Fold, this%coord, this%species,&
+          & this%cellVec, this%rCellVec, this%denseDesc, this%nNeighbourSk, this%nNeighbourCam,&
+          & this%nNeighbourCamSym, this%ints, this%H0, this%rhoPrim, this%iRhoPrim, this%ERhoPrim,&
+          & this%iSparseStart, this%cm5Cont, this%skOverCont, this%areNeighSetExternal, errStatus)
       @:PROPAGATE_ERROR(errStatus)
       this%tCoordsChanged = .false.
     end if
 
   #:if WITH_TRANSPORT
     if (this%tNegf .and. isFirstDet) then
-      call setupNegfStuff(env, this%negfInt, this%denseDesc, this%transpar, this%ginfo,&
+      call setupNegfStuff(env%TLocalEnv, this%negfInt, this%denseDesc, this%transpar, this%ginfo,&
           & this%neighbourList, this%nNeighbourSK, this%img2CentCell, this%orb)
     end if
   #:endif
@@ -1222,8 +1225,8 @@ contains
 
     if (this%electronicSolver%isElsiSolver .and. isFirstDet .and. .not. this%tLargeDenseMatrices)&
         & then
-      call this%electronicSolver%elsi%updateGeometry(env, this%neighbourList, this%nNeighbourSK,&
-          & this%denseDesc%iAtomStart, this%iSparseStart, this%img2CentCell)
+      call this%electronicSolver%elsi%updateGeometry(this%envPart%group, this%neighbourList,&
+          & this%nNeighbourSK, this%denseDesc%iAtomStart, this%iSparseStart, this%img2CentCell)
     end if
 
     if (isFirstDet) then
@@ -1264,7 +1267,7 @@ contains
     end if
 
     if (allocated(this%halogenXCorrection)) then
-      call this%halogenXCorrection%getEnergies(env, this%dftbEnergy(&
+      call this%halogenXCorrection%getEnergies(env%TLocalEnv, this%dftbEnergy(&
           & this%deltaDftb%iDeterminant)%atomHalogenX, this%coord, this%species,&
           & this%neighbourList, this%img2CentCell)
     end if
@@ -1299,6 +1302,7 @@ contains
           & this%species, this%orb, this%iSparseStart, this%img2CentCell, this%potential,&
           & this%mdftb, allocated(this%reks), this%ints%hamiltonian, this%ints%iHamiltonian)
       tExitGeoOpt = .true.
+      call env%globalTimer%stopTimer(globalTimers%preSccInit)
       return
     end if
 
@@ -1309,8 +1313,8 @@ contains
     end if
 
     if (.not.this%tRestartNoSC) then
-      call initSccLoop(env, this%tSccCalc, this%xlbomdIntegrator, this%minSccIter, this%maxSccIter,&
-          & this%sccTol, tConverged, this%tNegf, this%reks)
+      call initSccLoop(env%TLocalEnv, this%tSccCalc, this%xlbomdIntegrator, this%minSccIter,&
+          & this%maxSccIter, this%sccTol, tConverged, this%tNegf, this%reks)
     else
       tConverged = .true.
     end if
@@ -1324,48 +1328,48 @@ contains
       lpSCC_REKS: do iSccIter = 1, this%maxSccIter
 
         if (iSccIter == 1) then
-          call getReksInitialSettings(env, this%denseDesc, this%h0, this%ints, this%neighbourList,&
-              & this%nNeighbourSK, this%iSparseStart, this%img2CentCell, this%electronicSolver,&
-              & iGeoStep, this%HSqrReal, this%SSqrReal, this%eigvecsReal, this%eigen, this%reks,&
-              & errStatus)
+          call getReksInitialSettings(env%TLocalEnv, this%denseDesc, this%h0, this%ints,&
+              & this%neighbourList, this%nNeighbourSK, this%iSparseStart, this%img2CentCell,&
+              & this%electronicSolver, iGeoStep, this%HSqrReal, this%SSqrReal, this%eigvecsReal,&
+              & this%eigen, this%reks, errStatus)
           @:PROPAGATE_ERROR(errStatus)
         end if
 
-        call getDensityMatrixL(env, this%denseDesc, this%neighbourList, this%nNeighbourSK,&
-            & this%iSparseStart, this%img2CentCell, this%orb, this%species, this%coord,&
-            & this%tPeriodic, this%tHelical, this%eigvecsReal, this%parallelKS, this%rhoPrim,&
-            & this%SSqrReal, this%rhoSqrReal, this%q0, this%densityMatrix, this%hybridXc,&
-            & this%reks, this%apiCallBack, errstatus)
+        call getDensityMatrixL(env, this%envPart%group, this%denseDesc, this%neighbourList,&
+            & this%nNeighbourSK, this%iSparseStart, this%img2CentCell, this%orb, this%species,&
+            & this%coord, this%tPeriodic, this%tHelical, this%eigvecsReal, this%parallelKS,&
+            & this%rhoPrim, this%SSqrReal, this%rhoSqrReal, this%q0, this%densityMatrix,&
+            & this%hybridXc, this%reks, this%apiCallBack, errstatus)
         @:PROPAGATE_ERROR(errStatus)
 
         call getMullikenPopulationL(env, this%denseDesc, this%neighbourList, this%nNeighbourSK,&
             & this%img2CentCell, this%iSparseStart, this%orb, this%rhoPrim, this%ints,&
             & this%iRhoPrim, this%qBlockOut, this%qiBlockOut, this%qNetAtom, this%reks)
 
-        call getHamiltonianLandEnergyL(env, this%denseDesc, this%scc, this%tblite, this%orb,&
-            & this%species, this%neighbourList, this%symNeighbourList, this%nNeighbourSK,&
-            & this%iSparseStart, this%img2CentCell, this%H0, this%ints, this%spinW, this%cellVol,&
-            & this%extPressure, this%dftbEnergy(1), this%q0, this%iAtInCentralRegion,&
-            & this%solvation, this%thirdOrd, this%potential, this%hybridXc, this%nNeighbourCam,&
-            & this%nNeighbourCamSym, this%tDualSpinOrbit, this%xi, this%isExtField, this%isXlbomd,&
-            & this%dftbU, this%dftbEnergy(1)%TS, this%qDepExtPot, this%qBlockOut, this%qiBlockOut,&
-            & this%tFixEf, this%Ef, this%rhoPrim, this%onSiteElements, this%dispersion, tConverged,&
-            & this%species0, this%referenceN0, this%qNetAtom, this%multipoleOut, this%mdftb,&
-            & this%reks, errStatus)
+        call getHamiltonianLandEnergyL(env, this%envPart%group, this%denseDesc, this%scc,&
+            & this%tblite, this%orb, this%species, this%neighbourList, this%symNeighbourList,&
+            & this%nNeighbourSK, this%iSparseStart, this%img2CentCell, this%H0, this%ints,&
+            & this%spinW, this%cellVol, this%extPressure, this%dftbEnergy(1), this%q0,&
+            & this%iAtInCentralRegion, this%solvation, this%thirdOrd, this%potential,&
+            & this%hybridXc, this%nNeighbourCam, this%nNeighbourCamSym, this%tDualSpinOrbit,&
+            & this%xi, this%isExtField, this%isXlbomd, this%dftbU, this%dftbEnergy(1)%TS,&
+            & this%qDepExtPot, this%qBlockOut, this%qiBlockOut, this%tFixEf, this%Ef, this%rhoPrim,&
+            & this%onSiteElements, this%dispersion, tConverged, this%species0, this%referenceN0,&
+            & this%qNetAtom, this%multipoleOut, this%mdftb, this%reks, errStatus)
         @:PROPAGATE_ERROR(errStatus)
-        call optimizeFONsAndWeights(env, this%eigvecsReal, this%filling, this%dftbEnergy(1),&
-            & this%reks)
+        call optimizeFONsAndWeights(env%TLocalEnv, this%eigvecsReal, this%filling,&
+            & this%dftbEnergy(1), this%reks)
 
-        call getFockandDiag(env, this%denseDesc, this%neighbourList, this%nNeighbourSK,&
+        call getFockandDiag(env%TLocalEnv, this%denseDesc, this%neighbourList, this%nNeighbourSK,&
             & this%iSparseStart, this%img2CentCell, this%eigvecsReal, this%electronicSolver,&
             & this%eigen, this%reks)
 
         ! Creates (delta) density matrix for averaged state from real eigenvectors.
-        call getDensityFromRealEigvecs(env, this%denseDesc, this%filling(:,1,:),&
-            & this%neighbourList, this%nNeighbourSK, this%iSparseStart, this%img2CentCell,&
-            & this%orb, this%species, this%coord, this%tPeriodic, this%tHelical, this%eigVecsReal,&
-            & this%parallelKS, this%densityMatrix, this%rhoPrim, this%SSqrReal, this%rhoSqrReal,&
-            & this%hybridXc, this%apiCallBack, errStatus)
+        call getDensityFromRealEigvecs(env, this%envPart%group, this%denseDesc,&
+            & this%filling(:,1,:), this%neighbourList, this%nNeighbourSK, this%iSparseStart,&
+            & this%img2CentCell, this%orb, this%species, this%coord, this%tPeriodic, this%tHelical,&
+            & this%eigVecsReal, this%parallelKS, this%densityMatrix, this%rhoPrim, this%SSqrReal,&
+            & this%rhoSqrReal, this%hybridXc, this%apiCallBack, errStatus)
         @:PROPAGATE_ERROR(errStatus)
         ! For hybrid xc-functional calculations deduct atomic charges from deltaRho
         if (this%isHybridXc) then
@@ -1398,16 +1402,16 @@ contains
 
           call printReksSAInfo(this%reks, env%stdOut, this%dftbEnergy(1)%Eavg)
 
-          call getStateInteraction(env, this%denseDesc, this%neighbourList, this%nNeighbourSK,&
-              & this%iSparseStart, this%img2CentCell, this%coord, this%iAtInCentralRegion,&
-              & this%eigvecsReal, this%electronicSolver, this%eigen, this%qOutput, this%q0,&
-              & this%tDipole, dipoleTmp, this%reks)
+          call getStateInteraction(env%TLocalEnv, this%denseDesc, this%neighbourList,&
+              & this%nNeighbourSK, this%iSparseStart, this%img2CentCell, this%coord,&
+              & this%iAtInCentralRegion, this%eigvecsReal, this%electronicSolver, this%eigen,&
+              & this%qOutput, this%q0, this%tDipole, dipoleTmp, this%reks)
           call assignDipoleMoment(dipoleTmp, this%dipoleMoment, this%deltaDftb%iDeterminant,&
               & this%tDipole, this%reks, isSingleState=.true.)
 
-          call getReksEnProperties(env, this%denseDesc, this%neighbourList, this%nNeighbourSK,&
-              & this%img2CentCell, this%iSparseStart, this%eigvecsReal, this%coord0, this%reks,&
-              & this%densityMatrix, errStatus)
+          call getReksEnProperties(env%TLocalEnv, this%denseDesc, this%neighbourList,&
+              & this%nNeighbourSK, this%img2CentCell, this%iSparseStart, this%eigvecsReal,&
+              & this%coord0, this%reks, this%densityMatrix, errStatus)
           @:PROPAGATE_ERROR(errStatus)
 
           if (this%tWriteDetailedOut .and. this%deltaDftb%nDeterminant() == 1) then
@@ -1479,19 +1483,19 @@ contains
 
           call convertToUpDownRepr(this%ints%hamiltonian, this%ints%iHamiltonian)
 
-          call getDensity(env, this%negfInt, iSccIter, this%denseDesc, this%ints,&
-              & this%neighbourList, this%symNeighbourList, this%nNeighbourSk, this%iSparseStart,&
-              & this%img2CentCell, this%iCellVec, this%cellVec, this%kPoint, this%kWeight,&
-              & this%orb, this%tHelical, this%coord, this%species, this%electronicSolver,&
-              & this%rCellVec, this%latVec, this%invLatVec, this%tPeriodic, this%tRealHS,&
-              & this%tSpinSharedEf, this%tSpinOrbit, this%tDualSpinOrbit, this%tFillKSep,&
-              & this%tFixEf, this%tMulliken, this%iDistribFn, this%tempElec, this%nEl,&
-              & this%parallelKS, this%Ef, this%mu, this%dftbEnergy(this%deltaDftb%iDeterminant),&
-              & this%hybridXc, this%eigen, this%filling, this%rhoPrim, this%xi, this%orbitalL,&
-              & this%HSqrReal, this%SSqrReal, this%eigvecsReal, this%iRhoPrim, this%HSqrCplx,&
-              & this%SSqrCplx, this%eigvecsCplx, this%rhoSqrReal, this%densityMatrix,&
-              & this%nNeighbourCam, this%nNeighbourCamSym, this%deltaDftb, this%apiCallBack,&
-              & this%dangerousChanges, errStatus)
+          call getDensity(env, this%envPart, this%negfInt, iSccIter,&
+              & this%denseDesc, this%ints, this%neighbourList, this%symNeighbourList,&
+              & this%nNeighbourSk, this%iSparseStart, this%img2CentCell, this%iCellVec,&
+              & this%cellVec, this%kPoint, this%kWeight, this%orb, this%tHelical, this%coord,&
+              & this%species, this%electronicSolver, this%rCellVec, this%latVec, this%invLatVec,&
+              & this%tPeriodic, this%tRealHS, this%tSpinSharedEf, this%tSpinOrbit,&
+              & this%tDualSpinOrbit, this%tFillKSep, this%tFixEf, this%tMulliken, this%iDistribFn,&
+              & this%tempElec, this%nEl, this%parallelKS, this%Ef, this%mu,&
+              & this%dftbEnergy(this%deltaDftb%iDeterminant), this%hybridXc, this%eigen,&
+              & this%filling, this%rhoPrim, this%xi, this%orbitalL, this%HSqrReal, this%SSqrReal,&
+              & this%eigvecsReal, this%iRhoPrim, this%HSqrCplx, this%SSqrCplx, this%eigvecsCplx,&
+              & this%rhoSqrReal, this%densityMatrix, this%nNeighbourCam, this%nNeighbourCamSym,&
+              & this%deltaDftb, this%apiCallBack, this%dangerousChanges, errStatus)
           if (errStatus%hasError()) call error(errStatus%message)
 
           if (this%tWriteBandDat .and. (this%tWriteCharges .or. tWriteRestart)) then
@@ -1567,14 +1571,14 @@ contains
         if (.not. this%electronicSolver%partialDiag%isSufficient) then
           ! the states calculated so far do not reach high enough above the chemical potential for
           ! the fillings to be reliable, so more of them are needed before this can converge
-          call growPartialDiag(env, this)
+          call growPartialDiag(env%TLocalEnv, this)
           tConverged = .false.
         end if
 
         if (allocated(this%dispersion) .and. .not. tConverged) then
           call this%dispersion%updateOnsiteCharges(this%qNetAtom, this%orb, this%referenceN0,&
               & this%species0, tConverged)
-          call calcDispersionEnergy(env, this%dispersion,&
+          call calcDispersionEnergy(env%TLocalEnv, this%dispersion,&
               & this%dftbEnergy(this%deltaDftb%iDeterminant)%atomDisp,&
               & this%dftbEnergy(this%deltaDftb%iDeterminant)%Edisp, this%iAtInCentralRegion)
         end if
@@ -1595,14 +1599,14 @@ contains
           call blacsfx_gemr2d(this%denseDesc%nOrb, this%denseDesc%nOrb,&
               & this%eigvecsReal(:,:,iKS), 1, 1, this%denseDesc%blacsOrbSqr,&
               & this%eigVecsRealReordered(:,:,iKS), 1, 1, this%denseDesc%blacsColumnSqr,&
-              & env%blacs%orbitalGrid%ctxt)
+              & this%envPart%group%blacs%orbitalGrid%ctxt)
         end do
       else if (allocated(this%eigvecsCplx)) then
         do iKS = 1, this%parallelKS%nLocalKS
           call blacsfx_gemr2d(this%denseDesc%nOrb, this%denseDesc%nOrb,&
               & this%eigvecsCplx(:,:,iKS), 1, 1, this%denseDesc%blacsOrbSqr,&
               & this%eigVecsCplxReordered(:,:,iKS), 1, 1, this%denseDesc%blacsColumnSqr,&
-              & env%blacs%orbitalGrid%ctxt)
+              & this%envPart%group%blacs%orbitalGrid%ctxt)
         end do
       end if
     end if
@@ -1614,7 +1618,7 @@ contains
       ! non-converged SCC.
       call this%dispersion%updateOnsiteCharges(this%qNetAtom, this%orb, this%referenceN0,&
           & this%species0, tConverged .or. .not. this%isSccConvRequired)
-      call calcDispersionEnergy(env, this%dispersion,&
+      call calcDispersionEnergy(env%TLocalEnv, this%dispersion,&
           & this%dftbEnergy(this%deltaDftb%iDeterminant)%atomDisp,&
           & this%dftbEnergy(this%deltaDftb%iDeterminant)%Edisp,&
           & this%iAtInCentralRegion)
@@ -1684,18 +1688,19 @@ contains
 
     call env%globalTimer%startTimer(globalTimers%eigvecWriting)
     if (this%tPrintEigVecs) then
-      call writeEigenvectors(env, this%runId, this%neighbourList, this%nNeighbourSk, this%cellVec,&
-          & this%iCellVec, this%denseDesc, this%iSparseStart, this%img2CentCell, this%species,&
-          & this%speciesName, this%orb, this%kPoint, this%ints%overlap, this%parallelKS,&
-          & this%tPrintEigvecsTxt, this%eigvecsReal, this%SSqrReal, this%eigvecsCplx, this%SSqrCplx)
+      call writeEigenvectors(env, this%envPart, this%runId, this%neighbourList,&
+          & this%nNeighbourSk, this%cellVec, this%iCellVec, this%denseDesc, this%iSparseStart,&
+          & this%img2CentCell, this%species, this%speciesName, this%orb, this%kPoint,&
+          & this%ints%overlap, this%parallelKS, this%tPrintEigvecsTxt, this%eigvecsReal,&
+          & this%SSqrReal, this%eigvecsCplx, this%SSqrCplx)
     end if
 
     if (this%tProjEigenvecs) then
-      call writeProjectedEigenvectors(env, this%regionLabels, this%eigen, this%neighbourList,&
-          & this%nNeighbourSk, this%cellVec, this%iCellVec, this%denseDesc, this%iSparseStart,&
-          & this%img2CentCell, this%orb, this%ints%overlap, this%kPoint, this%kWeight,&
-          & this%iOrbRegion, this%parallelKS, this%eigvecsReal, this%SSqrReal, this%eigvecsCplx,&
-          & this%SSqrCplx)
+      call writeProjectedEigenvectors(env, this%envPart, this%regionLabels,&
+          & this%eigen, this%neighbourList, this%nNeighbourSk, this%cellVec, this%iCellVec,&
+          & this%denseDesc, this%iSparseStart, this%img2CentCell, this%orb, this%ints%overlap,&
+          & this%kPoint, this%kWeight, this%iOrbRegion, this%parallelKS, this%eigvecsReal,&
+          & this%SSqrReal, this%eigvecsCplx, this%SSqrCplx)
     end if
     call env%globalTimer%stopTimer(globalTimers%eigvecWriting)
 
@@ -1715,10 +1720,10 @@ contains
 
     if (this%isLinResp) then
       call env%globalTimer%startTimer(globalTimers%lrExcitation)
-      call calculateLinRespExcitations(env, this%linearResponse, this%parallelKS, this%scc,&
-          & this%qOutput, this%q0, this%ints, this%eigvecsReal, this%eigen(:,1,:),&
-          & this%filling(:,1,:), this%coord, this%species, this%speciesName, this%orb,&
-          & this%skHamCont, this%skOverCont, autotestTag, resultsTag, this%taggedWriter,&
+      call calculateLinRespExcitations(env, this%envPart, this%linearResponse,&
+          & this%parallelKS, this%scc, this%qOutput, this%q0, this%ints, this%eigvecsReal,&
+          & this%eigen(:,1,:), this%filling(:,1,:), this%coord, this%species, this%speciesName,&
+          & this%orb, this%skHamCont, this%skOverCont, autotestTag, resultsTag, this%taggedWriter,&
           & this%runId, this%neighbourList, this%nNeighbourSK, this%denseDesc, this%iSparseStart,&
           & this%img2CentCell, this%tWriteAutotest, this%tWriteResultsTag, this%tCasidaForces,&
           & this%tLinRespZVect, this%tPrintExcitedEigvecs, this%tPrintEigvecsTxt, this%nonSccDeriv,&
@@ -1735,9 +1740,10 @@ contains
       if (withMpi) then
         call error("pp-RPA calc. does not work with MPI yet")
       end if
-      call ppRPAenergies(this%ppRPA, env, this%denseDesc, this%eigvecsReal, this%eigen(:,1,:),&
-          & this%scc, this%SSqrReal, this%species0, this%nEl(1), this%neighbourList%iNeighbour,&
-          & this%img2CentCell, this%orb, this%tWriteAutotest, autotestTag, this%taggedWriter)
+      call ppRPAenergies(this%ppRPA, env%TLocalEnv, this%denseDesc, this%eigvecsReal,&
+          & this%eigen(:,1,:), this%scc, this%SSqrReal, this%species0, this%nEl(1),&
+          & this%neighbourList%iNeighbour, this%img2CentCell, this%orb, this%tWriteAutotest,&
+          & autotestTag, this%taggedWriter)
     end if
 
     if (this%isXlbomd) then
@@ -1782,10 +1788,10 @@ contains
     if (this%tForces) then
       call env%globalTimer%startTimer(globalTimers%forceCalc)
       if (allocated(this%reks)) then
-        call getReksGradients(env, this%denseDesc, this%scc, this%hybridXc, this%dispersion,&
-            & this%neighbourList, this%nNeighbourSK, this%iSparseStart, this%img2CentCell,&
-            & this%orb, this%nonSccDeriv, this%skHamCont, this%skOverCont, this%repulsive,&
-            & this%coord, this%coord0, this%species, this%q0, this%eigvecsReal,&
+        call getReksGradients(env, this%envPart%group, this%denseDesc, this%scc, this%hybridXc,&
+            & this%dispersion, this%neighbourList, this%nNeighbourSK, this%iSparseStart,&
+            & this%img2CentCell, this%orb, this%nonSccDeriv, this%skHamCont, this%skOverCont,&
+            & this%repulsive, this%coord, this%coord0, this%species, this%q0, this%eigvecsReal,&
             & this%chrgForces, this%ints%overlap, this%spinW, this%derivs, this%tWriteAutotest,&
             & autotestTag, this%taggedWriter, this%reks, errStatus,&
             & symNeighbourList=this%symNeighbourList, nNeighbourCamSym=this%nNeighbourCamSym)
@@ -1797,27 +1803,25 @@ contains
         call assignDipoleMoment(dipoleTmp, this%dipoleMoment, this%deltaDftb%iDeterminant,&
             & this%tDipole, this%reks, isSingleState=.false.)
       else
-        call env%globalTimer%startTimer(globalTimers%energyDensityMatrix)
-        call getEnergyWeightedDensity(env, this%negfInt, this%electronicSolver, this%denseDesc,&
-            & this%forceType, this%filling, this%eigen, this%kPoint, this%kWeight,&
-            & this%neighbourList, this%nNeighbourSK, this%orb, this%iSparseStart,&
-            & this%img2CentCell, this%iCellVec, this%cellVec, this%tRealHS, this%ints,&
-            & this%parallelKS, this%tHelical, this%species, this%coord, iSccIter, this%mu,&
-            & this%ERhoPrim, this%densityMatrix, this%eigvecsReal, this%SSqrReal, this%eigvecsCplx,&
-            & this%SSqrCplx, errStatus)
+        call getEnergyWeightedDensity(env, this%envPart, this%negfInt,&
+            & this%electronicSolver, this%denseDesc, this%forceType, this%filling, this%eigen,&
+            & this%kPoint, this%kWeight, this%neighbourList, this%nNeighbourSK, this%orb,&
+            & this%iSparseStart, this%img2CentCell, this%iCellVec, this%cellVec, this%tRealHS,&
+            & this%ints, this%parallelKS, this%tHelical, this%species, this%coord, iSccIter,&
+            & this%mu, this%ERhoPrim, this%densityMatrix, this%eigvecsReal, this%SSqrReal,&
+            & this%eigvecsCplx, this%SSqrCplx, errStatus)
         @:PROPAGATE_ERROR(errStatus)
-        call env%globalTimer%stopTimer(globalTimers%energyDensityMatrix)
-        call getGradients(env, this%parallelKS, this%boundaryCond, this%scc, this%tblite,&
-            & this%isExtField, this%isXlbomd, this%nonSccDeriv, this%rhoPrim, this%ERhoPrim,&
-            & this%qOutput, this%q0, this%skHamCont, this%skOverCont, this%repulsive,&
-            & this%neighbourList, this%symNeighbourList, this%nNeighbourSk, this%nNeighbourCamSym,&
-            & this%iCellVec, this%cellVec, this%rCellVec, this%invLatVec, this%species,&
-            & this%img2CentCell, this%iSparseStart, this%orb, this%potential, this%coord,&
-            & this%derivs, this%groundDerivs, this%tripletderivs, this%mixedderivs, this%iRhoPrim,&
-            & this%thirdOrd, this%solvation, this%areSolventNeighboursSym, this%qDepExtPot,&
-            & this%chrgForces, this%dispersion, this%hybridXc, this%mdftb, this%SSqrReal,&
-            & this%ints, this%denseDesc, this%halogenXCorrection, this%tHelical, this%coord0,&
-            & this%deltaDftb, this%tPeriodic, this%tRealHS, this%kPoint, this%kWeight,&
+        call getGradients(env, this%envPart%group, this%parallelKS, this%boundaryCond, this%scc,&
+            & this%tblite, this%isExtField, this%isXlbomd, this%nonSccDeriv, this%rhoPrim,&
+            & this%ERhoPrim, this%qOutput, this%q0, this%skHamCont, this%skOverCont,&
+            & this%repulsive, this%neighbourList, this%symNeighbourList, this%nNeighbourSk,&
+            & this%nNeighbourCamSym, this%iCellVec, this%cellVec, this%rCellVec, this%invLatVec,&
+            & this%species, this%img2CentCell, this%iSparseStart, this%orb, this%potential,&
+            & this%coord, this%derivs, this%groundDerivs, this%tripletderivs, this%mixedderivs,&
+            & this%iRhoPrim, this%thirdOrd, this%solvation, this%areSolventNeighboursSym,&
+            & this%qDepExtPot, this%chrgForces, this%dispersion, this%hybridXc, this%mdftb,&
+            & this%SSqrReal, this%ints, this%denseDesc, this%halogenXCorrection, this%tHelical,&
+            & this%coord0, this%deltaDftb, this%tPeriodic, this%tRealHS, this%kPoint, this%kWeight,&
             & this%densityMatrix, errStatus)
         @:PROPAGATE_ERROR(errStatus)
 
@@ -1827,7 +1831,7 @@ contains
               & this%naCouplings, this%energiesCasida, env%stdOut)
         else if (this%tCasidaForces) then
           if(this%linearResponse%tNaCoupling) then
-            call writeExcitedStateForces(env, excFrcOut, this%derivs, this%excitedDerivs, &
+            call writeExcitedStateForces(env%TLocalEnv, excFrcOut, this%derivs, this%excitedDerivs,&
                 & this%linearResponse%indNACouplings)
           else
             this%derivs(:,:) = this%derivs + this%excitedDerivs(:,:,1)
@@ -1844,9 +1848,9 @@ contains
       if (this%tStress) then
         call env%globalTimer%startTimer(globalTimers%stressCalc)
         if (allocated(this%reks)) then
-          call getReksStress(env, this%denseDesc, this%scc, this%nonSccDeriv, this%skHamCont,&
-              & this%skOverCont, this%repulsive, this%neighbourList, this%nNeighbourSk,&
-              & this%species, this%img2CentCell, this%iSparseStart, this%orb,&
+          call getReksStress(env, this%envPart%group, this%denseDesc, this%scc, this%nonSccDeriv,&
+              & this%skHamCont, this%skOverCont, this%repulsive, this%neighbourList,&
+              & this%nNeighbourSk, this%species, this%img2CentCell, this%iSparseStart, this%orb,&
               & this%dispersion, this%coord, this%q0, this%invLatVec, this%cellVol,&
               & this%totalStress, this%totalLatDeriv, this%intPressure, this%reks, errStatus)
           @:PROPAGATE_ERROR(errStatus)
@@ -1882,8 +1886,10 @@ contains
         & .or. allocated(this%geoOpt), this%geometryChanges%tMd, iGeoStep, this%nGeoSteps,&
         & this%restartFreq))) then
       call this%electrostatPot%evaluate(env, this%scc, this%eField)
-      call writeEsp(this%electrostatPot, env, iGeoStep, this%nGeoSteps)
+      call writeEsp(this%electrostatPot, env%TLocalEnv, iGeoStep, this%nGeoSteps)
     end if
+
+    call env%globalTimer%stopTimer(globalTimers%postSCC)
 
   end subroutine processGeometry
 
@@ -1892,7 +1898,7 @@ contains
   subroutine processPerturbations(env, this, errStatus)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Global variables
     type(TDftbPlusMain), intent(inout) :: this
@@ -1916,9 +1922,9 @@ contains
       end if
       call env%globalTimer%startTimer(globalTimers%perturb)
       call env%globalTimer%startTimer(globalTimers%perturb_dx)
-      call this%response%dxAtom(env, this%parallelKS, this%filling, this%eigen, this%eigVecsReal,&
-          & this%eigvecsCplx, this%rhoPrim, this%potential, this%qOutput, this%q0,&
-          & this%ints%hamiltonian, this%ints%overlap, this%skHamCont, this%skOverCont,&
+      call this%response%dxAtom(env, this%envPart%group, this%parallelKS, this%filling, this%eigen,&
+          & this%eigVecsReal, this%eigvecsCplx, this%rhoPrim, this%potential, this%qOutput,&
+          & this%q0, this%ints%hamiltonian, this%ints%overlap, this%skHamCont, this%skOverCont,&
           & this%nonSccDeriv, this%orb, this%nAtom, this%species, this%speciesName,&
           & this%neighbourList, this%nNeighbourSK, this%denseDesc, this%iSparseStart,&
           & this%img2CentCell, this%coord, this%scc, this%maxPerturbIter, this%perturbSccTol,&
@@ -1938,17 +1944,17 @@ contains
     if (this%isEResp) then
       call env%globalTimer%startTimer(globalTimers%perturb)
       call env%globalTimer%startTimer(globalTimers%perturb_efield)
-      call this%response%wrtEField(env, this%parallelKS, this%filling, this%eigen,&
-          & this%eigVecsReal, this%eigvecsCplx, this%ints%hamiltonian, this%ints%overlap,&
-          & this%boundaryCond, this%orb, this%nAtom, this%species, this%neighbourList,&
-          & this%nNeighbourSK, this%denseDesc, this%iSparseStart, this%img2CentCell, this%coord,&
-          & this%coord0, this%scc, this%maxPerturbIter, this%perturbSccTol,&
-          & this%isPerturbConvRequired, this%nMixElements, this%nIneqOrb, this%iEqOrbitals,&
-          & this%tempElec, this%Ef, this%spinW, this%thirdOrd, this%dftbU, this%iEqBlockDftbu,&
-          & this%onSiteElements, this%iEqBlockOnSite, this%hybridXc, this%nNeighbourCam,&
-          & this%chrgMixerReal, this%kPoint, this%kWeight, this%iCellVec, this%cellVec,&
-          & this%polarisability, this%dEidE, this%dqOut, this%neFermi, this%dEfdE, errStatus,&
-          & this%dynRespEFreq)
+      call this%response%wrtEField(env, this%envPart%group, this%parallelKS, this%filling,&
+          & this%eigen, this%eigVecsReal, this%eigvecsCplx, this%ints%hamiltonian,&
+          & this%ints%overlap, this%boundaryCond, this%orb, this%nAtom, this%species,&
+          & this%neighbourList, this%nNeighbourSK, this%denseDesc, this%iSparseStart,&
+          & this%img2CentCell, this%coord, this%coord0, this%scc, this%maxPerturbIter,&
+          & this%perturbSccTol, this%isPerturbConvRequired, this%nMixElements, this%nIneqOrb,&
+          & this%iEqOrbitals, this%tempElec, this%Ef, this%spinW, this%thirdOrd, this%dftbU,&
+          & this%iEqBlockDftbu, this%onSiteElements, this%iEqBlockOnSite, this%hybridXc,&
+          & this%nNeighbourCam, this%chrgMixerReal, this%kPoint, this%kWeight, this%iCellVec,&
+          & this%cellVec, this%polarisability, this%dEidE, this%dqOut, this%neFermi, this%dEfdE,&
+          & errStatus, this%dynRespEFreq)
       call env%globalTimer%stopTimer(globalTimers%perturb_efield)
       call env%globalTimer%stopTimer(globalTimers%perturb)
       @:PROPAGATE_ERROR(errStatus)
@@ -1958,7 +1964,7 @@ contains
       if (this%tWriteBandDat) then
         call writeDerivBandOut(derivEBandOut, this%dEidE, this%kWeight)
       end if
-      if (env%tGlobalLead .and. this%tWriteDetailedOut) then
+      if (env%isGlobalLead .and. this%tWriteDetailedOut) then
         call writeDetailedOut9(this%fdDetailedOut%unit, this%neFermi)
         call writeDetailedOut10(this%fdDetailedOut%unit, this%orb, this%polarisability,&
             & this%dqOut, this%dEfdE, this%dynRespEFreq)
@@ -1967,8 +1973,8 @@ contains
 
     if (this%isKernelResp) then
       call env%globalTimer%startTimer(globalTimers%perturb)
-      call this%response%wrtVAtom(env, this%parallelKS, this%tWriteAutotest, autotestTag,&
-          & this%tWriteResultsTag, resultsTag, this%taggedWriter, this%tWriteBandDat,&
+      call this%response%wrtVAtom(env, this%envPart%group, this%parallelKS, this%tWriteAutotest,&
+          & autotestTag, this%tWriteResultsTag, resultsTag, this%taggedWriter, this%tWriteBandDat,&
           & this%fdDetailedOut, this%filling, this%eigen, this%eigVecsReal, this%eigvecsCplx,&
           & this%ints%hamiltonian, this%ints%overlap, this%orb, this%nAtom, this%species,&
           & this%neighbourList, this%nNeighbourSK, this%denseDesc, this%iSparseStart,&
@@ -1980,7 +1986,7 @@ contains
           & this%cellVec, this%neFermi, errStatus, this%dynKernelFreq, this%tHelical, this%coord)
       call env%globalTimer%stopTimer(globalTimers%perturb)
       @:PROPAGATE_ERROR(errStatus)
-      if (env%tGlobalLead .and. this%tWriteDetailedOut) then
+      if (env%isGlobalLead .and. this%tWriteDetailedOut) then
         call writeDetailedOut9(this%fdDetailedOut%unit, this%neFermi)
       end if
     end if
@@ -1996,19 +2002,19 @@ contains
       else
         allocate(this%dqdxExt(this%nAtom, 3, this%nExtChrg))
       end if
-      call env%globalTimer%startTimer(globalTimers%perturb)
-      call this%response%dxExtCharges(env, this%parallelKS, this%tWriteAutotest, autotestTag,&
-          & this%tWriteResultsTag, resultsTag, this%taggedWriter, this%tWriteBandDat,&
-          & this%tWriteDetailedOut, this%fdDetailedOut, this%filling, this%eigen, this%eigVecsReal,&
-          & this%eigvecsCplx, this%ints%hamiltonian, this%ints%overlap, this%orb, this%nAtom,&
-          & this%species, this%neighbourList, this%nNeighbourSK, this%denseDesc, this%iSparseStart,&
-          & this%img2CentCell, this%scc, this%maxPerturbIter, this%perturbSccTol,&
-          & this%nMixElements, this%nIneqOrb, this%iEqOrbitals, this%tempElec, this%Ef, this%spinW,&
-          & this%thirdOrd, this%dftbU, this%iEqBlockDftbu, this%onSiteElements,&
-          & this%iEqBlockOnSite, this%hybridXc, this%nNeighbourCam, this%chrgMixerReal,&
-          & this%tPeriodic, this%coord, this%kPoint, this%kWeight, this%iCellVec, this%cellVec,&
-          & this%nEFermi, this%extChrgPerturbWRT, nCombinedCharges, wrtCombinedCharges, jacobian,&
-          & this%dqdxExt, errStatus, tmpFreq, this%tHelical)
+      call this%response%dxExtCharges(env, this%envPart%group, this%parallelKS,&
+          & this%tWriteAutotest, autotestTag, this%tWriteResultsTag, resultsTag, this%taggedWriter,&
+          & this%tWriteBandDat, this%tWriteDetailedOut, this%fdDetailedOut, this%filling,&
+          & this%eigen, this%eigVecsReal, this%eigvecsCplx, this%ints%hamiltonian,&
+          & this%ints%overlap, this%orb, this%nAtom, this%species, this%neighbourList,&
+          & this%nNeighbourSK, this%denseDesc, this%iSparseStart, this%img2CentCell, this%scc,&
+          & this%maxPerturbIter, this%perturbSccTol, this%nMixElements, this%nIneqOrb,&
+          & this%iEqOrbitals, this%tempElec, this%Ef, this%spinW, this%thirdOrd, this%dftbU,&
+          & this%iEqBlockDftbu, this%onSiteElements, this%iEqBlockOnSite, this%hybridXc,&
+          & this%nNeighbourCam, this%chrgMixerReal, this%tPeriodic, this%coord, this%kPoint,&
+          & this%kWeight, this%iCellVec, this%cellVec, this%nEFermi, this%extChrgPerturbWRT,&
+          & nCombinedCharges, wrtCombinedCharges, jacobian, this%dqdxExt, errStatus, tmpFreq,&
+          & this%tHelical)
       call env%globalTimer%stopTimer(globalTimers%perturb_dxMM)
       call env%globalTimer%stopTimer(globalTimers%perturb)
       @:PROPAGATE_ERROR(errStatus)
@@ -2076,7 +2082,7 @@ contains
     type(TDftbPlusMain), intent(inout) :: this
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Current geometry step
     integer, intent(in) :: iGeoStep
@@ -2167,7 +2173,7 @@ contains
     else if (this%geometryChanges%isgeoopt) then
       this%tCoordsChanged = .true.
       if (tCoordStep) then
-        call getNextCoordinateOptStep(env, this%pGeoCoordOpt,&
+        call getNextCoordinateOptStep(env%TLocalEnv, this%pGeoCoordOpt,&
             & this%dftbEnergy(this%deltaDftb%iFinal), this%derivs, this%indMovedAtom, this%coord0,&
             & diffGeo, tCoordEnd, .not. this%tCasidaForces)
         if (.not. this%geometryChanges%tLatOpt) then
@@ -2177,10 +2183,11 @@ contains
           tCoordStep = .false.
         end if
       else
-        call getNextLatticeOptStep(env, this%pGeoLatOpt, this%dftbEnergy(this%deltaDftb%iFinal),&
-            & constrLatDerivs, this%origLatVec, this%geometryChanges%tLatOptFixAng,&
-            & this%geometryChanges%tLatOptFixLen, this%geometryChanges%tLatOptIsotropic,&
-            & this%indMovedAtom, this%latVec, this%coord0, diffGeo, tGeomEnd)
+        call getNextLatticeOptStep(env%TLocalEnv, this%pGeoLatOpt,&
+            & this%dftbEnergy(this%deltaDftb%iFinal), constrLatDerivs, this%origLatVec,&
+            & this%geometryChanges%tLatOptFixAng, this%geometryChanges%tLatOptFixLen,&
+            & this%geometryChanges%tLatOptIsotropic, this%indMovedAtom, this%latVec, this%coord0,&
+            & diffGeo, tGeomEnd)
         iLatGeoStep = iLatGeoStep + 1
         this%tLatticeChanged = .true.
         if (.not. tGeomEnd .and. this%geometryChanges%tCoordOpt) then
@@ -2337,7 +2344,7 @@ contains
       & recCellVol, extLatDerivs, cellVecs, rCellVecs, boundaryCond, transpar, errStatus)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Lattice vectors
     real(dp), intent(in) :: latVecs(:,:)
@@ -2408,7 +2415,7 @@ contains
       extLatDerivs(:,:) = extPressure * extLatDerivs
     end if
     if (allocated(sccCalc)) then
-      call sccCalc%updateLatVecs(latVecs, recVecs, boundaryCond, cellVol, errStatus)
+      call sccCalc%updateLatVecs(env, latVecs, recVecs, boundaryCond, cellVol, errStatus)
       @:PROPAGATE_ERROR(errStatus)
       mCutOff = max(mCutOff, sccCalc%getCutOff())
     end if
@@ -2443,15 +2450,19 @@ contains
 
 
   !> Does the operations that are necessary after atomic coordinates change
-  subroutine handleCoordinateChange(env, boundaryCond, coord0, latVec, invLatVec, species0, cutOff,&
-      & orb, tPeriodic, tRealHS, tHelical, sccCalc, tblite, repulsive, dispersion, solvation,&
-      & areSolventNeighboursSym, thirdOrd, hybridXc, reks, mdftb, img2CentCell, iCellVec,&
-      & neighbourList, symNeighbourList, nAllAtom, coord0Fold, coord, species, cellVec, rCellVec,&
-      & denseDescr, nNeighbourSK, nNeighbourCam, nNeighbourCamSym, ints, H0, rhoPrim, iRhoPrim,&
-      & ERhoPrim, iSparseStart, cm5Cont, skOverCont, areNeighSetExternal, errStatus)
+  subroutine handleCoordinateChange(env, groupEnv, boundaryCond, coord0, latVec, invLatVec,&
+      & species0, cutOff, orb, tPeriodic, tRealHS, tHelical, sccCalc, tblite, repulsive,&
+      & dispersion, solvation, areSolventNeighboursSym, thirdOrd, hybridXc, reks, mdftb,&
+      & img2CentCell, iCellVec, neighbourList, symNeighbourList, nAllAtom, coord0Fold, coord,&
+      & species, cellVec, rCellVec, denseDescr, nNeighbourSK, nNeighbourCam, nNeighbourCamSym,&
+      & ints, H0, rhoPrim, iRhoPrim, ERhoPrim, iSparseStart, cm5Cont, skOverCont,&
+      & areNeighSetExternal, errStatus)
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Boundary conditions on the calculation
     type(TBoundaryConds), intent(in) :: boundaryCond
@@ -2589,6 +2600,8 @@ contains
     !! sparsity pattern
     integer :: sparseSize
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     coord0Fold(:,:) = coord0
 
     call boundaryCond%foldCoordsToCell(coord0Fold, latVec)
@@ -2633,11 +2646,11 @@ contains
     end if
 
     if (allocated(sccCalc)) then
-      call sccCalc%updateCoords(env, coord0, coord, species, neighbourList)
+      call sccCalc%updateCoords(env, groupEnv, coord0, coord, species, neighbourList)
     end if
 
     if (allocated(tblite)) then
-      call tblite%updateCoords(env, neighbourList, img2CentCell, coord, species)
+      call tblite%updateCoords(env%TLocalEnv, neighbourList, img2CentCell, coord, species)
     end if
 
     if (allocated(mdftb)) then
@@ -2645,7 +2658,7 @@ contains
     end if
 
     if (allocated(repulsive)) then
-      call repulsive%updateCoords(env, coord, species, img2CentCell, neighbourList)
+      call repulsive%updateCoords(env%TLocalEnv, coord, species, img2CentCell, neighbourList)
     end if
 
     if (allocated(dispersion)) then
@@ -2661,7 +2674,7 @@ contains
       end if
     end if
     if (allocated(thirdOrd)) then
-      call thirdOrd%updateCoords(env, neighbourList, species)
+      call thirdOrd%updateCoords(env%TLocalEnv, neighbourList, species)
     end if
     if (allocated(hybridXc)) then
       if (.not. tPeriodic) then
@@ -2675,7 +2688,7 @@ contains
       end if
     end if
     if (allocated(cm5Cont)) then
-       call cm5Cont%updateCoords(env, neighbourList, img2CentCell, coord, species)
+       call cm5Cont%updateCoords(env%TLocalEnv, neighbourList, img2CentCell, coord, species)
     end if
 
   end subroutine handleCoordinateChange
@@ -2688,7 +2701,7 @@ contains
       & img2CentCell, orb)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> NEGF interface
     type(TNegfInt), intent(inout) :: negfInt
@@ -2873,7 +2886,7 @@ contains
       & tConverged, tNegf, reks)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Is this an SCC calculation?
     logical, intent(in) :: tSccCalc
@@ -2954,19 +2967,22 @@ contains
   !! Hamiltonian or the full (unpacked) density matrix, must also invoked from within this routine,
   !! as those unpacked quantities do not exist elsewhere.
   !!
-  subroutine getDensity(env, negfInt, iScc, denseDesc, ints, neighbourList, symNeighbourList,&
-      & nNeighbourSK, iSparseStart, img2CentCell, iCellVec, cellVec, kPoint, kWeight, orb,&
-      & tHelical, coord, species, electronicSolver, rCellVecs, latVecs, recVecs2p, tPeriodic,&
-      & tRealHS, tSpinSharedEf, tSpinOrbit, tDualSpinOrbit, tFillKSep, tFixEf, tMulliken,&
-      & iDistribFn, tempElec, nEl, parallelKS, Ef, mu, energy, hybridXc, eigen, filling, rhoPrim,&
-      & xi, orbitalL, HSqrReal, SSqrReal, eigvecsReal, iRhoPrim, HSqrCplx, SSqrCplx, eigvecsCplx,&
-      & rhoSqrReal, densityMatrix, nNeighbourCam, nNeighbourCamSym, deltaDftb, apiCallBack,&
-      & dangerousChanges, errStatus)
+  subroutine getDensity(env, envPart, negfInt, iScc, denseDesc, ints,&
+      & neighbourList, symNeighbourList, nNeighbourSK, iSparseStart, img2CentCell, iCellVec,&
+      & cellVec, kPoint, kWeight, orb, tHelical, coord, species, electronicSolver, rCellVecs,&
+      & latVecs, recVecs2p, tPeriodic, tRealHS, tSpinSharedEf, tSpinOrbit, tDualSpinOrbit,&
+      & tFillKSep, tFixEf, tMulliken, iDistribFn, tempElec, nEl, parallelKS, Ef, mu, energy,&
+      & hybridXc, eigen, filling, rhoPrim, xi, orbitalL, HSqrReal, SSqrReal, eigvecsReal,&
+      & iRhoPrim, HSqrCplx, SSqrCplx, eigvecsCplx, rhoSqrReal, densityMatrix, nNeighbourCam,&
+      & nNeighbourCamSym, deltaDftb, apiCallBack, dangerousChanges, errStatus)
 
     use dftbp_elecsolvers_dmsolvertypes, only : densityMatrixTypes
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> NEGF interface
     type(TNegfInt), intent(inout) :: negfInt
@@ -3139,6 +3155,8 @@ contains
     !> Status of operation
     type(TStatus), intent(out) :: errStatus
 
+    @:ASSERT(envPart%isPartitionOf(env))
+
     select case (densityMatrix%iDensityMatrixAlgorithm)
 
     case (densityMatrixTypes%none)
@@ -3151,14 +3169,14 @@ contains
 
     case(densityMatrixTypes%fromEigenVecs, densityMatrixTypes%magma_fromEigenVecs)
 
-      call getDensityFromDenseDiag(env, denseDesc, ints, neighbourList, symNeighbourList,&
-          & nNeighbourSK, iSparseStart, img2CentCell, iCellVec, cellVec, kPoint, kWeight, orb,&
-          & tHelical, coord, species, electronicSolver, rCellVecs, latVecs, recVecs2p, tPeriodic,&
-          & tRealHS, tSpinSharedEf, tSpinOrbit, tDualSpinOrbit, tFillKSep, tFixEf, tMulliken,&
-          & iDistribFn, tempElec, nEl, parallelKS, Ef, energy, hybridXc, eigen, filling, rhoPrim,&
-          & xi, orbitalL, HSqrReal, SSqrReal, eigvecsReal, iRhoPrim, HSqrCplx, SSqrCplx,&
-          & eigvecsCplx, rhoSqrReal, densityMatrix, nNeighbourCam, nNeighbourCamSym, deltaDftb,&
-          & apiCallBack, dangerousChanges, errStatus)
+      call getDensityFromDenseDiag(env, envPart, denseDesc, ints, neighbourList,&
+          & symNeighbourList, nNeighbourSK, iSparseStart, img2CentCell, iCellVec, cellVec, kPoint,&
+          & kWeight, orb, tHelical, coord, species, electronicSolver, rCellVecs, latVecs,&
+          & recVecs2p, tPeriodic, tRealHS, tSpinSharedEf, tSpinOrbit, tDualSpinOrbit, tFillKSep,&
+          & tFixEf, tMulliken, iDistribFn, tempElec, nEl, parallelKS, Ef, energy, hybridXc, eigen,&
+          & filling, rhoPrim, xi, orbitalL, HSqrReal, SSqrReal, eigvecsReal, iRhoPrim, HSqrCplx,&
+          & SSqrCplx, eigvecsCplx, rhoSqrReal, densityMatrix, nNeighbourCam, nNeighbourCamSym,&
+          & deltaDftb, apiCallBack, dangerousChanges, errStatus)
       @:PROPAGATE_ERROR(errStatus)
     case(densityMatrixTypes%elecSolverProvided)
 
@@ -3166,10 +3184,10 @@ contains
       if (electronicSolver%iSolver == electronicSolverTypes%GF) then
 
       #:if WITH_TRANSPORT
-        call negfInt%calcdensity_green(iSCC, env, parallelKS%localKS, ints%hamiltonian,&
-            & ints%overlap, neighbourlist%iNeighbour, nNeighbourSK, denseDesc%iAtomStart,&
-            & iSparseStart, img2CentCell, iCellVec, cellVec, orb, kPoint, kWeight, mu, rhoPrim,&
-            & energy%Eband, Ef, energy%E0, energy%TS)
+        call negfInt%calcdensity_green(env, envPart, iSCC, parallelKS%localKS,&
+            & ints%hamiltonian, ints%overlap, neighbourlist%iNeighbour, nNeighbourSK,&
+            & denseDesc%iAtomStart, iSparseStart, img2CentCell, iCellVec, cellVec, orb, kPoint,&
+            & kWeight, mu, rhoPrim, energy%Eband, Ef, energy%E0, energy%TS)
       #:else
         call error("Internal error: getDensity : GF solver called although code compiled without&
             & transport")
@@ -3178,11 +3196,12 @@ contains
 
       else
 
-        call electronicSolver%elsi%getDensity(env, denseDesc, ints%hamiltonian, ints%overlap,&
-            & neighbourList, nNeighbourSK, iSparseStart, img2CentCell, iCellVec, cellVec, kPoint,&
-            & kWeight, tHelical, orb, species, coord, tRealHS, tSpinSharedEf, tSpinOrbit,&
-            & tDualSpinOrbit, tMulliken, parallelKS, Ef, energy, rhoPrim, energy%Eband, energy%TS,&
-            & ints%iHamiltonian, xi, orbitalL, HSqrReal, SSqrReal, iRhoPrim, HSqrCplx, SSqrCplx)
+        call electronicSolver%elsi%getDensity(env, envPart%group, denseDesc, ints%hamiltonian,&
+            & ints%overlap, neighbourList, nNeighbourSK, iSparseStart, img2CentCell, iCellVec,&
+            & cellVec, kPoint, kWeight, tHelical, orb, species, coord, tRealHS, tSpinSharedEf,&
+            & tSpinOrbit, tDualSpinOrbit, tMulliken, parallelKS, Ef, energy, rhoPrim,&
+            & energy%Eband, energy%TS, ints%iHamiltonian, xi, orbitalL, HSqrReal, SSqrReal,&
+            & iRhoPrim, HSqrCplx, SSqrCplx)
 
       end if
       call env%globalTimer%stopTimer(globalTimers%densityMatrix)
@@ -3193,17 +3212,20 @@ contains
 
 
   !> Returns the density matrix using dense diagonalisation.
-  subroutine getDensityFromDenseDiag(env, denseDesc, ints, neighbourList, symNeighbourList,&
-      & nNeighbourSK, iSparseStart, img2CentCell, iCellVec, cellVec, kPoint, kWeight, orb,&
-      & tHelical, coord, species, electronicSolver, rCellVecs, latVecs, recVecs2p, tPeriodic,&
-      & tRealHS, tSpinSharedEf, tSpinOrbit, tDualSpinOrbit, tFillKSep, tFixEf, tMulliken,&
-      & iDistribFn, tempElec, nEl, parallelKS, Ef, energy, hybridXc, eigen, filling, rhoPrim, xi,&
-      & orbitalL, HSqrReal, SSqrReal, eigvecsReal, iRhoPrim, HSqrCplx, SSqrCplx, eigvecsCplx,&
-      & rhoSqrReal, densityMatrix, nNeighbourCam, nNeighbourCamSym, deltaDftb, apiCallBack,&
-      & dangerousChanges, errStatus)
+  subroutine getDensityFromDenseDiag(env, envPart, denseDesc, ints, neighbourList,&
+      & symNeighbourList, nNeighbourSK, iSparseStart, img2CentCell, iCellVec, cellVec, kPoint,&
+      & kWeight, orb, tHelical, coord, species, electronicSolver, rCellVecs, latVecs, recVecs2p,&
+      & tPeriodic, tRealHS, tSpinSharedEf, tSpinOrbit, tDualSpinOrbit, tFillKSep, tFixEf,&
+      & tMulliken, iDistribFn, tempElec, nEl, parallelKS, Ef, energy, hybridXc, eigen, filling,&
+      & rhoPrim, xi, orbitalL, HSqrReal, SSqrReal, eigvecsReal, iRhoPrim, HSqrCplx, SSqrCplx,&
+      & eigvecsCplx, rhoSqrReal, densityMatrix, nNeighbourCam, nNeighbourCamSym, deltaDftb,&
+      & apiCallBack, dangerousChanges, errStatus)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -3369,30 +3391,32 @@ contains
 
     integer :: nSpin, nState
 
+    @:ASSERT(envPart%isPartitionOf(env))
+
     nSpin = size(ints%hamiltonian, dim=2)
     call env%globalTimer%startTimer(globalTimers%diagonalization)
     if (nSpin /= 4) then
       if (tRealHS) then
-        call buildAndDiagDenseRealHam(env, denseDesc, ints, species, neighbourList,&
-            & symNeighbourList, nNeighbourSK, iSparseStart, img2CentCell, orb, tPeriodic, tHelical,&
-            & coord, electronicSolver, parallelKS, hybridXc, densityMatrix%deltaRhoIn,&
-            & nNeighbourCam, nNeighbourCamSym, HSqrReal, SSqrReal, eigVecsReal, eigen(:,1,:),&
-            & apiCallBack, dangerousChanges, errStatus)
+        call buildAndDiagDenseRealHam(env, envPart, denseDesc, ints, species,&
+            & neighbourList, symNeighbourList, nNeighbourSK, iSparseStart, img2CentCell, orb,&
+            & tPeriodic, tHelical, coord, electronicSolver, parallelKS, hybridXc,&
+            & densityMatrix%deltaRhoIn, nNeighbourCam, nNeighbourCamSym, HSqrReal, SSqrReal,&
+            & eigVecsReal, eigen(:,1,:), apiCallBack, dangerousChanges, errStatus)
         @:PROPAGATE_ERROR(errStatus)
       else
-        call buildAndDiagDenseCplxHam(env, denseDesc, ints, kPoint, kWeight, neighbourList,&
-            & symNeighbourList, nNeighbourSK, iSparseStart, img2CentCell, rCellVecs, iCellVec,&
-            & recVecs2p, cellVec, electronicSolver, parallelKS, tHelical, orb, species, coord,&
-            & hybridXc, densityMatrix, nNeighbourCamSym, HSqrCplx, SSqrCplx, eigVecsCplx, eigen,&
-            & apiCallBack, dangerousChanges, errStatus)
+        call buildAndDiagDenseCplxHam(env, envPart, denseDesc, ints, kPoint,&
+            & kWeight, neighbourList, symNeighbourList, nNeighbourSK, iSparseStart, img2CentCell,&
+            & rCellVecs, iCellVec, recVecs2p, cellVec, electronicSolver, parallelKS, tHelical,&
+            & orb, species, coord, hybridXc, densityMatrix, nNeighbourCamSym, HSqrCplx, SSqrCplx,&
+            & eigVecsCplx, eigen, apiCallBack, dangerousChanges, errStatus)
         @:PROPAGATE_ERROR(errStatus)
       end if
     else
-      call buildAndDiagDensePauliHam(env, denseDesc, ints, kPoint, neighbourList,&
-          & nNeighbourSK, iSparseStart, img2CentCell, iCellVec, cellVec, orb, electronicSolver,&
-          & parallelKS, hybridXc, densityMatrix%deltaRhoInCplx, nNeighbourCam, nNeighbourCamSym,&
-          & HSqrCplx, SSqrCplx, eigVecsCplx, eigen(:,:,1), apiCallBack, dangerousChanges,&
-          & errStatus, xi, species)
+      call buildAndDiagDensePauliHam(env, envPart, denseDesc, ints, kPoint,&
+          & neighbourList, nNeighbourSK, iSparseStart, img2CentCell, iCellVec, cellVec, orb,&
+          & electronicSolver, parallelKS, hybridXc, densityMatrix%deltaRhoInCplx, nNeighbourCam,&
+          & nNeighbourCamSym, HSqrCplx, SSqrCplx, eigVecsCplx, eigen(:,:,1), apiCallBack,&
+          & dangerousChanges, errStatus, xi, species)
       @:PROPAGATE_ERROR(errStatus)
     end if
     call env%globalTimer%stopTimer(globalTimers%diagonalization)
@@ -3414,14 +3438,14 @@ contains
     call env%globalTimer%startTimer(globalTimers%densityMatrix)
     if (nSpin /= 4) then
       if (tRealHS) then
-        call getDensityFromRealEigvecs(env, denseDesc, filling(:,1,:), neighbourList, nNeighbourSK,&
-            & iSparseStart, img2CentCell, orb, species, coord, tPeriodic, tHelical, eigVecsReal,&
-            & parallelKS, densityMatrix, rhoPrim, SSqrReal, rhoSqrReal, hybridXc, apiCallBack,&
-            & errStatus)
+        call getDensityFromRealEigvecs(env, envPart%group, denseDesc, filling(:,1,:),&
+            & neighbourList, nNeighbourSK, iSparseStart, img2CentCell, orb, species, coord,&
+            & tPeriodic, tHelical, eigVecsReal, parallelKS, densityMatrix, rhoPrim, SSqrReal,&
+            & rhoSqrReal, hybridXc, apiCallBack, errStatus)
         @:PROPAGATE_ERROR(errStatus)
       else
-        call getDensityFromCplxEigvecs(env, denseDesc, filling, kPoint, kWeight, neighbourList,&
-            & nNeighbourSK, iSparseStart, img2CentCell, iCellVec, cellVec, orb,&
+        call getDensityFromCplxEigvecs(env, envPart%group, denseDesc, filling, kPoint, kWeight,&
+            & neighbourList, nNeighbourSK, iSparseStart, img2CentCell, iCellVec, cellVec, orb,&
             & parallelKS, tHelical, species, coord, eigvecsCplx, densityMatrix, rhoPrim, SSqrCplx,&
             & hybridXc, apiCallBack, errStatus)
         @:PROPAGATE_ERROR(errStatus)
@@ -3430,11 +3454,11 @@ contains
     else
       ! Pauli structure of eigenvectors
       filling(:,:,1) = 2.0_dp * filling(:,:,1)
-      call getDensityFromPauliEigvecs(env, denseDesc, tRealHS, tSpinOrbit, tDualSpinOrbit,&
-          & tMulliken, kPoint, kWeight, filling(:,:,1), neighbourList, nNeighbourSK, orb,&
-          & iSparseStart, img2CentCell, iCellVec, cellVec, species, parallelKS, eigVecsCplx,&
-          & SSqrCplx, energy, densityMatrix, rhoPrim, xi, orbitalL, iRhoPrim, apiCallBack,&
-          & errStatus)
+      call getDensityFromPauliEigvecs(env, envPart%group, denseDesc, tRealHS, tSpinOrbit,&
+          & tDualSpinOrbit, tMulliken, kPoint, kWeight, filling(:,:,1), neighbourList,&
+          & nNeighbourSK, orb, iSparseStart, img2CentCell, iCellVec, cellVec, species, parallelKS,&
+          & eigVecsCplx, SSqrCplx, energy, densityMatrix, rhoPrim, xi, orbitalL, iRhoPrim,&
+          & apiCallBack, errStatus)
       @:PROPAGATE_ERROR(errStatus)
       filling(:,:,1) = 0.5_dp * filling(:,:,1)
     end if
@@ -3452,7 +3476,7 @@ contains
   subroutine growPartialDiag(env, this)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Instance
     class(TDftbPlusMain), intent(inout) :: this
@@ -3468,14 +3492,17 @@ contains
 
 
   !> Builds and diagonalises dense Hamiltonians.
-  subroutine buildAndDiagDenseRealHam(env, denseDesc, ints, species, neighbourList,&
-      & symNeighbourList, nNeighbourSK, iSparseStart, img2CentCell, orb, tPeriodic, tHelical,&
-      & coord, electronicSolver, parallelKS, hybridXc, deltaRhoIn, nNeighbourCam,&
+  subroutine buildAndDiagDenseRealHam(env, envPart, denseDesc, ints, species,&
+      & neighbourList, symNeighbourList, nNeighbourSK, iSparseStart, img2CentCell, orb, tPeriodic,&
+      & tHelical, coord, electronicSolver, parallelKS, hybridXc, deltaRhoIn, nNeighbourCam,&
       & nNeighbourCamSym, HSqrReal, SSqrReal, eigvecsReal, eigen, apiCallBack, dangerousChanges,&
       & errStatus)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -3555,6 +3582,8 @@ contains
     integer :: iKS, iSpin, iK
     logical :: isSChanged, isHChanged
 
+    @:ASSERT(envPart%isPartitionOf(env))
+
     eigen(:,:) = 0.0_dp
 
     do iKS = 1, parallelKS%nLocalKS
@@ -3562,24 +3591,25 @@ contains
     #:if WITH_SCALAPACK
       call env%globalTimer%startTimer(globalTimers%sparseToDense)
       if (tHelical) then
-        call unpackHSHelicalRealBlacs(env%blacs, ints%hamiltonian(:,iSpin),&
+        call unpackHSHelicalRealBlacs(envPart%group%blacs, ints%hamiltonian(:,iSpin),&
             & neighbourList%iNeighbour, nNeighbourSK, iSparseStart, img2CentCell, orb, species,&
             & coord, denseDesc, HSqrReal)
-        call unpackHSHelicalRealBlacs(env%blacs, ints%overlap, neighbourList%iNeighbour,&
+        call unpackHSHelicalRealBlacs(envPart%group%blacs, ints%overlap, neighbourList%iNeighbour,&
             & nNeighbourSK, iSparseStart, img2CentCell, orb, species, coord, denseDesc,&
             & SSqrReal)
       else
-        call unpackHSRealBlacs(env%blacs, ints%hamiltonian(:,iSpin), neighbourList%iNeighbour,&
-            & nNeighbourSK, iSparseStart, img2CentCell, denseDesc, HSqrReal)
-        call unpackHSRealBlacs(env%blacs, ints%overlap, neighbourList%iNeighbour, nNeighbourSK,&
-            & iSparseStart, img2CentCell, denseDesc, SSqrReal)
+        call unpackHSRealBlacs(envPart%group%blacs, ints%hamiltonian(:,iSpin),&
+            & neighbourList%iNeighbour, nNeighbourSK, iSparseStart, img2CentCell, denseDesc,&
+            & HSqrReal)
+        call unpackHSRealBlacs(envPart%group%blacs, ints%overlap, neighbourList%iNeighbour,&
+            & nNeighbourSK, iSparseStart, img2CentCell, denseDesc, SSqrReal)
       end if
       call env%globalTimer%stopTimer(globalTimers%sparseToDense)
 
       ! Add hybrid xc-functional contribution to Hamiltonian of current spin-channel
       if (allocated(hybridXc)) then
-        call hybridXc%addCamHamiltonian_real(env, denseDesc, SSqrReal, deltaRhoIn(:,:, iKS),&
-            & HSqrReal, errStatus)
+        call hybridXc%addCamHamiltonian_real(envPart%group, denseDesc, SSqrReal, deltaRhoIn(:,:,&
+            & iKS), HSqrReal, errStatus)
         @:PROPAGATE_ERROR(errStatus)
       end if
 
@@ -3595,8 +3625,8 @@ contains
         end if
       endif
 
-      call diagDenseMtxBlacs(env, electronicSolver, 1, 'V', denseDesc%blacsOrbSqr, HSqrReal,&
-          & SSqrReal, eigen(:,iSpin), eigvecsReal(:,:,iKS), errStatus)
+      call diagDenseMtxBlacs(envPart%group, electronicSolver, 1, 'V', denseDesc%blacsOrbSqr,&
+          & HSqrReal, SSqrReal, eigen(:,iSpin), eigvecsReal(:,:,iKS), errStatus)
       @:PROPAGATE_ERROR(errStatus)
     #:else
       call env%globalTimer%startTimer(globalTimers%sparseToDense)
@@ -3615,9 +3645,9 @@ contains
 
       ! Add hybrid xc-functional contribution to Hamiltonian of current spin-channel
       if (allocated(hybridXc)) then
-        call hybridXc%addCamHamiltonian_real(env, deltaRhoIn(:,:, iKS), SSqrReal, ints%overlap,&
-            & neighbourList%iNeighbour, nNeighbourCam, denseDesc%iAtomStart, iSparseStart, orb,&
-            & img2CentCell, tPeriodic, HSqrReal, errStatus)
+        call hybridXc%addCamHamiltonian_real(env%TLocalEnv, deltaRhoIn(:,:, iKS), SSqrReal,&
+            & ints%overlap, neighbourList%iNeighbour, nNeighbourCam, denseDesc%iAtomStart,&
+            & iSparseStart, orb, img2CentCell, tPeriodic, HSqrReal, errStatus)
         @:PROPAGATE_ERROR(errStatus)
       end if
 
@@ -3633,8 +3663,8 @@ contains
       end if
 
       ! Warning: SSqrReal gets overwritten here
-      call diagDenseMtx(env, electronicSolver, 'V', HSqrReal, SSqrReal, eigen(:, iSpin),&
-          & errStatus)
+      call diagDenseMtx(env%TLocalEnv, electronicSolver, 'V', HSqrReal, SSqrReal, eigen(:,&
+          & iSpin), errStatus)
       @:PROPAGATE_ERROR(errStatus)
       eigvecsReal(:,:,iKS) = HSqrReal
     #:endif
@@ -3642,21 +3672,24 @@ contains
 
   #:if WITH_SCALAPACK
     ! Distribute all eigenvalues to all nodes via global summation
-    call mpifx_allreduceip(env%mpi%interGroupComm, eigen, MPI_SUM)
+    call mpifx_allreduceip(envPart%cross%mpi%comm, eigen, MPI_SUM)
   #:endif
 
   end subroutine buildAndDiagDenseRealHam
 
 
   !> Builds and diagonalises dense k-point dependent Hamiltonians.
-  subroutine buildAndDiagDenseCplxHam(env, denseDesc, ints, kPoint, kWeight, neighbourList,&
-      & symNeighbourList, nNeighbourSK, iSparseStart, img2CentCell, rCellVecs, iCellVec, recVecs2p,&
-      & cellVec, electronicSolver, parallelKS, tHelical, orb, species, coord, hybridXc,&
-      & densityMatrix, nNeighbourCamSym, HSqrCplx, SSqrCplx, eigvecsCplx, eigen, apiCallBack,&
-      & dangerousChanges, errStatus)
+  subroutine buildAndDiagDenseCplxHam(env, envPart, denseDesc, ints, kPoint,&
+      & kWeight, neighbourList, symNeighbourList, nNeighbourSK, iSparseStart, img2CentCell,&
+      & rCellVecs, iCellVec, recVecs2p, cellVec, electronicSolver, parallelKS, tHelical, orb,&
+      & species, coord, hybridXc, densityMatrix, nNeighbourCamSym, HSqrCplx, SSqrCplx,&
+      & eigvecsCplx, eigen, apiCallBack, dangerousChanges, errStatus)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -3756,6 +3789,8 @@ contains
 
     logical :: isSChanged, isHChanged
 
+    @:ASSERT(envPart%isPartitionOf(env))
+
     eigen(:,:,:) = 0.0_dp
 
     if (allocated(hybridXc)) then
@@ -3779,14 +3814,15 @@ contains
         end do
       #:if WITH_SCALAPACK
         ! Distribute overlap matrices to all nodes via global summation
-        call mpifx_allreduceip(env%mpi%globalComm, SSqrCplxCam, MPI_SUM)
+        call mpifx_allreduceip(env%mpi%comm, SSqrCplxCam, MPI_SUM)
       #:endif
       end if
 
       ! Get CAM-Hamiltonian contribution for all spins/k-points
-      call hybridXc%getCamHamiltonian_kpts(env, denseDesc, orb, ints, densityMatrix, neighbourList,&
-          & nNeighbourSK, symNeighbourList, nNeighbourCamSym, iCellVec, cellVec, rCellVecs,&
-          & iSparseStart, img2CentCell, kPoint, kWeight, HSqrCplxCam, errStatus)
+      call hybridXc%getCamHamiltonian_kpts(env, denseDesc, orb, ints,&
+          & densityMatrix, neighbourList, nNeighbourSK, symNeighbourList, nNeighbourCamSym,&
+          & iCellVec, cellVec, rCellVecs, iSparseStart, img2CentCell, kPoint, kWeight,&
+          & HSqrCplxCam, errStatus)
       @:PROPAGATE_ERROR(errStatus)
     end if
 
@@ -3799,21 +3835,22 @@ contains
     #:if WITH_SCALAPACK
       call env%globalTimer%startTimer(globalTimers%sparseToDense)
       if (tHelical) then
-        call unpackHSHelicalCplxBlacs(env%blacs, ints%hamiltonian(:,iSpin), kPoint(:,iK),&
+        call unpackHSHelicalCplxBlacs(envPart%group%blacs, ints%hamiltonian(:,iSpin), kPoint(:,iK),&
             & neighbourList%iNeighbour, nNeighbourSK, iCellVec, cellVec, iSparseStart,&
             & img2CentCell, orb, species, coord, denseDesc, HSqrCplx)
         if (.not. electronicSolver%hasCholesky(iKS)) then
-          call unpackHSHelicalCplxBlacs(env%blacs, ints%overlap, kPoint(:,iK),&
+          call unpackHSHelicalCplxBlacs(envPart%group%blacs, ints%overlap, kPoint(:,iK),&
               & neighbourList%iNeighbour, nNeighbourSK, iCellVec, cellVec, iSparseStart,&
               & img2CentCell, orb, species, coord, denseDesc, SSqrCplx)
         end if
       else
-        call unpackHSCplxBlacs(env%blacs, ints%hamiltonian(:,iSpin), kPoint(:,iK),&
+        call unpackHSCplxBlacs(envPart%group%blacs, ints%hamiltonian(:,iSpin), kPoint(:,iK),&
             & neighbourList%iNeighbour, nNeighbourSK, iCellVec, cellVec, iSparseStart,&
             & img2CentCell, denseDesc, HSqrCplx)
         if (.not. electronicSolver%hasCholesky(iKS)) then
-          call unpackHSCplxBlacs(env%blacs, ints%overlap, kPoint(:,iK), neighbourList%iNeighbour,&
-              & nNeighbourSK, iCellVec, cellVec, iSparseStart, img2CentCell, denseDesc, SSqrCplx)
+          call unpackHSCplxBlacs(envPart%group%blacs, ints%overlap, kPoint(:,iK),&
+              & neighbourList%iNeighbour, nNeighbourSK, iCellVec, cellVec, iSparseStart,&
+              & img2CentCell, denseDesc, SSqrCplx)
         end if
       end if
       call env%globalTimer%stopTimer(globalTimers%sparseToDense)
@@ -3836,8 +3873,8 @@ contains
         end if
       endif
 
-      call diagDenseMtxBlacs(env, electronicSolver, iKS, 'V', denseDesc%blacsOrbSqr, HSqrCplx,&
-          & SSqrCplx, eigen(:,iK,iSpin), eigvecsCplx(:,:,iKS), errStatus)
+      call diagDenseMtxBlacs(envPart%group, electronicSolver, iKS, 'V', denseDesc%blacsOrbSqr,&
+          & HSqrCplx, SSqrCplx, eigen(:,iK,iSpin), eigvecsCplx(:,:,iKS), errStatus)
       @:PROPAGATE_ERROR(errStatus)
 
     #:else
@@ -3874,8 +3911,8 @@ contains
         end if
       endif
 
-      call diagDenseMtx(env, electronicSolver, 'V', HSqrCplx, SSqrCplx, eigen(:, iK, iSpin),&
-          & errStatus)
+      call diagDenseMtx(env%TLocalEnv, electronicSolver, 'V', HSqrCplx, SSqrCplx,&
+          & eigen(:, iK, iSpin), errStatus)
       @:PROPAGATE_ERROR(errStatus)
       eigvecsCplx(:,:, iKS) = HSqrCplx
     #:endif
@@ -3883,20 +3920,24 @@ contains
 
   #:if WITH_SCALAPACK
     ! Distribute all eigenvalues to all nodes via global summation
-    call mpifx_allreduceip(env%mpi%interGroupComm, eigen, MPI_SUM)
+    call mpifx_allreduceip(envPart%cross%mpi%comm, eigen, MPI_SUM)
   #:endif
 
   end subroutine buildAndDiagDenseCplxHam
 
 
   !> Builds and diagonalizes Pauli two-component Hamiltonians.
-  subroutine buildAndDiagDensePauliHam(env, denseDesc, ints, kPoint, neighbourList,&
-      & nNeighbourSK, iSparseStart, img2CentCell, iCellVec, cellVec, orb, electronicSolver,&
-      & parallelKS, hybridXc, deltaRhoIn, nNeighbourCam, nNeighbourCamSym, HSqrCplx,&
-      & SSqrCplx, eigvecsCplx, eigen, apiCallBack, dangerousChanges, errStatus, xi, species)
+  subroutine buildAndDiagDensePauliHam(env, envPart, denseDesc, ints, kPoint,&
+      & neighbourList, nNeighbourSK, iSparseStart, img2CentCell, iCellVec, cellVec, orb,&
+      & electronicSolver, parallelKS, hybridXc, deltaRhoIn, nNeighbourCam, nNeighbourCamSym,&
+      & HSqrCplx, SSqrCplx, eigvecsCplx, eigen, apiCallBack, dangerousChanges, errStatus, xi,&
+      & species)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -3976,24 +4017,26 @@ contains
     integer :: iKS, iK
     logical :: isSChanged, isHChanged
 
+    @:ASSERT(envPart%isPartitionOf(env))
+
     eigen(:,:) = 0.0_dp
     do iKS = 1, parallelKS%nLocalKS
       iK = parallelKS%localKS(1, iKS)
       call env%globalTimer%startTimer(globalTimers%sparseToDense)
     #:if WITH_SCALAPACK
       if (allocated(ints%iHamiltonian)) then
-        call unpackHPauliBlacs(env%blacs, ints%hamiltonian, kPoint(:,iK), neighbourList%iNeighbour,&
-            & nNeighbourSK, iCellVec, cellVec, iSparseStart, img2CentCell, orb%mOrb, denseDesc,&
-            & HSqrCplx, iorig=ints%iHamiltonian)
+        call unpackHPauliBlacs(envPart%group%blacs, ints%hamiltonian, kPoint(:,iK),&
+            & neighbourList%iNeighbour, nNeighbourSK, iCellVec, cellVec, iSparseStart,&
+            & img2CentCell, orb%mOrb, denseDesc, HSqrCplx, iorig=ints%iHamiltonian)
       else
-        call unpackHPauliBlacs(env%blacs, ints%hamiltonian, kPoint(:,iK), neighbourList%iNeighbour,&
-            & nNeighbourSK, iCellVec, cellVec, iSparseStart, img2CentCell, orb%mOrb, denseDesc,&
-            & HSqrCplx)
+        call unpackHPauliBlacs(envPart%group%blacs, ints%hamiltonian, kPoint(:,iK),&
+            & neighbourList%iNeighbour, nNeighbourSK, iCellVec, cellVec, iSparseStart,&
+            & img2CentCell, orb%mOrb, denseDesc, HSqrCplx)
       end if
       if (.not. electronicSolver%hasCholesky(iKS)) then
-        call unpackSPauliBlacs(env%blacs, ints%overlap, kPoint(:,iK), neighbourList%iNeighbour,&
-            & nNeighbourSK, iCellVec, cellVec, iSparseStart, img2CentCell, orb%mOrb, denseDesc,&
-            & SSqrCplx)
+        call unpackSPauliBlacs(envPart%group%blacs, ints%overlap, kPoint(:,iK),&
+            & neighbourList%iNeighbour, nNeighbourSK, iCellVec, cellVec, iSparseStart,&
+            & img2CentCell, orb%mOrb, denseDesc, SSqrCplx)
       end if
 
     #:else
@@ -4014,7 +4057,7 @@ contains
       end if
     #:endif
       if (allocated(xi) .and. .not. allocated(ints%iHamiltonian)) then
-        call addOnsiteSpinOrbitHam(env, xi, species, orb, denseDesc, HSqrCplx)
+        call addOnsiteSpinOrbitHam(envPart%group, xi, species, orb, denseDesc, HSqrCplx)
       end if
       call env%globalTimer%stopTimer(globalTimers%sparseToDense)
     #:if WITH_SCALAPACK
@@ -4031,8 +4074,8 @@ contains
         end if
       endif
 
-      call diagDenseMtxBlacs(env, electronicSolver, iKS, 'V', denseDesc%blacsOrbSqr, HSqrCplx,&
-          & SSqrCplx, eigen(:,iK), eigvecsCplx(:,:,iKS), errStatus)
+      call diagDenseMtxBlacs(envPart%group, electronicSolver, iKS, 'V', denseDesc%blacsOrbSqr,&
+          & HSqrCplx, SSqrCplx, eigen(:,iK), eigvecsCplx(:,:,iKS), errStatus)
       @:PROPAGATE_ERROR(errStatus)
 
     #:else
@@ -4048,7 +4091,8 @@ contains
         end if
       endif
 
-      call diagDenseMtx(env, electronicSolver, 'V', HSqrCplx, SSqrCplx, eigen(:,iK), errStatus)
+      call diagDenseMtx(env%TLocalEnv, electronicSolver, 'V', HSqrCplx, SSqrCplx,&
+          & eigen(:,iK), errStatus)
       @:PROPAGATE_ERROR(errStatus)
       eigvecsCplx(:,:,iKS) = HSqrCplx
 
@@ -4056,19 +4100,23 @@ contains
     end do
 
   #:if WITH_SCALAPACK
-    call mpifx_allreduceip(env%mpi%interGroupComm, eigen, MPI_SUM)
+    call mpifx_allreduceip(envPart%cross%mpi%comm, eigen, MPI_SUM)
   #:endif
 
   end subroutine buildAndDiagDensePauliHam
 
 
   !> Creates sparse density matrix from real eigenvectors.
-  subroutine getDensityFromRealEigvecs(env, denseDesc, filling, neighbourList, nNeighbourSK,&
-      & iSparseStart, img2CentCell, orb, species, coord, tPeriodic, tHelical, eigvecs, parallelKS,&
-      & densityMatrix, rhoPrim, work, rhoSqrReal, hybridXc, apiCallBack, errStatus)
+  subroutine getDensityFromRealEigvecs(env, groupEnv, denseDesc, filling, neighbourList,&
+      & nNeighbourSK, iSparseStart, img2CentCell, orb, species, coord, tPeriodic, tHelical,&
+      & eigvecs, parallelKS, densityMatrix, rhoPrim, work, rhoSqrReal, hybridXc, apiCallBack,&
+      & errStatus)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -4132,6 +4180,8 @@ contains
 
     integer :: iKS, iK, iSpin
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     rhoPrim(:,:) = 0.0_dp
 
     do iKS = 1, parallelKS%nLocalKS
@@ -4139,29 +4189,29 @@ contains
 
     #:if WITH_SCALAPACK
       if (.not. allocated(densityMatrix%deltaRhoOut)) then
-        call densityMatrix%getDensityMatrix(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, work,&
-            & eigvecs(:,:,iKS), filling(:,iSpin), errStatus)
+        call densityMatrix%getDensityMatrix(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr,&
+            & work, eigvecs(:,:,iKS), filling(:,iSpin), errStatus)
         @:PROPAGATE_ERROR(errStatus)
         call env%globalTimer%startTimer(globalTimers%denseToSparse)
         if (tHelical) then
-          call packRhoHelicalRealBlacs(env%blacs, denseDesc, work, neighbourList%iNeighbour,&
+          call packRhoHelicalRealBlacs(groupEnv%blacs, denseDesc, work, neighbourList%iNeighbour,&
               & nNeighbourSK, iSparseStart, img2CentCell, orb, species, coord, rhoPrim(:,iSpin))
         else
-          call packRhoRealBlacs(env%blacs, denseDesc, work, neighbourList%iNeighbour,&
+          call packRhoRealBlacs(groupEnv%blacs, denseDesc, work, neighbourList%iNeighbour,&
               & nNeighbourSK, orb%mOrb, iSparseStart, img2CentCell, rhoPrim(:,iSpin))
         end if
         call env%globalTimer%stopTimer(globalTimers%denseToSparse)
       else
-        call densityMatrix%getDensityMatrix(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr,&
+        call densityMatrix%getDensityMatrix(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr,&
             & densityMatrix%deltaRhoOut(:,:,iKS), eigvecs(:,:,iKS), filling(:,iSpin), errStatus)
         @:PROPAGATE_ERROR(errStatus)
         call env%globalTimer%startTimer(globalTimers%denseToSparse)
         if (tHelical) then
-          call packRhoHelicalRealBlacs(env%blacs, denseDesc, densityMatrix%deltaRhoOut(:,:,iKS),&
-              & neighbourList%iNeighbour, nNeighbourSK, iSparseStart, img2CentCell, orb, species,&
-              & coord, rhoPrim(:,iSpin))
+          call packRhoHelicalRealBlacs(groupEnv%blacs, denseDesc,&
+              & densityMatrix%deltaRhoOut(:,:,iKS), neighbourList%iNeighbour, nNeighbourSK,&
+              & iSparseStart, img2CentCell, orb, species, coord, rhoPrim(:,iSpin))
         else
-          call packRhoRealBlacs(env%blacs, denseDesc, densityMatrix%deltaRhoOut(:,:,iKS),&
+          call packRhoRealBlacs(groupEnv%blacs, denseDesc, densityMatrix%deltaRhoOut(:,:,iKS),&
               & neighbourList%iNeighbour, nNeighbourSK, orb%mOrb, iSparseStart, img2CentCell,&
               & rhoPrim(:,iSpin))
         end if
@@ -4219,7 +4269,7 @@ contains
       if (allocated(rhoSqrReal)) then
         if (.not. allocated(densityMatrix%deltaRhoOut)) then
         #:if WITH_SCALAPACK
-          call distrib2replicated(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr,&
+          call distrib2replicated(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr,&
                &  work(:,:), rhoSqrReal(:,:,iSpin))
         #:else
           rhoSqrReal(:,:, iSpin) = work(:,:)
@@ -4228,7 +4278,7 @@ contains
         else
 
         #:if WITH_SCALAPACK
-          call distrib2replicated(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr,&
+          call distrib2replicated(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr,&
               & densityMatrix%deltaRhoOut(:,:,iSpin), rhoSqrReal(:,:,iSpin))
         #:else
           rhoSqrReal(:,:, iSpin) = densityMatrix%deltaRhoOut(:,:,iSpin)
@@ -4244,12 +4294,12 @@ contains
       if (allocated(densityMatrix%deltaRhoOut) .and. hybridXc%hybridXcAlg ==&
           & hybridXcAlgo%matrixBased) then
         ! Add up and distribute density matrix contribution from each group
-        call mpifx_allreduceip(env%mpi%globalComm, rhoPrim, MPI_SUM)
+        call mpifx_allreduceip(env%mpi%comm, rhoPrim, MPI_SUM)
       end if
     else
       if (.not. allocated(densityMatrix%deltaRhoOut)) then
         ! Add up and distribute density matrix contribution from each group
-        call mpifx_allreduceip(env%mpi%globalComm, rhoPrim, MPI_SUM)
+        call mpifx_allreduceip(env%mpi%comm, rhoPrim, MPI_SUM)
       end if
     end if
   #:endif
@@ -4258,12 +4308,16 @@ contains
 
 
   !> Creates sparse density matrix from complex eigenvectors.
-  subroutine getDensityFromCplxEigvecs(env, denseDesc, filling, kPoint, kWeight, neighbourList,&
-      & nNeighbourSK, iSparseStart, img2CentCell, iCellVec, cellVec, orb, parallelKS, tHelical,&
-      & species, coord, eigvecs, densityMatrix, rhoPrim, work, hybridXc, apiCallBack, errStatus)
+  subroutine getDensityFromCplxEigvecs(env, groupEnv, denseDesc, filling, kPoint, kWeight,&
+      & neighbourList, nNeighbourSK, iSparseStart, img2CentCell, iCellVec, cellVec, orb,&
+      & parallelKS, tHelical, species, coord, eigvecs, densityMatrix, rhoPrim, work, hybridXc,&
+      & apiCallBack, errStatus)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -4334,6 +4388,8 @@ contains
     !! K-point-spin composite index and k-point/spin index
     integer :: iKS, iK, iSpin
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     rhoPrim(:,:) = 0.0_dp
 
     if (allocated(densityMatrix%deltaRhoOutCplx)) then
@@ -4344,16 +4400,16 @@ contains
       iK = parallelKS%localKS(1, iKS)
       iSpin = parallelKS%localKS(2, iKS)
     #:if WITH_SCALAPACK
-      call densityMatrix%getDensityMatrix(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, work,&
+      call densityMatrix%getDensityMatrix(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr, work,&
           & eigvecs(:,:,iKS), filling(:,iK,iSpin), errStatus)
       @:PROPAGATE_ERROR(errStatus)
       call env%globalTimer%startTimer(globalTimers%denseToSparse)
       if (tHelical) then
-        call packRhoHelicalCplxBlacs(env%blacs, denseDesc, work, kPoint(:,iK), kWeight(iK),&
+        call packRhoHelicalCplxBlacs(groupEnv%blacs, denseDesc, work, kPoint(:,iK), kWeight(iK),&
             & neighbourList%iNeighbour, nNeighbourSK, iCellVec, cellVec, iSparseStart,&
             & img2CentCell, orb, species, coord, rhoPrim(:,iSpin))
       else
-        call packRhoCplxBlacs(env%blacs, denseDesc, work, kPoint(:,iK), kWeight(iK),&
+        call packRhoCplxBlacs(groupEnv%blacs, denseDesc, work, kPoint(:,iK), kWeight(iK),&
             & neighbourList%iNeighbour, nNeighbourSK, orb%mOrb, iCellVec, cellVec, iSparseStart,&
             & img2CentCell, rhoPrim(:,iSpin))
       end if
@@ -4397,12 +4453,12 @@ contains
 
   #:if WITH_SCALAPACK
     ! Add up and distribute density matrix contribution from each group
-    call mpifx_allreduceip(env%mpi%globalComm, rhoPrim, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, rhoPrim, MPI_SUM)
 
     ! Add up and distribute density matrix contribution from each process
     if (allocated(hybridXc)) then
       if (hybridXc%hybridXcAlg == hybridXcAlgo%matrixBased) then
-        call mpifx_allreduceip(env%mpi%globalComm, densityMatrix%deltaRhoOutCplx, MPI_SUM)
+        call mpifx_allreduceip(env%mpi%comm, densityMatrix%deltaRhoOutCplx, MPI_SUM)
       end if
     end if
   #:endif
@@ -4411,13 +4467,16 @@ contains
 
 
   !> Creates sparse density matrix from two component complex eigenvectors.
-  subroutine getDensityFromPauliEigvecs(env, denseDesc, tRealHS, tSpinOrbit, tDualSpinOrbit,&
-      & tMulliken, kPoint, kWeight, filling, neighbourList, nNeighbourSK, orb, iSparseStart,&
-      & img2CentCell, iCellVec, cellVec, species, parallelKS, eigvecs, work, dftbEnergy,&
-      & densityMatrix, rhoPrim, xi, orbitalL, iRhoPrim, apiCallBack, errStatus)
+  subroutine getDensityFromPauliEigvecs(env, groupEnv, denseDesc, tRealHS, tSpinOrbit,&
+      & tDualSpinOrbit, tMulliken, kPoint, kWeight, filling, neighbourList, nNeighbourSK, orb,&
+      & iSparseStart, img2CentCell, iCellVec, cellVec, species, parallelKS, eigvecs, work,&
+      & dftbEnergy, densityMatrix, rhoPrim, xi, orbitalL, iRhoPrim, apiCallBack, errStatus)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -4505,6 +4564,8 @@ contains
     integer :: iKS, iK
     logical :: tImHam
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     nAtom = size(orb%nOrbAtom)
     tImHam = allocated(iRhoPrim)
 
@@ -4528,7 +4589,7 @@ contains
       iK = parallelKS%localKS(1, iKS)
 
     #:if WITH_SCALAPACK
-      call densityMatrix%getDensityMatrix(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, work,&
+      call densityMatrix%getDensityMatrix(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr, work,&
           & eigvecs(:,:,iKS), filling(:,iK), errStatus)
       @:PROPAGATE_ERROR(errStatus)
     #:else
@@ -4550,11 +4611,11 @@ contains
       endif
 
       if (tSpinOrbit .and. .not. tDualSpinOrbit) then
-        call getOnsiteSpinOrbitEnergy(env, rVecTemp, work, denseDesc, xi, orb, species)
+        call getOnsiteSpinOrbitEnergy(groupEnv, rVecTemp, work, denseDesc, xi, orb, species)
         dftbEnergy%atomLS = dftbEnergy%atomLS + kWeight(iK) * rVecTemp
         if (tMulliken) then
           orbitalLPart(:,:,:) = 0.0_dp
-          call getLOnsite(env, orbitalLPart, work, denseDesc, orb, species)
+          call getLOnsite(groupEnv, orbitalLPart, work, denseDesc, orb, species)
           orbitalL(:,:,:) = orbitalL + kWeight(iK) * orbitalLPart
         end if
       end if
@@ -4562,11 +4623,11 @@ contains
       call env%globalTimer%startTimer(globalTimers%denseToSparse)
     #:if WITH_SCALAPACK
       if (tImHam) then
-        call packRhoPauliBlacs(env%blacs, denseDesc, work, kPoint(:,iK), kWeight(iK),&
+        call packRhoPauliBlacs(groupEnv%blacs, denseDesc, work, kPoint(:,iK), kWeight(iK),&
             & neighbourList%iNeighbour, nNeighbourSK, orb%mOrb, iCellVec, cellVec, iSparseStart,&
             & img2CentCell, rhoPrim, iRhoPrim)
       else
-        call packRhoPauliBlacs(env%blacs, denseDesc, work, kPoint(:,iK), kWeight(iK),&
+        call packRhoPauliBlacs(groupEnv%blacs, denseDesc, work, kPoint(:,iK), kWeight(iK),&
             & neighbourList%iNeighbour, nNeighbourSK, orb%mOrb, iCellVec, cellVec, iSparseStart,&
             & img2CentCell, rhoPrim)
       end if
@@ -4596,13 +4657,13 @@ contains
   #:if WITH_SCALAPACK
     call env%globalTimer%startTimer(globalTimers%denseToSparse)
     ! Add up and distribute contributions from each group
-    call mpifx_allreduceip(env%mpi%globalComm, rhoPrim, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, rhoPrim, MPI_SUM)
     if (allocated(iRhoPrim)) then
-      call mpifx_allreduceip(env%mpi%globalComm, iRhoPrim, MPI_SUM)
+      call mpifx_allreduceip(env%mpi%comm, iRhoPrim, MPI_SUM)
     end if
-    call mpifx_allreduceip(env%mpi%globalComm, dftbEnergy%atomLS, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, dftbEnergy%atomLS, MPI_SUM)
     if (tMulliken .and. tSpinOrbit .and. .not. tDualSpinOrbit) then
-      call mpifx_allreduceip(env%mpi%globalComm, orbitalL, MPI_SUM)
+      call mpifx_allreduceip(env%mpi%comm, orbitalL, MPI_SUM)
     end if
     call env%globalTimer%stopTimer(globalTimers%denseToSparse)
   #:endif
@@ -4727,7 +4788,7 @@ contains
       & img2CentCell, iSparseStart, qOrb, iRhoPrim, qBlock, qiBlock, qNetAtom, multipoles, mdftb)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Sparse density matrix
     real(dp), intent(in) :: rhoPrim(:,:)
@@ -4852,7 +4913,7 @@ contains
       & iEqBlockOnSiteLS, nIneqDip, nIneqQuad, multipoleOut, multipoleInp, isAContactCalc, nAtom)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Charge mixing object
     class(TMixerReal), intent(inout) :: chrgMixerReal
@@ -5001,7 +5062,7 @@ contains
         call chrgMixerReal%mix(qInpRed, qDiffRed)
       #:if WITH_MPI
         ! Synchronise charges in order to avoid mixers that store a history drifting apart
-        call mpifx_bcast(env%mpi%globalComm, qInpRed)
+        call mpifx_bcast(env%mpi%comm, qInpRed)
       #:endif
         call expandCharges(qInpRed, orb, nIneqOrb, iEqOrbitals, qInput, dftbU, qBlockIn,&
             & iEqBlockDftbu, species0, qiBlockIn, iEqBlockDftbuLS, iEqBlockOnSite, iEqBlockOnSiteLS)
@@ -5038,13 +5099,17 @@ contains
 
 
   !> Update delta density matrix rather than merely q for hybrid xc-functionals.
-  subroutine getNextInputDensityReal(env, parallelKS, SSqrReal, ints, neighbourList, nNeighbourSK,&
-      & denseDesc, iSparseStart, img2CentCell, chrgMixerReal, qOutput, orb, tHelical, species0,&
-      & species, coord, iGeoStep, iSccIter, minSccIter, maxSccIter, sccTol, tStopScc, tReadChrg,&
-      & q0, hybridXc, qInput, sccErrorQ, tConverged, densityMatrix, qBlockIn, qBlockOut, errStatus)
+  subroutine getNextInputDensityReal(env, envPart, parallelKS, SSqrReal, ints,&
+      & neighbourList, nNeighbourSK, denseDesc, iSparseStart, img2CentCell, chrgMixerReal,&
+      & qOutput, orb, tHelical, species0, species, coord, iGeoStep, iSccIter, minSccIter,&
+      & maxSccIter, sccTol, tStopScc, tReadChrg, q0, hybridXc, qInput, sccErrorQ, tConverged,&
+      & densityMatrix, qBlockIn, qBlockOut, errStatus)
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -5153,11 +5218,13 @@ contains
     real(dp), allocatable :: collectedDeltaRhoOutSqr(:,:,:)
   #:endif
 
+    @:ASSERT(envPart%isPartitionOf(env))
+
     nSpin = size(qOutput, dim=3)
     deltaRhoDiffSqr = densityMatrix%deltaRhoOut - densityMatrix%deltaRhoIn
     sccErrorQ = maxval(abs(deltaRhoDiffSqr))
   #:if WITH_SCALAPACK
-    call mpifx_allreduceip(env%mpi%globalComm, sccErrorQ, MPI_MAX)
+    call mpifx_allreduceip(env%mpi%comm, sccErrorQ, MPI_MAX)
   #:endif
     tConverged = (sccErrorQ < sccTol)&
         & .and. (iSCCiter >= minSCCIter .or. tReadChrg .or. iGeoStep > 0)
@@ -5173,12 +5240,12 @@ contains
 
       #:if WITH_SCALAPACK
         if (tHelical) then
-          call unpackHSHelicalRealBlacs(env%blacs, ints%overlap, neighbourList%iNeighbour,&
-              & nNeighbourSK, iSparseStart, img2CentCell, orb, species, coord, denseDesc,&
-              & SSqrReal)
+          call unpackHSHelicalRealBlacs(envPart%group%blacs, ints%overlap,&
+              & neighbourList%iNeighbour, nNeighbourSK, iSparseStart, img2CentCell, orb, species,&
+              & coord, denseDesc, SSqrReal)
         else
-          call unpackHSRealBlacs(env%blacs, ints%overlap, neighbourList%iNeighbour, nNeighbourSK,&
-              & iSparseStart, img2CentCell, denseDesc, SSqrReal)
+          call unpackHSRealBlacs(envPart%group%blacs, ints%overlap, neighbourList%iNeighbour,&
+              & nNeighbourSK, iSparseStart, img2CentCell, denseDesc, SSqrReal)
         end if
       #:else
         if (tHelical) then
@@ -5194,22 +5261,22 @@ contains
         if (hybridXc%hybridXcAlg /= hybridXcAlgo%neighbourBased) then
           ! collect full, square delta density matrix for mixing from MPI ranks
           ! (workaround, due to serial mixers)
-          call getFullFromDistributed(env, denseDesc, parallelKS, densityMatrix%deltaRhoIn,&
-              & collectedDeltaRhoInSqr)
-          call getFullFromDistributed(env, denseDesc, parallelKS, densityMatrix%deltaRhoOut,&
-              & collectedDeltaRhoOutSqr)
+          call getFullFromDistributed(env, envPart, denseDesc, parallelKS,&
+              & densityMatrix%deltaRhoIn, collectedDeltaRhoInSqr)
+          call getFullFromDistributed(env, envPart, denseDesc, parallelKS,&
+              & densityMatrix%deltaRhoOut, collectedDeltaRhoOutSqr)
 
-          if (env%tGlobalLead) then
+          if (env%isGlobalLead) then
             ! Re-allocate difference, this time for full density collected from all MPI ranks
             deltaRhoDiffSqr = collectedDeltaRhoOutSqr - collectedDeltaRhoInSqr
             call chrgMixerReal%mix(collectedDeltaRhoInSqr, deltaRhoDiffSqr)
           end if
           ! scatter mixed full, square density matrix to MPI ranks
-          call scatterFullToDistributed(env, denseDesc, parallelKS, collectedDeltaRhoInSqr,&
-              & densityMatrix%deltaRhoIn)
+          call scatterFullToDistributed(env, envPart, denseDesc, parallelKS,&
+              & collectedDeltaRhoInSqr, densityMatrix%deltaRhoIn)
 
-          call denseMullikenRealBlacs(env, parallelKS, denseDesc, densityMatrix%deltaRhoIn,&
-              & SSqrReal, qInput)
+          call denseMullikenRealBlacs(env, envPart%group, parallelKS, denseDesc,&
+              & densityMatrix%deltaRhoIn, SSqrReal, qInput)
         end if
       #:else
         call chrgMixerReal%mix(densityMatrix%deltaRhoIn, deltaRhoDiffSqr)
@@ -5253,14 +5320,17 @@ contains
 
 
   !> Update delta density matrix rather than merely q for hybrid xc-functionals.
-  subroutine getNextInputDensityCplx(env, ints, neighbourList, nNeighbourSK, denseDesc,&
-      & iSparseStart, img2CentCell, chrgMixerReal, chrgMixerCmplx, qOutput, orb, parallelKS,&
-      & kPoint, kWeight, iGeoStep, iSccIter, minSccIter, maxSccIter, sccTol, tStopScc, tReadChrg,&
-      & checkStopHybridCalc, q0, iCellVec, cellVec, hybridXc, qInput, sccErrorQ, tConverged,&
-      & densityMatrix, qBlockIn, qBlockOut)
+  subroutine getNextInputDensityCplx(env, groupEnv, ints, neighbourList, nNeighbourSK,&
+      & denseDesc, iSparseStart, img2CentCell, chrgMixerReal, chrgMixerCmplx, qOutput, orb,&
+      & parallelKS, kPoint, kWeight, iGeoStep, iSccIter, minSccIter, maxSccIter, sccTol, tStopScc,&
+      & tReadChrg, checkStopHybridCalc, q0, iCellVec, cellVec, hybridXc, qInput, sccErrorQ,&
+      & tConverged, densityMatrix, qBlockIn, qBlockOut)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Integral container
     type(TIntegral), intent(in) :: ints
@@ -5369,10 +5439,12 @@ contains
     !! K-point-spin composite index and k-point/spin index
     integer :: iKS, iK, iSpin
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     nSpin = size(qOutput, dim=3)
 
     if (hybridXc%hybridXcAlg == hybridXcAlgo%matrixBased) then
-      if (env%tGlobalLead) then
+      if (env%isGlobalLead) then
         ! if the k-point sampling changed as part of the restart (i.e. this is a bandstructure
         ! calculation), we cannot calculate the difference between the in- and output density matrix
         ! because they do not match w.r.t. the number of k-points
@@ -5387,7 +5459,7 @@ contains
         sccErrorQ = maxval(abs(deltaRhoDiffSqrCplx))
       end if
     #:if WITH_MPI
-      call mpifx_bcast(env%mpi%globalComm, sccErrorQ)
+      call mpifx_bcast(env%mpi%comm, sccErrorQ)
     #:endif
     else
       deltaRhoDiffSqrCplxHS = densityMatrix%deltaRhoOutCplxHS - densityMatrix%deltaRhoInCplxHS
@@ -5408,11 +5480,11 @@ contains
       else
 
         if (hybridXc%hybridXcAlg == hybridXcAlgo%matrixBased) then
-          if (env%tGlobalLead) then
+          if (env%isGlobalLead) then
             call chrgMixerCmplx%mix(densityMatrix%deltaRhoInCplx, deltaRhoDiffSqrCplx)
           end if
         #:if WITH_MPI
-          call mpifx_bcast(env%mpi%globalComm, densityMatrix%deltaRhoInCplx)
+          call mpifx_bcast(env%mpi%comm, densityMatrix%deltaRhoInCplx)
         #:endif
 
           ! Construct sparse density matrix for later Mulliken analysis
@@ -5423,7 +5495,7 @@ contains
             iSpin = parallelKS%localKS(2, iKS)
           #:if WITH_SCALAPACK
             call env%globalTimer%startTimer(globalTimers%denseToSparse)
-            call packRhoCplxBlacs(env%blacs, denseDesc,&
+            call packRhoCplxBlacs(groupEnv%blacs, denseDesc,&
                 & densityMatrix%deltaRhoInCplx(:,:, densityMatrix%iKiSToiGlobalKS(iK, iSpin)),&
                 & kPoint(:, iK), kWeight(iK), neighbourList%iNeighbour, nNeighbourSK, orb%mOrb,&
                 & iCellVec, cellVec, iSparseStart, img2CentCell, rhoPrim(:, iSpin))
@@ -5440,7 +5512,7 @@ contains
 
         #:if WITH_SCALAPACK
           ! Add up and distribute density matrix contribution from each group
-          call mpifx_allreduceip(env%mpi%globalComm, rhoPrim, MPI_SUM)
+          call mpifx_allreduceip(env%mpi%comm, rhoPrim, MPI_SUM)
         #:endif
 
           qInput(:,:,:) = 0.0_dp
@@ -5840,15 +5912,18 @@ contains
 
 
   !> Do the linear response excitation calculation.
-  subroutine calculateLinRespExcitations(env, linearResponse, parallelKS, sccCalc, qOutput, q0,&
-      & ints, eigvecsReal, eigen, filling, coord, species, speciesName, orb, skHamCont,&
-      & skOverCont, autotestTag, resultsTag, taggedWriter, runId, neighbourList, nNeighbourSk,&
-      & denseDesc, iSparseStart, img2CentCell, tWriteAutotest, tWriteResultsTag, tForces,&
-      & tLinRespZVect, tPrintExcEigvecs, tPrintExcEigvecsTxt, nonSccDeriv, dftbEnergy, energies,&
-      & work, rhoSqrReal, dRhoOut, excitedDerivs, naCouplings, occNatural, hybridXc)
+  subroutine calculateLinRespExcitations(env, envPart, linearResponse, parallelKS,&
+      & sccCalc, qOutput, q0, ints, eigvecsReal, eigen, filling, coord, species, speciesName, orb,&
+      & skHamCont, skOverCont, autotestTag, resultsTag, taggedWriter, runId, neighbourList,&
+      & nNeighbourSk, denseDesc, iSparseStart, img2CentCell, tWriteAutotest, tWriteResultsTag,&
+      & tForces, tLinRespZVect, tPrintExcEigvecs, tPrintExcEigvecsTxt, nonSccDeriv, dftbEnergy,&
+      & energies, work, rhoSqrReal, dRhoOut, excitedDerivs, naCouplings, occNatural, hybridXc)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> Excited state settings
     type(TLinResp), intent(inout), allocatable :: linearResponse
@@ -5976,6 +6051,8 @@ contains
     logical :: tSpin
     Type(TFileDescr) :: fdAutotest, fdResults
 
+    @:ASSERT(envPart%isPartitionOf(env))
+
     nAtom = size(qOutput, dim=2)
     nSpin = size(eigen, dim=2)
     tSpin = (nSpin == 2)
@@ -5992,8 +6069,8 @@ contains
 
   #:if WITH_SCALAPACK
 
-    call unpackHSRealBlacs(env%blacs, ints%overlap, neighbourList%iNeighbour, nNeighbourSK,&
-         & iSparseStart, img2CentCell, denseDesc, work)
+    call unpackHSRealBlacs(envPart%group%blacs, ints%overlap, neighbourList%iNeighbour,&
+        & nNeighbourSK, iSparseStart, img2CentCell, denseDesc, work)
   #:else
 
     call unpackHS(work, ints%overlap, neighbourList%iNeighbour, nNeighbourSK, denseDesc%iAtomStart,&
@@ -6017,21 +6094,21 @@ contains
       if (tPrintExcEigVecs) then
         allocate(naturalOrbs(orb%nOrb, orb%nOrb, 1))
       end if
-      call LinResp_addGradients(env, linearResponse, denseDesc, eigvecsReal, eigen,&
+      call LinResp_addGradients(env, envPart%group, linearResponse, denseDesc, eigvecsReal, eigen,&
           & work, filling, coord(:,:nAtom), sccCalc, dQAtom, pSpecies0, neighbourList%iNeighbour,&
           & img2CentCell, orb, skHamCont, skOverCont, fdAutotest, fdResults, taggedWriter,&
           & hybridXc, dftbEnergy%Eexcited, energies, excitedDerivs, naCouplings, nonSccDeriv,&
           & rhoSqrReal, deltaRhoOut, occNatural, naturalOrbs)
       if (tPrintExcEigvecs) then
-        call writeRealEigvecs(env, runId, neighbourList, nNeighbourSK, denseDesc, iSparseStart,&
-            & img2CentCell, pSpecies0, speciesName, orb, ints%overlap, parallelKS, &
-            & tPrintExcEigvecsTxt, naturalOrbs, work, fileName="excitedOrbs")
+        call writeRealEigvecs(env, envPart, runId, neighbourList, nNeighbourSK,&
+            & denseDesc, iSparseStart, img2CentCell, pSpecies0, speciesName, orb, ints%overlap,&
+            & parallelKS,  tPrintExcEigvecsTxt, naturalOrbs, work, fileName="excitedOrbs")
       end if
     else
-      call linResp_calcExcitations(env, linearResponse, denseDesc, eigvecsReal, eigen, work,&
-          & filling, coord(:,:nAtom), sccCalc, dQAtom, pSpecies0, neighbourList%iNeighbour,&
-          & img2CentCell, orb, fdAutotest, fdResults, taggedWriter, hybridXc, dftbEnergy%Eexcited,&
-          & energies)
+      call linResp_calcExcitations(env, envPart%group, linearResponse, denseDesc, eigvecsReal,&
+          & eigen, work, filling, coord(:,:nAtom), sccCalc, dQAtom, pSpecies0,&
+          & neighbourList%iNeighbour, img2CentCell, orb, fdAutotest, fdResults, taggedWriter,&
+          & hybridXc, dftbEnergy%Eexcited, energies)
     end if
     dftbEnergy%Etotal = dftbEnergy%Etotal + dftbEnergy%Eexcited
     dftbEnergy%EMermin = dftbEnergy%EMermin + dftbEnergy%Eexcited
@@ -6147,7 +6224,7 @@ contains
       & nDipole)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> Density matrix in sparse storage
     real(dp), intent(in) :: rhoPrim(:,:)
@@ -6299,13 +6376,17 @@ contains
   !!
   !! NOTE: Dense eigenvector and overlap matrices are overwritten.
   !!
-  subroutine getEnergyWeightedDensity(env, negfInt, electronicSolver, denseDesc, forceType,&
-      & filling, eigen, kPoint, kWeight, neighbourList, nNeighbourSK, orb, iSparseStart,&
-      & img2CentCell, iCellVEc, cellVec, tRealHS, ints, parallelKS, tHelical, species, coord,&
-      & iSCC, mu, ERhoPrim, densityMatrix, eigvecsReal, SSqrReal, eigvecsCplx, SSqrCplx, errStatus)
+  subroutine getEnergyWeightedDensity(env, envPart, negfInt, electronicSolver,&
+      & denseDesc, forceType, filling, eigen, kPoint, kWeight, neighbourList, nNeighbourSK, orb,&
+      & iSparseStart, img2CentCell, iCellVEc, cellVec, tRealHS, ints, parallelKS, tHelical,&
+      & species, coord, iSCC, mu, ERhoPrim, densityMatrix, eigvecsReal, SSqrReal, eigvecsCplx,&
+      & SSqrCplx, errStatus)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> NEGF interface
     type(TNegfInt), intent(inout) :: negfInt
@@ -6399,6 +6480,8 @@ contains
 
     integer :: nSpin
 
+    @:ASSERT(envPart%isPartitionOf(env))
+
     nSpin = size(ints%hamiltonian, dim=2)
 
     call env%globalTimer%startTimer(globalTimers%energyDensityMatrix)
@@ -6414,9 +6497,10 @@ contains
 
     #:if WITH_TRANSPORT
       if (electronicSolver%iSolver == electronicSolverTypes%GF) then
-        call negfInt%calcEdensity_green(iSCC, env, parallelKS%localKS, ints%hamiltonian,&
-            & ints%overlap, neighbourlist%iNeighbour, nNeighbourSK, denseDesc%iAtomStart,&
-            & iSparseStart, img2CentCell, iCellVec, cellVec, orb, kPoint, kWeight, mu, ERhoPrim)
+        call negfInt%calcEdensity_green(env, envPart, iSCC, parallelKS%localKS,&
+            & ints%hamiltonian, ints%overlap, neighbourlist%iNeighbour, nNeighbourSK,&
+            & denseDesc%iAtomStart, iSparseStart, img2CentCell, iCellVec, cellVec, orb, kPoint,&
+            & kWeight, mu, ERhoPrim)
       end if
     #:endif
 
@@ -6429,10 +6513,10 @@ contains
         & electronicSolverTypes%relativelyrobust, electronicSolverTypes%elpa, &
         & electronicSolverTypes%magmaGvd)
 
-      call getEDensityMtxFromEigvecs(env, denseDesc, forceType, filling, eigen, kPoint, kWeight,&
-          & neighbourList, nNeighbourSK, orb, iSparseStart, img2CentCell, iCellVec, cellVec,&
-          & tRealHS, ints, parallelKS, tHelical, species, coord, densityMatrix, ERhoPrim,&
-          & eigvecsReal, SSqrReal, eigvecsCplx, SSqrCplx, errStatus)
+      call getEDensityMtxFromEigvecs(env, envPart%group, denseDesc, forceType, filling, eigen,&
+          & kPoint, kWeight, neighbourList, nNeighbourSK, orb, iSparseStart, img2CentCell,&
+          & iCellVec, cellVec, tRealHS, ints, parallelKS, tHelical, species, coord, densityMatrix,&
+          & ERhoPrim, eigvecsReal, SSqrReal, eigvecsCplx, SSqrCplx, errStatus)
       @:PROPAGATE_ERROR(errStatus)
 
     case (electronicSolverTypes%omm, electronicSolverTypes%pexsi, electronicSolverTypes%ntpoly,&
@@ -6443,9 +6527,9 @@ contains
             & this electronic solver.")
       end if
 
-      call electronicSolver%elsi%getEDensity(env, denseDesc, nSpin, kPoint, kWeight, neighbourList,&
-          & nNeighbourSK, tHelical, orb, species, coord, iSparseStart, img2CentCell, iCellVec,&
-          & cellVec, tRealHS, parallelKS, ERhoPrim, SSqrReal, SSqrCplx)
+      call electronicSolver%elsi%getEDensity(env, envPart%group, denseDesc, nSpin, kPoint,&
+          & kWeight, neighbourList, nNeighbourSK, tHelical, orb, species, coord, iSparseStart,&
+          & img2CentCell, iCellVec, cellVec, tRealHS, parallelKS, ERhoPrim, SSqrReal, SSqrCplx)
 
     end select
 
@@ -6455,13 +6539,16 @@ contains
 
 
   !> Calculates the energy weighted density matrix using eigenvectors
-  subroutine getEDensityMtxFromEigvecs(env, denseDesc, forceType, filling, eigen, kPoint, kWeight,&
-      & neighbourList, nNeighbourSK, orb, iSparseStart, img2CentCell, iCellVec, cellVec, tRealHS,&
-      & ints, parallelKS, tHelical, species, coord, densityMatrix, ERhoPrim, eigvecsReal, SSqrReal,&
-      & eigvecsCplx, SSqrCplx, errStatus)
+  subroutine getEDensityMtxFromEigvecs(env, groupEnv, denseDesc, forceType, filling, eigen,&
+      & kPoint, kWeight, neighbourList, nNeighbourSK, orb, iSparseStart, img2CentCell, iCellVec,&
+      & cellVec, tRealHS, ints, parallelKS, tHelical, species, coord, densityMatrix, ERhoPrim,&
+      & eigvecsReal, SSqrReal, eigvecsCplx, SSqrCplx, errStatus)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -6543,22 +6630,25 @@ contains
 
     integer :: nSpin
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     nSpin = size(ints%hamiltonian, dim=2)
 
     if (nSpin == 4) then
-      call getEDensityMtxFromPauliEigvecs(env, denseDesc, forceType, filling, eigen, kPoint,&
-          & kWeight, neighbourList, nNeighbourSK, orb, iSparseStart, img2CentCell, iCellVec,&
-          & cellVec, tRealHS, parallelKS, eigvecsCplx, SSqrCplx, densityMatrix, ERhoPrim, errStatus)
+      call getEDensityMtxFromPauliEigvecs(env, groupEnv, denseDesc, forceType, filling,&
+          & eigen, kPoint, kWeight, neighbourList, nNeighbourSK, orb, iSparseStart, img2CentCell,&
+          & iCellVec, cellVec, tRealHS, parallelKS, eigvecsCplx, SSqrCplx, densityMatrix, ERhoPrim,&
+          & errStatus)
     else
       if (tRealHS) then
-        call getEDensityMtxFromRealEigvecs(env, denseDesc, forceType, filling, eigen,&
-            & neighbourList, nNeighbourSK, orb, iSparseStart, img2CentCell, ints,&
+        call getEDensityMtxFromRealEigvecs(env, groupEnv, denseDesc, forceType, filling,&
+            & eigen, neighbourList, nNeighbourSK, orb, iSparseStart, img2CentCell, ints,&
             & parallelKS, tHelical, species, coord, eigvecsReal, SSqrReal, densityMatrix, ERhoPrim,&
             & errStatus)
       else
-        call getEDensityMtxFromComplexEigvecs(env, denseDesc, forceType, filling, eigen, kPoint,&
-            & kWeight, neighbourList, nNeighbourSK, orb, iSparseStart, img2CentCell, iCellVec,&
-            & cellVec, ints, parallelKS, tHelical, species, coord, eigvecsCplx, SSqrCplx,&
+        call getEDensityMtxFromComplexEigvecs(env, groupEnv, denseDesc, forceType, filling,&
+            & eigen, kPoint, kWeight, neighbourList, nNeighbourSK, orb, iSparseStart, img2CentCell,&
+            & iCellVec, cellVec, ints, parallelKS, tHelical, species, coord, eigvecsCplx, SSqrCplx,&
             & densityMatrix, ERhoPrim, errStatus)
       end if
     end if
@@ -6568,12 +6658,15 @@ contains
 
 
   !> Calculates density matrix from real eigenvectors.
-  subroutine getEDensityMtxFromRealEigvecs(env, denseDesc, forceType, filling, eigen,&
-      & neighbourList, nNeighbourSK, orb, iSparseStart, img2CentCell, ints, parallelKS,&
+  subroutine getEDensityMtxFromRealEigvecs(env, groupEnv, denseDesc, forceType, filling,&
+      & eigen, neighbourList, nNeighbourSK, orb, iSparseStart, img2CentCell, ints, parallelKS,&
       & tHelical, species, coord, eigvecsReal, work, densityMatrix, ERhoPrim, errStatus)
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -6636,6 +6729,8 @@ contains
     integer :: nLocalRows, nLocalCols
     integer :: iKS, iS, info
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     nLocalRows = size(eigvecsReal, dim=1)
     nLocalCols = size(eigvecsReal, dim=2)
     if (forceType == forceTypes%dynamicT0 .or. forceType == forceTypes%dynamicTFinite) then
@@ -6651,8 +6746,8 @@ contains
       case(forceTypes%orig)
         ! Original (non-consistent) scheme
       #:if WITH_SCALAPACK
-        call densityMatrix%getEDensityMatrix(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, work,&
-            & eigvecsReal(:,:,iKS), filling(:,1,iS), eigen(:,1,iS), errStatus)
+        call densityMatrix%getEDensityMatrix(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr,&
+            & work, eigvecsReal(:,:,iKS), filling(:,1,iS), eigen(:,1,iS), errStatus)
         @:PROPAGATE_ERROR(errStatus)
       #:else
         call densityMatrix%getEDensityMatrix(work, eigvecsReal(:,:,iKS), filling(:,1,iS),&
@@ -6664,15 +6759,15 @@ contains
         ! Correct force for XLBOMD for T=0K (DHD)
       #:if WITH_SCALAPACK
         if (tHelical) then
-          call unpackHSHelicalRealBlacs(env%blacs, ints%hamiltonian(:,iS),&
+          call unpackHSHelicalRealBlacs(groupEnv%blacs, ints%hamiltonian(:,iS),&
               & neighbourList%iNeighbour, nNeighbourSK, iSparseStart, img2CentCell, orb, species,&
               & coord, denseDesc, work)
         else
-          call unpackHSRealBlacs(env%blacs, ints%hamiltonian(:,iS), neighbourList%iNeighbour,&
+          call unpackHSRealBlacs(groupEnv%blacs, ints%hamiltonian(:,iS), neighbourList%iNeighbour,&
               & nNeighbourSK, iSparseStart, img2CentCell, denseDesc, work)
         end if
-        call densityMatrix%getDensityMatrix(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, work2,&
-            & eigVecsReal(:,:,iKS), filling(:,1,iS), errStatus)
+        call densityMatrix%getDensityMatrix(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr,&
+            & work2, eigVecsReal(:,:,iKS), filling(:,1,iS), errStatus)
         @:PROPAGATE_ERROR(errStatus)
         call pblasfx_psymm(work2, denseDesc%blacsOrbSqr, work, denseDesc%blacsOrbSqr,&
             & eigvecsReal(:,:,iKS), denseDesc%blacsOrbSqr, side="L")
@@ -6700,25 +6795,25 @@ contains
       case(forceTypes%dynamicTFinite)
         ! Correct force for XLBOMD for T <> 0K (DHS^-1 + S^-1HD)
       #:if WITH_SCALAPACK
-        call densityMatrix%getDensityMatrix(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, work,&
-            & eigVecsReal(:,:,iKS), filling(:,1,iS), errStatus)
+        call densityMatrix%getDensityMatrix(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr,&
+            & work, eigVecsReal(:,:,iKS), filling(:,1,iS), errStatus)
         @:PROPAGATE_ERROR(errStatus)
         if (tHelical) then
-          call unpackHSHelicalRealBlacs(env%blacs, ints%hamiltonian(:,iS),&
+          call unpackHSHelicalRealBlacs(groupEnv%blacs, ints%hamiltonian(:,iS),&
               & neighbourlist%iNeighbour, nNeighbourSK, iSparseStart, img2CentCell, orb, species,&
               & coord, denseDesc, work2)
         else
-          call unpackHSRealBlacs(env%blacs, ints%hamiltonian(:,iS), neighbourlist%iNeighbour,&
+          call unpackHSRealBlacs(groupEnv%blacs, ints%hamiltonian(:,iS), neighbourlist%iNeighbour,&
               & nNeighbourSK, iSparseStart, img2CentCell, denseDesc, work2)
         end if
         call pblasfx_psymm(work, denseDesc%blacsOrbSqr, work2, denseDesc%blacsOrbSqr,&
             & eigvecsReal(:,:,iKS), denseDesc%blacsOrbSqr, side="L")
         if (tHelical) then
-          call unpackHSHelicalRealBlacs(env%blacs, ints%overlap, neighbourlist%iNeighbour,&
+          call unpackHSHelicalRealBlacs(groupEnv%blacs, ints%overlap, neighbourlist%iNeighbour,&
               & nNeighbourSK, iSparseStart, img2CentCell, orb, species, coord, denseDesc, work)
         else
-          call unpackHSRealBlacs(env%blacs, ints%overlap, neighbourlist%iNeighbour, nNeighbourSK,&
-              & iSparseStart, img2CentCell, denseDesc, work)
+          call unpackHSRealBlacs(groupEnv%blacs, ints%overlap, neighbourlist%iNeighbour,&
+              & nNeighbourSK, iSparseStart, img2CentCell, denseDesc, work)
         end if
         ! transpose in preparation for S^-1 being transposed in inversion
         call pblasfx_ptran(eigvecsReal(:,:,iKS), denseDesc%blacsOrbSqr, work2,&
@@ -6763,11 +6858,11 @@ contains
 
     #:if WITH_SCALAPACK
       if (tHelical) then
-        call packRhoHelicalRealBlacs(env%blacs, denseDesc, work, neighbourList%iNeighbour,&
+        call packRhoHelicalRealBlacs(groupEnv%blacs, denseDesc, work, neighbourList%iNeighbour,&
             & nNeighbourSK, iSparseStart, img2CentCell, orb, species, coord, ERhoPrim)
       else
-        call packRhoRealBlacs(env%blacs, denseDesc, work, neighbourList%iNeighbour, nNeighbourSK,&
-            & orb%mOrb, iSparseStart, img2CentCell, ERhoPrim)
+        call packRhoRealBlacs(groupEnv%blacs, denseDesc, work, neighbourList%iNeighbour,&
+            & nNeighbourSK, orb%mOrb, iSparseStart, img2CentCell, ERhoPrim)
       end if
     #:else
       if (tHelical) then
@@ -6782,20 +6877,23 @@ contains
 
   #:if WITH_SCALAPACK
     ! Add up and distribute energy weighted density matrix contribution from each group
-    call mpifx_allreduceip(env%mpi%globalComm, ERhoPrim, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, ERhoPrim, MPI_SUM)
   #:endif
 
   end subroutine getEDensityMtxFromRealEigvecs
 
 
   !> Calculates density matrix from complex eigenvectors.
-  subroutine getEDensityMtxFromComplexEigvecs(env, denseDesc, forceType, filling, eigen, kPoint,&
-      & kWeight, neighbourList, nNeighbourSK, orb, iSparseStart, img2CentCell, iCellVec, cellVec,&
-      & ints, parallelKS, tHelical, species, coord, eigvecsCplx, work, densityMatrix, ERhoPrim,&
-      & errStatus)
+  subroutine getEDensityMtxFromComplexEigvecs(env, groupEnv, denseDesc, forceType, filling,&
+      & eigen, kPoint, kWeight, neighbourList, nNeighbourSK, orb, iSparseStart, img2CentCell,&
+      & iCellVec, cellVec, ints, parallelKS, tHelical, species, coord, eigvecsCplx, work,&
+      & densityMatrix, ERhoPrim, errStatus)
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -6870,6 +6968,8 @@ contains
     integer :: nLocalRows, nLocalCols
     integer :: iKS, iS, iK, info
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     nLocalRows = size(eigvecsCplx, dim=1)
     nLocalCols = size(eigvecsCplx, dim=2)
 
@@ -6887,8 +6987,8 @@ contains
       case(forceTypes%orig)
         ! Original (non-consistent) scheme
       #:if WITH_SCALAPACK
-        call densityMatrix%getEDensityMatrix(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, work,&
-            & eigvecsCplx(:,:,iKS), filling(:,iK,iS), eigen(:,iK,iS), errStatus)
+        call densityMatrix%getEDensityMatrix(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr,&
+            & work, eigvecsCplx(:,:,iKS), filling(:,iK,iS), eigen(:,iK,iS), errStatus)
         @:PROPAGATE_ERROR(errStatus)
       #:else
         call densityMatrix%getEDensityMatrix(work, eigvecsCplx(:,:,iKS), filling(:,iK,iS),&
@@ -6900,16 +7000,16 @@ contains
         ! Correct force for XLBOMD for T=0K (DHD)
       #:if WITH_SCALAPACK
         if (tHelical) then
-          call unpackHSHelicalCplxBlacs(env%blacs, ints%hamiltonian(:,iS), kPoint(:,iK),&
+          call unpackHSHelicalCplxBlacs(groupEnv%blacs, ints%hamiltonian(:,iS), kPoint(:,iK),&
               & neighbourList%iNeighbour, nNeighbourSK, iCellVec, cellVec, iSparseStart,&
               & img2CentCell, orb, species, coord, denseDesc, work)
         else
-          call unpackHSCplxBlacs(env%blacs, ints%hamiltonian(:,iS), kPoint(:,iK),&
+          call unpackHSCplxBlacs(groupEnv%blacs, ints%hamiltonian(:,iS), kPoint(:,iK),&
               & neighbourList%iNeighbour, nNeighbourSK, iCellVec, cellVec, iSparseStart,&
               & img2CentCell, denseDesc, work)
         end if
-        call densityMatrix%getDensityMatrix(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, work2,&
-            & eigvecsCplx(:,:,iKS), filling(:,1,iS), errStatus)
+        call densityMatrix%getDensityMatrix(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr,&
+            & work2, eigvecsCplx(:,:,iKS), filling(:,1,iS), errStatus)
         @:PROPAGATE_ERROR(errStatus)
         call pblasfx_phemm(work2, denseDesc%blacsOrbSqr, work, denseDesc%blacsOrbSqr,&
             & eigvecsCplx(:,:,iKS), denseDesc%blacsOrbSqr, side="L")
@@ -6935,27 +7035,28 @@ contains
       case(forceTypes%dynamicTFinite)
         ! Correct force for XLBOMD for T <> 0K (DHS^-1 + S^-1HD)
       #:if WITH_SCALAPACK
-        call densityMatrix%getDensityMatrix(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, work,&
-            & eigVecsCplx(:,:,iKS), filling(:,iK,iS), errStatus)
+        call densityMatrix%getDensityMatrix(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr,&
+            & work, eigVecsCplx(:,:,iKS), filling(:,iK,iS), errStatus)
         @:PROPAGATE_ERROR(errStatus)
         if (tHelical) then
-          call unpackHSHelicalCplxBlacs(env%blacs, ints%hamiltonian(:,iS), kPoint(:,iK),&
+          call unpackHSHelicalCplxBlacs(groupEnv%blacs, ints%hamiltonian(:,iS), kPoint(:,iK),&
               & neighbourlist%iNeighbour, nNeighbourSK, iCellVec, cellVec, iSparseStart,&
               & img2CentCell, orb, species, coord, denseDesc, work2)
         else
-          call unpackHSCplxBlacs(env%blacs, ints%hamiltonian(:,iS), kPoint(:,iK),&
+          call unpackHSCplxBlacs(groupEnv%blacs, ints%hamiltonian(:,iS), kPoint(:,iK),&
               & neighbourlist%iNeighbour, nNeighbourSK, iCellVec, cellVec, iSparseStart,&
               & img2CentCell, denseDesc, work2)
         end if
         call pblasfx_phemm(work, denseDesc%blacsOrbSqr, work2, denseDesc%blacsOrbSqr,&
             & eigvecsCplx(:,:,iKS), denseDesc%blacsOrbSqr, side="L")
         if (tHelical) then
-          call unpackHSHelicalCplxBlacs(env%blacs, ints%overlap, kPoint(:,iK),&
+          call unpackHSHelicalCplxBlacs(groupEnv%blacs, ints%overlap, kPoint(:,iK),&
               & neighbourlist%iNeighbour, nNeighbourSK, iCellVec, cellVec, iSparseStart,&
               & img2CentCell, orb, species, coord, denseDesc, work)
         else
-          call unpackHSCplxBlacs(env%blacs, ints%overlap, kPoint(:,iK), neighbourlist%iNeighbour,&
-              & nNeighbourSK, iCellVec, cellVec, iSparseStart, img2CentCell, denseDesc, work)
+          call unpackHSCplxBlacs(groupEnv%blacs, ints%overlap, kPoint(:,iK),&
+              & neighbourlist%iNeighbour, nNeighbourSK, iCellVec, cellVec, iSparseStart,&
+              & img2CentCell, denseDesc, work)
         end if
         ! hermitian transpose in preparation for S^-1 being transposed in inversion
         call pblasfx_ptranc(eigvecsCplx(:,:,iKS), denseDesc%blacsOrbSqr, work2,&
@@ -7002,11 +7103,11 @@ contains
 
     #:if WITH_SCALAPACK
       if (tHelical) then
-        call packRhoHelicalCplxBlacs(env%blacs, denseDesc, work, kPoint(:,iK), kWeight(iK),&
+        call packRhoHelicalCplxBlacs(groupEnv%blacs, denseDesc, work, kPoint(:,iK), kWeight(iK),&
             & neighbourList%iNeighbour, nNeighbourSK, iCellVec, cellVec, iSparseStart,&
             & img2CentCell, orb, species, coord, ERhoPrim)
       else
-        call packRhoCplxBlacs(env%blacs, denseDesc, work, kPoint(:,iK), kWeight(iK),&
+        call packRhoCplxBlacs(groupEnv%blacs, denseDesc, work, kPoint(:,iK), kWeight(iK),&
             &neighbourList%iNeighbour, nNeighbourSK, orb%mOrb, iCellVec, cellVec, iSparseStart,&
             & img2CentCell, ERhoPrim)
       end if
@@ -7025,19 +7126,23 @@ contains
 
   #:if WITH_SCALAPACK
     ! Add up and distribute energy weighted density matrix contribution from each group
-    call mpifx_allreduceip(env%mpi%globalComm, ERhoPrim, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, ERhoPrim, MPI_SUM)
   #:endif
 
   end subroutine getEDensityMtxFromComplexEigvecs
 
 
   !> Calculates density matrix from Pauli-type two component eigenvectors.
-  subroutine getEDensityMtxFromPauliEigvecs(env, denseDesc, forceType, filling, eigen, kPoint,&
-      & kWeight, neighbourList, nNeighbourSK, orb, iSparseStart, img2CentCell, iCellVec, cellVec,&
-      & tRealHS, parallelKS, eigvecsCplx, work, densityMatrix, ERhoPrim, errStatus)
+  subroutine getEDensityMtxFromPauliEigvecs(env, groupEnv, denseDesc, forceType, filling,&
+      & eigen, kPoint, kWeight, neighbourList, nNeighbourSK, orb, iSparseStart, img2CentCell,&
+      & iCellVec, cellVec, tRealHS, parallelKS, eigvecsCplx, work, densityMatrix, ERhoPrim,&
+      & errStatus)
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -7102,6 +7207,8 @@ contains
     !! k-point and composite index (iK, iS)
     integer :: iK, iKS
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     if (forceType /= forceTypes%orig) then
       @:RAISE_ERROR(errStatus, -1, "Alternative force evaluation methods are not supported for&
           & Pauli hamiltonians at the moment.")
@@ -7111,10 +7218,10 @@ contains
     do iKS = 1, parallelKS%nLocalKS
       iK = parallelKS%localKS(1, iKS)
     #:if WITH_SCALAPACK
-      call densityMatrix%getEDensityMatrix(env%blacs%orbitalGrid, denseDesc%blacsOrbSqr, work,&
+      call densityMatrix%getEDensityMatrix(groupEnv%blacs%orbitalGrid, denseDesc%blacsOrbSqr, work,&
           & eigvecsCplx(:,:,iKS), filling(:,iK,1), eigen(:,iK,1), errStatus)
       @:PROPAGATE_ERROR(errStatus)
-      call packERhoPauliBlacs(env%blacs, denseDesc, work, kPoint(:,iK), kWeight(iK),&
+      call packERhoPauliBlacs(groupEnv%blacs, denseDesc, work, kPoint(:,iK), kWeight(iK),&
           & neighbourList%iNeighbour, nNeighbourSK, orb%mOrb, iCellVec, cellVec, iSparseStart,&
           & img2CentCell, ERhoPrim)
     #:else
@@ -7134,24 +7241,27 @@ contains
 
   #:if WITH_SCALAPACK
     ! Add up and distribute energy weighted density matrix contribution from each group
-    call mpifx_allreduceip(env%mpi%globalComm, ERhoPrim, MPI_SUM)
+    call mpifx_allreduceip(env%mpi%comm, ERhoPrim, MPI_SUM)
   #:endif
 
   end subroutine getEDensityMtxFromPauliEigvecs
 
 
   !> Calculates the gradients of energy wrt to atomic positions
-  subroutine getGradients(env, parallelKS, boundaryConds, sccCalc, tblite, isExtField, isXlbomd,&
-      & nonSccDeriv, rhoPrim, ERhoPrim, qOutput, q0, skHamCont, skOverCont, repulsive,&
-      & neighbourList, symNeighbourList, nNeighbourSK, nNeighbourCamSym, iCellVec, cellVecs,&
-      & rCellVecs, recVecs2p, species, img2CentCell, iSparseStart, orb, potential, coord, derivs,&
-      & groundDerivs, tripletderivs, mixedderivs, iRhoPrim, thirdOrd, solvation,&
-      & areSolventNeighboursSym, qDepExtPot, chrgForces, dispersion, hybridXc, mdftb,&
-      & SSqrReal, ints, denseDesc, halogenXCorrection, tHelical, coord0, deltaDftb, tPeriodic,&
-      & tRealHS, kPoint, kWeight, densityMatrix, errStatus)
+  subroutine getGradients(env, groupEnv, parallelKS, boundaryConds, sccCalc, tblite,&
+      & isExtField, isXlbomd, nonSccDeriv, rhoPrim, ERhoPrim, qOutput, q0, skHamCont, skOverCont,&
+      & repulsive, neighbourList, symNeighbourList, nNeighbourSK, nNeighbourCamSym, iCellVec,&
+      & cellVecs, rCellVecs, recVecs2p, species, img2CentCell, iSparseStart, orb, potential, coord,&
+      & derivs, groundDerivs, tripletderivs, mixedderivs, iRhoPrim, thirdOrd, solvation,&
+      & areSolventNeighboursSym, qDepExtPot, chrgForces, dispersion, hybridXc, mdftb, SSqrReal,&
+      & ints, denseDesc, halogenXCorrection, tHelical, coord0, deltaDftb, tPeriodic, tRealHS,&
+      & kPoint, kWeight, densityMatrix, errStatus)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> The k-points and spins to process
     type(TParallelKS), intent(in) :: parallelKS
@@ -7319,6 +7429,8 @@ contains
     logical :: tImHam, tExtChrg, tSccCalc
     integer :: nAtom, iAt
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     tSccCalc = allocated(sccCalc)
     tImHam = allocated(iRhoPrim)
     tExtChrg = allocated(chrgForces)
@@ -7340,7 +7452,8 @@ contains
         call tblite%buildDerivativeShift(env, rhoPrim, ERhoPrim, coord, species, &
           & nNeighbourSK, neighbourList%iNeighbour, img2CentCell, iSparseStart, orb, &
           & potential%intBlock, dipoleAtom, potential%quadrupoleAtom)
-        call tblite%addGradients(env, neighbourList, species, coord, img2centCell, derivs)
+        call tblite%addGradients(env%TLocalEnv, neighbourList, species, coord, img2centCell,&
+            & derivs)
       else
         if (tImHam) then
           call derivative_shift(env, derivs, nonSccDeriv, rhoPrim, iRhoPrim, ERhoPrim, skHamCont,&
@@ -7357,16 +7470,17 @@ contains
         call tblite%buildDerivativeShift(env, rhoPrim, ERhoPrim, coord, species, &
           & nNeighbourSK, neighbourList%iNeighbour, img2CentCell, iSparseStart, orb, &
           & potential%intBlock, dipoleAtom, potential%quadrupoleAtom)
-        call tblite%addGradients(env, neighbourList, species, coord, img2centCell, derivs)
+        call tblite%addGradients(env%TLocalEnv, neighbourList, species, coord, img2centCell,&
+            & derivs)
       else
         if (tImHam) then
-          call derivative_shift(env, derivs, nonSccDeriv, rhoPrim, iRhoPrim, ERhoPrim, skHamCont,&
-              & skOverCont, coord, species, neighbourList%iNeighbour, nNeighbourSK, img2CentCell,&
-              & iSparseStart, orb, potential%intBlock, potential%iorbitalBlock)
+          call derivative_shift(env, derivs, nonSccDeriv, rhoPrim, iRhoPrim, ERhoPrim,&
+              & skHamCont, skOverCont, coord, species, neighbourList%iNeighbour, nNeighbourSK,&
+              & img2CentCell, iSparseStart, orb, potential%intBlock, potential%iorbitalBlock)
         else
-          call derivative_shift(env, derivs, nonSccDeriv, rhoPrim, ERhoPrim, skHamCont, skOverCont,&
-              & coord, species, neighbourList%iNeighbour, nNeighbourSK, img2CentCell, iSparseStart,&
-              & orb, potential%intBlock)
+          call derivative_shift(env, derivs, nonSccDeriv, rhoPrim, ERhoPrim, skHamCont,&
+              & skOverCont, coord, species, neighbourList%iNeighbour, nNeighbourSK, img2CentCell,&
+              & iSparseStart, orb, potential%intBlock)
         end if
       end if
 
@@ -7438,7 +7552,8 @@ contains
     end if
 
     if (allocated(halogenXCorrection)) then
-      call halogenXCorrection%addGradients(env, derivs, coord, species, neighbourList, img2CentCell)
+      call halogenXCorrection%addGradients(env%TLocalEnv, derivs, coord, species,&
+          & neighbourList, img2CentCell)
     end if
 
     if (allocated(hybridXc)) then
@@ -7447,16 +7562,17 @@ contains
           @:ASSERT(.not.allocated(densityMatrix%deltaRhoOutCplx))
         #:if WITH_SCALAPACK
           if (tHelical) then
-            call unpackHSHelicalRealBlacs(env%blacs, ints%overlap, neighbourList%iNeighbour,&
+            call unpackHSHelicalRealBlacs(groupEnv%blacs, ints%overlap, neighbourList%iNeighbour,&
                 & nNeighbourSK, iSparseStart, img2CentCell, orb, species, coord, denseDesc,&
                 & SSqrReal)
           else
-            call unpackHSRealBlacs(env%blacs, ints%overlap, neighbourList%iNeighbour, nNeighbourSK,&
-                & iSparseStart, img2CentCell, denseDesc, SSqrReal)
+            call unpackHSRealBlacs(groupEnv%blacs, ints%overlap, neighbourList%iNeighbour,&
+                & nNeighbourSK, iSparseStart, img2CentCell, denseDesc, SSqrReal)
           end if
-          call hybridXc%addCamGradients_real(env, parallelKS, densityMatrix%deltaRhoOut, SSqrReal,&
-              & skOverCont, symNeighbourList, nNeighbourCamSym, orb, nonSccDeriv, denseDesc,&
-              & size(rhoPrim, dim=2), tPeriodic, derivs, errStatus)
+          call hybridXc%addCamGradients_real(env, groupEnv, parallelKS,&
+              & densityMatrix%deltaRhoOut, SSqrReal, skOverCont, symNeighbourList,&
+              & nNeighbourCamSym, orb, nonSccDeriv, denseDesc, size(rhoPrim, dim=2), tPeriodic,&
+              & derivs, errStatus)
         #:else
           if (tHelical) then
             call unpackHelicalHS(SSqrReal, ints%overlap, neighbourList%iNeighbour, nNeighbourSK,&
@@ -7529,7 +7645,7 @@ contains
       & tPeriodic, latVecs)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> PLUMED calculator
     type(TPlumedCalc), allocatable, intent(inout) :: plumedCalc
@@ -7558,6 +7674,9 @@ contains
     if (.not. allocated(plumedCalc)) then
       return
     end if
+  #:if WITH_MPI
+    @:ASSERT(plumedCalc%isBoundTo(env%mpi%comm))
+  #:endif
     derivs(:,:) = -derivs
     call plumedCalc%sendCmdVal("setStep", iGeoStep)
     call plumedCalc%sendCmdPtr("setForces", derivs)
@@ -7581,7 +7700,7 @@ contains
       & dispersion, halogenXCorrection, deltaDftb, tripletStress, mixedStress)
 
     !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    type(TGroupEnv), intent(in) :: env
 
     !> SCC module internal variables
     type(TScc), allocatable, intent(in) :: sccCalc
@@ -7734,7 +7853,7 @@ contains
     end if
 
     if (allocated(halogenXCorrection)) then
-      call halogenXCorrection%getStress(env, tmpStress, coord, neighbourList, species,&
+      call halogenXCorrection%getStress(env%TLocalEnv, tmpStress, coord, neighbourList, species,&
           & img2CentCell, cellVol)
       totalStress(:,:) = totalStress + tmpStress
     end if
@@ -7972,7 +8091,7 @@ contains
       & diffGeo, tCoordEnd, tRemoveExcitation)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Optimiser for atomic coordinates
     type(TGeoOpt), intent(inout) :: pGeoCoordOpt
@@ -8022,7 +8141,7 @@ contains
       & tGeomEnd)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Lattice vector optimising object
     type(TGeoOpt), intent(inout) :: pGeoLatOpt
@@ -8176,13 +8295,16 @@ contains
 
 
   !> Calculates and prints Pipek-Mezey localisation
-  subroutine calcPipekMezeyLocalisation(env, pipekMezey, tPrintEigvecsTxt, nEl, filling, ints,&
-      & kPoint, neighbourList, nNeighbourSK, denseDesc,  iSparseStart, img2CentCell, iCellVec,&
-      & cellVec, runId, orb, species, speciesName, parallelKS, localisation, eigvecsReal, SSqrReal,&
-      & eigvecsCplx, SSqrCplx, tHelical, coord)
+  subroutine calcPipekMezeyLocalisation(env, envPart, pipekMezey,&
+      & tPrintEigvecsTxt, nEl, filling, ints, kPoint, neighbourList, nNeighbourSK, denseDesc,&
+      &  iSparseStart, img2CentCell, iCellVec, cellVec, runId, orb, species, speciesName,&
+      & parallelKS, localisation, eigvecsReal, SSqrReal, eigvecsCplx, SSqrCplx, tHelical, coord)
 
-    !> Environment settings
-    type(TEnvironment), intent(in) :: env
+    !> Environment the routine was entered on (partitioned by envPart)
+    type(TGroupEnv), intent(in) :: env
+
+    !> Partition of env into the group and the cross environment
+    type(TEnvPartition), intent(in) :: envPart
 
     !> Localisation methods for single electron states (if used)
     type(TPipekMezey), intent(in) :: pipekMezey
@@ -8262,6 +8384,8 @@ contains
     integer :: nFilledLev, nAtom, nSpin
     integer :: iSpin, iKS, iK
 
+    @:ASSERT(envPart%isPartitionOf(env))
+
     nAtom = size(orb%nOrbAtom)
     nSpin = size(nEl)
 
@@ -8290,9 +8414,9 @@ contains
         write(env%stdOut, "(A, E20.12)") 'Final localisation ', localisation
       end do
 
-      call writeRealEigvecs(env, runId, neighbourList, nNeighbourSK, denseDesc, iSparseStart,&
-          & img2CentCell, species(:nAtom), speciesName, orb, ints%overlap, parallelKS,&
-          & tPrintEigvecsTxt, eigvecsReal, SSqrReal, fileName="localOrbs")
+      call writeRealEigvecs(env, envPart, runId, neighbourList, nNeighbourSK,&
+          & denseDesc, iSparseStart, img2CentCell, species(:nAtom), speciesName, orb, ints%overlap,&
+          & parallelKS, tPrintEigvecsTxt, eigvecsReal, SSqrReal, fileName="localOrbs")
     else
 
       localisation = 0.0_dp
@@ -8327,9 +8451,10 @@ contains
       end do
       write(env%stdOut, "(A, E20.12)") 'Final localisation', localisation
 
-      call writeCplxEigvecs(env, runId, neighbourList, nNeighbourSK, cellVec, iCellVec, denseDesc,&
-          & iSparseStart, img2CentCell, species, speciesName, orb, kPoint, ints%overlap,&
-          & parallelKS, tPrintEigvecsTxt, eigvecsCplx, SSqrCplx, fileName="localOrbs")
+      call writeCplxEigvecs(env, envPart, runId, neighbourList, nNeighbourSK,&
+          & cellVec, iCellVec, denseDesc, iSparseStart, img2CentCell, species, speciesName, orb,&
+          & kPoint, ints%overlap, parallelKS, tPrintEigvecsTxt, eigvecsCplx, SSqrCplx,&
+          & fileName="localOrbs")
 
     end if
 
@@ -8378,7 +8503,7 @@ contains
   subroutine sendEnergyAndForces(env, socket, energy, derivs, totalStress, cellVol)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Socket may be unallocated (as on follower processes)
     type(ipiSocketComm), allocatable, intent(inout) :: socket
@@ -8395,7 +8520,7 @@ contains
     !> Cell volume
     real(dp), intent(in) :: cellVol
 
-    if (env%tGlobalLead) then
+    if (env%isGlobalLead) then
       ! stress was computed above in the force evaluation block or is 0 if aperiodic
       call socket%send(env, energy%ETotal - sum(energy%TS), -derivs, totalStress * cellVol)
     end if
@@ -8416,7 +8541,7 @@ contains
       & eigen, reks, errStatus)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -8514,7 +8639,7 @@ contains
     use dftbp_math_eigensolver, only : heev
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TLocalEnv), intent(inout) :: env
 
     !> Eigenvectors on eixt
     real(dp), intent(inout) :: eigvecsReal(:,:,:)
@@ -8574,12 +8699,15 @@ contains
 
 
   !> Creates (delta) density matrix for each microstate from real eigenvectors.
-  subroutine getDensityMatrixL(env, denseDesc, neighbourList, nNeighbourSK, iSparseStart,&
-      & img2CentCell, orb, species, coord, tPeriodic, tHelical, eigvecs, parallelKS, rhoPrim, work,&
-      & rhoSqrReal, q0, densityMatrix, hybridXc, reks, apiCallBack, errStatus)
+  subroutine getDensityMatrixL(env, groupEnv, denseDesc, neighbourList, nNeighbourSK,&
+      & iSparseStart, img2CentCell, orb, species, coord, tPeriodic, tHelical, eigvecs, parallelKS,&
+      & rhoPrim, work, rhoSqrReal, q0, densityMatrix, hybridXc, reks, apiCallBack, errStatus)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -8646,6 +8774,8 @@ contains
 
     integer :: iL
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     call env%globalTimer%startTimer(globalTimers%densityMatrix)
 
     if (reks%tForces) then
@@ -8656,10 +8786,10 @@ contains
 
     do iL = 1, reks%Lmax
 
-      call getDensityFromRealEigvecs(env, denseDesc, reks%fillingL(:,:,iL), neighbourList,&
-          & nNeighbourSK, iSparseStart, img2CentCell, orb, species, coord, tPeriodic, tHelical,&
-          & eigvecs, parallelKS, densityMatrix, rhoPrim, work, rhoSqrReal, hybridXc, apiCallBack,&
-          & errStatus)
+      call getDensityFromRealEigvecs(env, groupEnv, denseDesc, reks%fillingL(:,:,iL),&
+          & neighbourList, nNeighbourSK, iSparseStart, img2CentCell, orb, species, coord,&
+          & tPeriodic, tHelical, eigvecs, parallelKS, densityMatrix, rhoPrim, work, rhoSqrReal,&
+          & hybridXc, apiCallBack, errStatus)
       @:PROPAGATE_ERROR(errStatus)
 
       if (reks%tForces) then
@@ -8709,7 +8839,7 @@ contains
       & qiBlock, qNetAtom, reks)
 
     !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    type(TGroupEnv), intent(inout) :: env
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -8795,15 +8925,18 @@ contains
 
   !> Build L, spin dependent Hamiltonian with various contributions and compute the energy of
   !! microstates
-  subroutine getHamiltonianLandEnergyL(env, denseDesc, sccCalc, tblite, orb, species,&
-      & neighbourList, symNeighbourList, nNeighbourSK, iSparseStart, img2CentCell, H0, ints, spinW,&
-      & cellVol, extPressure, energy, q0, iAtInCentralRegion, solvation, thirdOrd, potential,&
-      & hybridXc, nNeighbourCam, nNeighbourCamSym, tDualSpinOrbit, xi, isExtField, isXlbomd, dftbU,&
-      & TS, qDepExtPot, qBlock, qiBlock, tFixEf, Ef, rhoPrim, onSiteElements, dispersion,&
-      & tConverged, species0, referenceN0, qNetAtom, multipole, mdftb, reks, errStatus)
+  subroutine getHamiltonianLandEnergyL(env, groupEnv, denseDesc, sccCalc, tblite, orb,&
+      & species, neighbourList, symNeighbourList, nNeighbourSK, iSparseStart, img2CentCell, H0,&
+      & ints, spinW, cellVol, extPressure, energy, q0, iAtInCentralRegion, solvation, thirdOrd,&
+      & potential, hybridXc, nNeighbourCam, nNeighbourCamSym, tDualSpinOrbit, xi, isExtField,&
+      & isXlbomd, dftbU, TS, qDepExtPot, qBlock, qiBlock, tFixEf, Ef, rhoPrim, onSiteElements,&
+      & dispersion, tConverged, species0, referenceN0, qNetAtom, multipole, mdftb, reks, errStatus)
 
-    !> Environment settings
-    type(TEnvironment), intent(inout) :: env
+    !> Environment the routine was entered on (parent of groupEnv)
+    type(TGroupEnv), intent(inout) :: env
+
+    !> Environment of the current process group
+    type(TGroupEnv), intent(in) :: groupEnv
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -8950,6 +9083,8 @@ contains
     integer, pointer :: pSpecies0(:)
     integer :: sparseSize, nAtom, nSpin, iL, tmpL, rsL
 
+    @:ASSERT(groupEnv%isChildOf(env))
+
     sparseSize = size(ints%overlap,dim=1)
     nAtom = size(reks%qOutputL,dim=2)
     nSpin = size(reks%qOutputL,dim=3)
@@ -8969,9 +9104,10 @@ contains
       call getChargePerShell(reks%qOutputL(:,:,:,iL), orb, species,&
           & reks%chargePerShellL(:,:,:,iL))
       call resetInternalPotentials(tDualSpinOrbit, xi, orb, species, potential)
-      call addChargePotentials(env, sccCalc, tblite, .true., reks%qOutputL(:,:,:,iL), q0,&
-          & reks%chargePerShellL(:,:,:,iL), orb, multipole, species, neighbourList,&
-          & img2CentCell, spinW, solvation, thirdOrd, dispersion, potential, errStatus)
+      call addChargePotentials(env, groupEnv, sccCalc, tblite, .true.,&
+          & reks%qOutputL(:,:,:,iL), q0, reks%chargePerShellL(:,:,:,iL), orb, multipole, species,&
+          & neighbourList, img2CentCell, spinW, solvation, thirdOrd, dispersion, potential,&
+          & errStatus)
       @:PROPAGATE_ERROR(errStatus)
 
       ! reks%intShellL, reks%intBlockL has (qm) component
@@ -9029,12 +9165,13 @@ contains
       do iL = 1, reks%Lmax
         ! Add hybrid xc-functional contribution to Hamiltonian
       #:if WITH_SCALAPACK
-        call hybridXc%addCamHamiltonian_real(env, denseDesc, reks%overSqr,&
+        call hybridXc%addCamHamiltonian_real(groupEnv, denseDesc, reks%overSqr,&
             & reks%deltaRhoSqrL(:,:, 1, iL), reks%hamSqrL(:,:,1,iL), errStatus)
       #:else
-        call hybridXc%addCamHamiltonian_real(env, reks%deltaRhoSqrL(:,:,1,iL), reks%overSqr,&
-            & ints%overlap, neighbourList%iNeighbour, nNeighbourCam, denseDesc%iAtomStart,&
-            & iSparseStart, orb, img2CentCell, reks%tPeriodic, reks%hamSqrL(:,:, 1, iL), errStatus)
+        call hybridXc%addCamHamiltonian_real(env%TLocalEnv, reks%deltaRhoSqrL(:,:,1,iL),&
+            & reks%overSqr, ints%overlap, neighbourList%iNeighbour, nNeighbourCam,&
+            & denseDesc%iAtomStart, iSparseStart, orb, img2CentCell, reks%tPeriodic,&
+            & reks%hamSqrL(:,:, 1, iL), errStatus)
       #:endif
         @:PROPAGATE_ERROR(errStatus)
         ! Calculate the Fock-type exchange energy
@@ -9080,7 +9217,8 @@ contains
       ! Calculate correct charge contribution for each microstate
       call sccCalc%updateCharges(env, reks%qOutputL(:,:,:,iL), orb, species, errStatus, q0)
       @:PROPAGATE_ERROR(errStatus)
-      call sccCalc%updateShifts(env, orb, species, neighbourList%iNeighbour, img2CentCell)
+      call sccCalc%updateShifts(env, groupEnv, orb, species, neighbourList%iNeighbour,&
+          & img2CentCell)
       potential%intShell(:,:,:) = reks%intShellL(:,:,:,iL)
       if (allocated(thirdOrd)) then
         call thirdOrd%updateCharges(pSpecies0, neighbourList, reks%qOutputL(:,:,:,iL), q0,&
@@ -9106,7 +9244,7 @@ contains
         end if
         call dispersion%updateOnsiteCharges(qNetAtom, orb, referenceN0,&
             & species0, tConverged)
-        call calcDispersionEnergy(env, dispersion, energy%atomDisp, energy%Edisp,&
+        call calcDispersionEnergy(env%TLocalEnv, dispersion, energy%atomDisp, energy%Edisp,&
             & iAtInCentralRegion)
       end if
       call sumEnergies(energy)
@@ -9148,7 +9286,7 @@ contains
   subroutine optimizeFONsAndWeights(env, eigvecs, filling, energy, reks)
 
     !> Environment
-    type(TEnvironment), intent(in) :: env
+    type(TLocalEnv), intent(in) :: env
 
     !> Eigenvectors
     real(dp), intent(inout) :: eigvecs(:,:,:)

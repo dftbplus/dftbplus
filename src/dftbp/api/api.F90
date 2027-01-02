@@ -10,9 +10,9 @@
 !> Provides DFTB+ API
 module dftbp_api
   use dftbp_common_accuracy, only : dp
-  use dftbp_common_environment, only : TEnvironment, TEnvironment_init
+  use dftbp_common_buildconfig, only : instanceSafeBuild, withMpi
+  use dftbp_common_environment, only : destructLibraryEnv, initLibraryEnv, TGroupEnv
   use dftbp_common_file, only : closeFile, openFile, TFileDescr
-  use dftbp_common_globalenv, only : destructGlobalEnv, initGlobalEnv, instanceSafeBuild, withMpi
   use dftbp_dftbplus_hsdhelpers, only : doPostParseJobs
   use dftbp_dftbplus_initprogram, only : TDftbPlusMain
   use dftbp_dftbplus_inputdata, only : TInputData
@@ -76,7 +76,7 @@ module dftbp_api
   type :: TDftbPlus
     private
     !> Computational environment
-    type(TEnvironment), allocatable :: env
+    type(TGroupEnv), allocatable :: env
     !> Calculation instance
     type(TDftbPlusMain), allocatable :: main
     !> Has this been initialised and ready to use
@@ -354,14 +354,15 @@ contains
     !> Unit where to write the output (note: also error messages are written here)
     integer, intent(in), optional :: outputUnit
 
-    !> MPI-communicator to use
+    !> MPI-communicator to use (default: MPI_COMM_WORLD). DFTB+ works on a duplicate of it, which is
+    !! released when the instance is destroyed. MPI must be initialised by the caller before the
+    !! instance is initialised, and finalized by the caller after the instance had been destroyed
+    !! (by all processes of the communicator).
     integer, intent(in), optional :: mpiComm
 
     !> Unit of the null device (you must open the null device and pass its unit number, if you open
     !! multiple TDftbPlus instances within an MPI-process)
     integer, intent(in), optional :: devNull
-
-    integer :: stdOut
 
   #:if not INSTANCE_SAFE_BUILD
     if (nInstance_ /= 0) then
@@ -374,11 +375,9 @@ contains
       call error("MPI Communicator supplied to initialise a serial DFTB+ instance")
     end if
 
-    call initGlobalEnv(outputUnit=outputUnit, mpiComm=mpiComm, devNull=devNull, stdOut=stdOut)
     allocate(this%env)
     allocate(this%main)
-    call TEnvironment_init(this%env, stdOut=stdOut)
-    this%env%tAPICalculation = .true.
+    call initLibraryEnv(this%env, outputUnit=outputUnit, mpiComm=mpiComm, devNull=devNull)
     this%isInitialised = .true.
 
   end subroutine TDftbPlus_init
@@ -396,6 +395,11 @@ contains
 
 
   !> Destroys a DFTB+ calculation instance
+  !!
+  !! In MPI-builds this releases the MPI resources of the instance. It must be called collectively
+  !! by all processes of the communicator the instance was initialised with, and before MPI is
+  !! finalized.
+  !!
   subroutine TDftbPlus_destruct(this)
 
     !> Instance
@@ -404,10 +408,12 @@ contains
     if (.not. this%isInitialised) return
     call this%checkInit()
 
+    ! Also releases the environments split from the global one (before the global one is released)
     call this%main%destructProgramVariables()
-    call this%env%destruct()
-    deallocate(this%main, this%env)
-    call destructGlobalEnv()
+    call this%env%writeTimings()
+    deallocate(this%main)
+    call destructLibraryEnv(this%env)
+    deallocate(this%env)
     this%isInitialised = .false.
 
     #:if not INSTANCE_SAFE_BUILD
@@ -470,8 +476,8 @@ contains
 
     call this%checkInit()
 
-    call parseHsdTree(this%env, input%hsdTree, inpData, parserFlags)
-    call doPostParseJobs(this%env%stdOut, input%hsdTree, parserFlags)
+    call parseHsdTree(this%env%TLocalEnv, input%hsdTree, inpData, parserFlags)
+    call doPostParseJobs(this%env%TLocalEnv, input%hsdTree, parserFlags)
     call this%main%initProgramVariables(inpData, this%env)
 
   end subroutine TDftbPlus_setupCalculator
@@ -1344,7 +1350,7 @@ contains
     !> Instance
     class(TDftbPlus), intent(inout) :: this
 
-    call finalizeTimeProp(this%env, this%main)
+    call finalizeTimeProp(this%env%TLocalEnv, this%main)
 
   end subroutine TDftbPlus_finalizeTimeProp
 

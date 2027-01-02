@@ -12,8 +12,8 @@ module dftbp_capi
   use, intrinsic :: iso_fortran_env, only : output_unit
   use dftbp_capicallback, only: dmhs_callback_c_wrapper, set_dmhs_callback_c_wrapper, TCAuxWrapper
   use dftbp_common_accuracy, only : dp
+  use dftbp_common_buildconfig, only : instanceSafeBuild
   use dftbp_common_file, only : openFile, TFileDescr
-  use dftbp_common_globalenv, only : instanceSafeBuild
   use dftbp_dftbplus_qdepextpotgenc, only : getExtPotGradIfaceC, getExtPotIfaceC, TQDepExtPotGenC,&
       & TQDepExtPotGenC_init
   use dftbp_api, only : TDftbPlus, TDftbPlus_destruct, TDftbPlus_init, TDftbPlusAtomList,&
