@@ -11,14 +11,15 @@ Environments and process groups
 
 The MPI parallelization of DFTB+ is built on a single principle:
 
-**At every point of the code exactly one communicator is active.**
+**At every point of the code only one communicator is active.**
 
 A routine either works on the ranks of one process group (and may only
-communicate within that group), or it does no communication at all. Routines
-which work on two levels of the process hierarchy (e.g. a loop over the
-k-points of a group followed by a global reduction) are sequences of regions,
-each using exactly one communicator. This keeps collective calls matched on all
-ranks and makes error propagation along one communicator possible.
+communicate within that group), or it does no MPI communication at all. Routines
+which work on two levels of the process hierarchy (e.g. a loop over k-points of
+a group followed by a global reduction) should also be considered as sequences
+of regions, where each region uses exactly one communicator. This helps to keep
+collective calls matched on all ranks and makes error propagation along one
+communicator possible.
 
 The types and routines described below are in ``src/dftbp/common/``
 (``environment.F90``, ``ownedcomm.F90``, ``commbinding.F90``).
@@ -55,7 +56,8 @@ The following types represent the environment a routine works in:
   stored additionally in individual field variables (``nGroups``, ``myGroup``,
   ``groupSize``, ``myRank``, ``isGroupLead``, ``isGlobalLead``) for convenient
   access. It contains **no communicator**, so a routine receiving this
-  environment is not supposed to communicate.
+  environment is not supposed to communicate via MPI. (Other operations with
+  external effects, such as file I/O, are allowed.)
 
 ``TGroupEnv`` (extends ``TLocalEnv``)
   Group environment. It owns the communicator of the current level
@@ -66,10 +68,11 @@ The following types represent the environment a routine works in:
   Result of partitioning a ``TGroupEnv``. It contains two environments of the
   new level, which are always created together:
 
-  * ``envPart%group``: the ranks of the own group (intra-group communicator)
+  * ``envPart%group``: connects the ranks of the own group (intra-group
+    communicator)
 
-  * ``envPart%cross``: rank *r* of every group (transposed layout, inter-group
-    communicator).
+  * ``envPart%cross``: connects the ranks with the same ``myRank`` in all
+    groups (transposed layout, inter-group communicator).
 
 Environments are never copied or assigned. They are created via ``intent(out)``
 arguments, passed as dummy arguments and moved only via ``move_alloc``.
@@ -164,7 +167,7 @@ Pass the most restricted environment that is sufficient:
    * - Routine ...
      - receives
 
-   * - does not communicate
+   * - does not communicate via MPI
      - ``type(TLocalEnv) :: env``
 
    * - communicates on one level
@@ -212,8 +215,8 @@ current region (``env%mpi%comm``, ``groupEnv%mpi%comm``, ...). Never store
 communicators or communicator handles in module variables.
 
 
-Routines working on two levels
-------------------------------
+Routines working on two communicator levels
+-------------------------------------------
 
 A typical two-level routine (e.g. building the density matrix in
 ``dftbplus/main.F90``) looks like
@@ -227,12 +230,12 @@ A typical two-level routine (e.g. building the density matrix in
 
      @:ASSERT(envPart%isPartitionOf(env))
 
-     ! Group region: only envPart%group is used
+     ! Group region: only the lower level envPart%group is used
      do iKS = 1, parallelKS%nLocalKS
        call buildDensityBlacs(envPart%group, ...)
      end do
 
-     ! Back on the level of env: all ranks of all groups arrive here
+     ! Back on the higher level of env: all ranks of all groups arrive here
      call mpifx_allreduceip(env%mpi%comm, rhoPrim, MPI_SUM)
 
    end subroutine getDensity
@@ -322,8 +325,9 @@ Unit tests with MPI
   ranks (e.g. only on the lead rank or inside a group-dependent branch), as
   this deadlocks. Compute a logical on every rank and check it on all ranks.
 
-* Each test creating an environment with ``initLibraryEnv()`` releases it
-  with ``destructLibraryEnv()`` (after releasing any partitions).
+* Each test creating an environment with ``initLibraryEnv()`` must release it
+  before it returns, either through scope exit (local variables) or with
+  ``destructLibraryEnv()`` (after releasing any partitions).
 
 
 Checklist

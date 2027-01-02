@@ -187,10 +187,11 @@ module dftbp_dftbplus_initprogram
 
   type :: TDftbPlusMain
 
-    !> Partition of the global environment into the group and the cross environment
+    !> Partition of the global environment into the k/S-group environment and cross (inter-group)
+    !! environment.
     !!
-    !! Note: contains collective finalizers, must be finalized together with the global environment
-    !! on all ranks.
+    !! Note: it contains collective finalizers, therefore it must be finalized collectively together
+    !! before the global environment is destroyed.
     !!
     type(TEnvPartition) :: envPart
 

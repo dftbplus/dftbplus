@@ -3818,7 +3818,7 @@ contains
       end if
 
       ! Get CAM-Hamiltonian contribution for all spins/k-points
-      call hybridXc%getCamHamiltonian_kpts(env, envPart%cross, denseDesc, orb, ints,&
+      call hybridXc%getCamHamiltonian_kpts(env, denseDesc, orb, ints,&
           & densityMatrix, neighbourList, nNeighbourSK, symNeighbourList, nNeighbourCamSym,&
           & iCellVec, cellVec, rCellVecs, iSparseStart, img2CentCell, kPoint, kWeight,&
           & HSqrCplxCam, errStatus)

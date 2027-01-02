@@ -31,8 +31,8 @@ module dftbp_common_process
 
   !> Unredirected standard out
   !!
-  !! Note: Do NOT use this parameter in the production part of the code, as the standard output unit
-  !! number should always be taken from the actual environment instance (which is passed
+  !! Note: Do NOT use this parameter in the production parts of the code, as the standard output
+  !! unit number should always be taken from the actual environment instance (which is passed
   !! around). Using it in debug-only parts (e.g. in asserts) and in printing error messages
   !! immediately before an error stop is OK.
   !!
@@ -40,7 +40,7 @@ module dftbp_common_process
 
   !> Unredirected standard error
   !!
-  !! Note: Do NOT use this parameter in the production part of the code, as the standard error unit
+  !! Note: Do NOT use this parameter in the production parts of the code, as the standard error unit
   !! number should always be taken from the actual environment instance (which is passed
   !! around). Using it in debug-only parts (e.g. in asserts) and in printing error messages
   !! immediately before an error stop is OK.
@@ -54,7 +54,7 @@ contains
 
   !> Whether MPI had already been finalized.
   !!
-  !! Finalizers freeing MPI resources should skip freeing in that case (the resources are gone
+  !! If true, then finalizers for MPI resources should not free anything (as resources are gone
   !! anyway, and MPI calls are not allowed after MPI_Finalize).
   !!
   function isMpiFinalized() result(isFinalized)
@@ -67,7 +67,7 @@ contains
   end function isMpiFinalized
 
 
-  !> Whether MPI had been initialized and not been finalized yet.
+  !> Whether MPI has been initialized and not been finalized yet.
   function isMpiActive() result(isActive)
 
     !> Whether MPI calls are allowed
@@ -85,8 +85,8 @@ contains
 
   !> Aborts program execution immediately.
   !!
-  !! Note: if this routine is called by any the processes, execution immediately stops
-  !! without waiting for any other processes.
+  !! Note: if this routine is called by any of the processes, execution immediately stops
+  !! (with an MPI_Abort() in MPI-builds) without waiting for any other processes.
   !!
   subroutine abortProgram(errorCode)
 

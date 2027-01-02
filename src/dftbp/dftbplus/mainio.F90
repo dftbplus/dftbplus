@@ -1175,7 +1175,7 @@ contains
 #:endif
 
 
-  !> Write projected eigenvectors.
+  !> Write region projected eigenvectors.
   subroutine writeProjectedEigenvectors(env, envPart, regionLabels, eigen,&
       & neighbourList, nNeighbourSK, cellVec, iCellVec, denseDesc, iPair, img2CentCell, orb, over,&
       & kPoint, kWeight, iOrbRegion, parallelKS, eigvecsReal, workReal, eigvecsCplx, workCplx)

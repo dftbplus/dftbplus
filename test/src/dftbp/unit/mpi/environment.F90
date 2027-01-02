@@ -25,7 +25,7 @@ contains
 
 
   !! Notes:
-  !! * Every test uses a number of groups dividing the number of ranks (2 if possible), so that the
+  !! * Every test uses a number of groups (2 if possible) dividing the number of ranks, so that the
   !!   tests work with any nr. of MPI processes.
   !! * The environments are local variables, so they are finalized (collectively) when the test
   !!   procedure returns, before Fortuno calls MPI_Finalize.

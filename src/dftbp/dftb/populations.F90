@@ -456,7 +456,7 @@ contains
   !> Mulliken analysis with distributed, dense, square, real-space matrices.
   subroutine denseMullikenRealBlacs(env, groupEnv, parallelKS, denseDesc, rhoSqr, overSqr, qq)
 
-    !> Environment the routine was entered on (parent of groupEnv)
+    !> Environment the routine was entered from (parent of groupEnv)
     type(TGroupEnv), intent(in) :: env
 
     !> Environment of the current process group

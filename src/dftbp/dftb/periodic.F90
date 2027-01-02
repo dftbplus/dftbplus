@@ -958,9 +958,9 @@ contains
     !> Communicator of the level the neighbour list is used at
     type(mpifx_comm), intent(in) :: comm
 
-    ! Non-owning copy of the handle, as mpifx_comm%split_type() declares its parent intent(inout)
-    type(mpifx_comm) :: parentComm
     type(mpifx_comm) :: nodeComm
+    ! Temporary variable as mpifx_comm%split_type() declares its parent intent(inout)
+    type(mpifx_comm) :: parentComm
 
     if (allocated(neigh%nodeComm_)) then
       @:ASSERT(neigh%commBinding_%isBoundTo(comm))

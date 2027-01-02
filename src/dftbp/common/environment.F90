@@ -52,13 +52,13 @@ module dftbp_common_environment
     !> Nr. of sibling groups the parent group was partitioned into
     integer :: nGroups = 0
 
-    !> Index of the own group within the parent group (starting with 0)
+    !> Index of the group this process belongs to within the parent group (starting with 0)
     integer :: myGroup = -1
 
-    !> Nr. of ranks in the own group
+    !> Nr. of ranks in the group this process belongs to
     integer :: groupSize = 0
 
-    !> Rank within the own group (starting with 0)
+    !> Rank within the group this process belongs to (starting with 0)
     integer :: myRank = -1
 
     !> Identifies the level uniquely within the environments derived from the same global one
@@ -215,7 +215,7 @@ module dftbp_common_environment
   end type TEnvPartition
 
 
-  !> Namespace for the types of partitioning an environment
+  !> Namespace for the types of partitioning an environment when calling TGroupEnv%partition.
   type :: TPartitionTypesEnum_
 
     !> Groups are contiguous blocks of the ranks of the partitioned environment
@@ -553,9 +553,9 @@ contains
   !!   envPart%cross: myGroup   0 1 2 0 1 2   (= rank within the group)
   !!                  myRank    0 0 0 1 1 1   (= group index)
   !!
-  !! The cross environment connects rank r of every group. Typical use: groups process different
-  !! k-points/spins, summing over the cross environment combines matching (local) blocks of all
-  !! groups.
+  !! The cross environment connects the ranks with the same myRank in all groups. Typical use:
+  !! groups process different k-points/spins, summing over the cross environment combines matching
+  !! (local) blocks of all groups.
   !!
   !! With partitionTypes%topological the MPI library lays out an nGroups x groupSize
   !! Cartesian grid (with reordering allowed, e.g. to keep the ranks of a group on one node) and the

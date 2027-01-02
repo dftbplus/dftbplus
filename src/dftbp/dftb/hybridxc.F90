@@ -1512,18 +1512,15 @@ contains
 
   !> Interface routine for adding CAM range-separated contributions to the Hamiltonian.
   !! (k-point version)
-  subroutine getCamHamiltonian_kpts(this, env, crossEnv, denseDesc, orb, ints, densityMatrix,&
+  subroutine getCamHamiltonian_kpts(this, env, denseDesc, orb, ints, densityMatrix,&
       & neighbourList, nNeighbourSK, symNeighbourList, nNeighbourCamSym, iCellVec, cellVecs,&
       & rCellVecs, iSparseStart, img2CentCell, kPoints, kWeights, HSqrCplxCam, errStatus)
 
     !> Class instance
     class(THybridXcFunc), intent(inout) :: this
 
-    !> Environment the routine was entered on (parent of crossEnv)
+    !> Environment settings
     type(TGroupEnv), intent(inout) :: env
-
-    !> Environment connecting the ranks with the same rank index in all process groups
-    type(TGroupEnv), intent(in) :: crossEnv
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -1576,8 +1573,6 @@ contains
     !> Error status
     type(TStatus), intent(inout) :: errStatus
 
-    @:ASSERT(crossEnv%isChildOf(env))
-
     call env%globalTimer%startTimer(globalTimers%hybridXcH)
 
     select case(this%hybridXcAlg)
@@ -1597,7 +1592,7 @@ contains
         @:PROPAGATE_ERROR(errStatus)
       end if
     case (hybridXcAlgo%matrixBased)
-      call addCamHamiltonianMatrix_kpts(this, env, crossEnv, denseDesc, ints, densityMatrix,&
+      call addCamHamiltonianMatrix_kpts(this, env, denseDesc, ints, densityMatrix,&
           & neighbourList, nNeighbourSK, iCellVec, cellVecs, iSparseStart, img2CentCell, kPoints,&
           & kWeights, HSqrCplxCam)
     end select
@@ -2412,18 +2407,15 @@ contains
   !! "Hybrid Functionals for Periodic Systems in the Density Functional Tight-Binding Method"
   !! DOI: https://doi.org/10.26092/elib/3509
   !! Section 6.3, Eq.(6.3.6)
-  subroutine addCamHamiltonianMatrix_kpts(this, env, crossEnv, denseDesc, ints,&
+  subroutine addCamHamiltonianMatrix_kpts(this, env, denseDesc, ints,&
       & densityMatrix, neighbourList, nNeighbourSK, iCellVec, cellVec, iSparseStart, img2CentCell,&
       & kPoints, kWeights, HSqrCplxCam)
 
     !> Class instance
     class(THybridXcFunc), intent(inout) :: this
 
-    !> Environment the routine was entered on (parent of crossEnv)
+    !> Environment settings
     type(TGroupEnv), intent(inout) :: env
-
-    !> Environment connecting the ranks with the same rank index in all process groups
-    type(TGroupEnv), intent(in) :: crossEnv
 
     !> Dense matrix descriptor
     type(TDenseDescr), intent(in) :: denseDesc
@@ -2514,8 +2506,6 @@ contains
 
     !! Auxiliary variable
     integer :: ii
-
-    @:ASSERT(crossEnv%isChildOf(env))
 
     squareSize = size(densityMatrix%deltaRhoInCplx, dim=1)
     nS = size(densityMatrix%iKiSToiGlobalKS, dim=2)
@@ -2665,19 +2655,11 @@ contains
     end if
 
   #:if WITH_MPI
-    ! Sum up contributions of current MPI group
-    call mpifx_allreduceip(crossEnv%mpi%comm, HSqrCplxCam, MPI_SUM)
+    ! Sum up contributions of all ranks (the iKS-iKPrime pairs are distributed over them)
+    call mpifx_allreduceip(env%mpi%comm, HSqrCplxCam, MPI_SUM)
   #:endif
 
-    ! Safe for the serial case as well, since env%isGlobalLead = .true. for MPI-disabled
-    ! binary
-    if (env%isGlobalLead) then
-      this%hprevCplxHS(:,:,:) = HSqrCplxCam
-    end if
-
-  #:if WITH_MPI
-    call mpifx_bcast(env%mpi%comm, this%hprevCplxHS)
-  #:endif
+    this%hprevCplxHS(:,:,:) = HSqrCplxCam
 
   end subroutine addCamHamiltonianMatrix_kpts
 
